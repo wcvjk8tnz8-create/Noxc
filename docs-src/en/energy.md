@@ -20,12 +20,38 @@ The site never asks for your NodeLoc password or personal token.
 
 ## Owner setup
 
-1. Create a payment app at `https://www.nodeloc.com/payment/applications`
-   (trust level ≥ Silver, admin approval required).
-2. Save the **Payment ID** (`pay_…`) and the **native interface token** (`tk_…`, shown once).
-3. Set the app callback URL to `https://<your-site>/api/energy/callback` (HTTPS, public).
-4. Fill both fields in Site Settings, enable the directions you want, and save.
-   The panel shows the generated callback URL and order statistics.
+Open `https://www.nodeloc.com/payment/applications`. If it says
+**"No payment apps yet"**, click **New App** in the top-right first (trust level
+≥ Silver, admin approval required). The "How to integrate" section below is just
+documentation — it does not mean an app exists.
+
+Pick the protocol matching the credentials you receive, fill them in
+**Site Settings → NodeLoc Energy Exchange** and save. The panel shows the
+generated callback URLs and order statistics.
+
+## Two protocols (pick one in Site Settings)
+
+NodeLoc exposes two APIs; do not mix up their credentials:
+
+| | Native | EPay-compatible |
+|---|---|---|
+| For | New payment apps (recommended) | Existing EPay systems — just change the gateway URL |
+| Credentials | `pay_` app id + `tk_` token (shown once) | Merchant `pid` + key (`MD5`) or an RSA key pair |
+| Create order | `POST /payment/pay/{id}/process` | `POST /payment/api/pay/create` (also `/payment/api/submit.php`) |
+| Signature | HMAC-SHA256 with `sha256(token).hex()` **text** as key, fields sorted as `k=v&…` | MD5 over the same canonical string (excluding `sign`/`sign_type`/empty values) with the merchant key **appended directly**, lowercase hex; or RSA(SHA256WithRSA) → base64 |
+| Amount | `amount` is energy (positive integer) | `money` is a currency amount converted at the app's exchange rate; set "1 unit = N energy" in Site Settings |
+| Notification | Browser GET to `/api/energy/callback`, seven signed fields | Signed **server-side async GET** to `/api/energy/notify`, answered with plain text `success` (retries 5 times otherwise); synchronous `return_url` is display-only |
+| Query | `POST /payment/query/{id}` | `POST /payment/api/pay/query` (`TRADE_SUCCESS` + `out_trade_no` + `money`) |
+
+**Shared security rule**: every callback/notification is signature-verified but
+**never ships goods by itself**; the server queries the order status again and
+credits points idempotently only after order id and amount match. MD5 is used
+only for protocol compatibility (Workers has no native MD5, so a pure TS
+implementation is bundled), never for security-sensitive hashing.
+
+Outgoing transfers (`points → energy`) exist only on the native API
+(`POST /payment/transfer/{id}`), so that direction always needs `pay_` / `tk_`
+regardless of the incoming protocol.
 
 > Outgoing transfers are always sent from the payment app applicant's balance
 > (including the transfer fee). You cannot transfer another user's energy.
@@ -92,6 +118,13 @@ never deducted from your site points.
 
 **Can the token leak?** No. It lives only in server-side settings, is excluded
 from the public config and masked in the admin API; clients never sign anything.
+
+**"No payment apps yet" on Energy Planet?** Click **New App** first; no
+credentials exist before that, so the page keeps showing "Not enabled".
+
+**The landing page says MD5 — which one do I use?** That is the EPay-compatible
+path. Credentials from a newly created app (`pay_` / `tk_`) use the native API;
+`pid` + key (MD5) is for existing EPay integrations. Pick one in Site Settings.
 
 **What if the owner hasn't configured it?** Both directions stay off, the page
 shows "Not enabled", and the rest of the site is unaffected.

@@ -745,8 +745,37 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
                 <b>只在这里填，不用环境变量、不用 Worker Secret、保存即生效</b>；令牌只回掩码，绝不进公开配置。
               </div>
               <div class="grid2">
+                <div><span class="dim">接入协议</span><select id="sNlPayProtocol">
+                  <option value="native">原生接口（新建应用拿到 pay_ / tk_）</option>
+                  <option value="epay">易支付兼容（页面「怎么接入」那套）</option>
+                </select></div>
+                <div><span class="dim">易支付签名方式</span><select id="sNlPaySignType">
+                  <option value="MD5">MD5（页面默认，参数排序后拼密钥）</option>
+                  <option value="RSA">RSA · SHA256WithRSA（V2）</option>
+                </select></div>
+              </div>
+              <div class="hint" style="margin:8px 0">
+                <b>两套都能用，别混填</b>：点「新建应用」拿到的 <span class="mono">pay_</span> 编号 +
+                <span class="mono">tk_</span> 令牌走<b>原生接口</b>；能量星球首页「怎么接入」列的是
+                <b>易支付兼容</b>（<span class="mono">/payment/api/pay/create</span>、MD5、异步通知返回
+                <span class="mono">success</span>），用<b>商户号 pid + 密钥</b>。按你实际拿到的凭据选一个。
+                「积分 → 能量」转出只有原生接口支持，仍要填 pay_ / tk_。
+              </div>
+              <div class="grid2">
                 <div><span class="dim">支付应用编号 Payment ID</span><input id="sNlPayAppId" type="text" autocomplete="off" placeholder="pay_..."></div>
                 <div><span class="dim">原生接口令牌 Token（留空不修改）</span><input id="sNlPayToken" type="password" autocomplete="new-password" placeholder="tk_..."></div>
+              </div>
+              <div class="grid2" style="margin-top:8px">
+                <div><span class="dim">易支付商户号 pid</span><input id="sNlPayEpayPid" type="text" autocomplete="off" placeholder="应用卡片上的商户号"></div>
+                <div><span class="dim">易支付密钥 / RSA 私钥 PEM（留空不修改）</span><input id="sNlPayEpayKey" type="password" autocomplete="new-password" placeholder="MD5 密钥 或 PEM 私钥"></div>
+                <div><span class="dim">平台公钥 PEM（RSA 验通知用）</span><input id="sNlPayPlatformPub" type="text" autocomplete="off" placeholder="-----BEGIN PUBLIC KEY-----"></div>
+                <div><span class="dim">1 金额单位（元）= 多少能量</span><input id="sNlPayEnergyPerMoney" type="number" min="1" placeholder="100"></div>
+              </div>
+              <div style="margin:8px 0">
+                <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px"><input id="sNlPayClearEpayKey" type="checkbox"> 清除已保存的易支付密钥</label>
+              </div>
+              <div class="grid2">
+                <div><span class="dim">异步通知 notify_url（留空 = 自动生成）</span><input id="sNlPayNotifyUrl" type="text" autocomplete="off" placeholder="https://.../api/energy/notify"></div>
               </div>
               <div style="margin:8px 0">
                 <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px"><input id="sNlPayEnabled" type="checkbox"> 启用「能量 → 本站积分」收银台</label>
@@ -1473,6 +1502,18 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
       async function loadEnergyConfig() {
         try {
           const a = await api.get('/api/admin/energy/config');
+          const $sel = (id) => document.getElementById(id) as HTMLSelectElement | null;
+          if ($sel('sNlPayProtocol')) $sel('sNlPayProtocol').value = a.protocol || 'native';
+          if ($sel('sNlPaySignType')) $sel('sNlPaySignType').value = a.signType || 'MD5';
+          if ($e('sNlPayEpayPid')) $e('sNlPayEpayPid').value = a.epayPid || '';
+          if ($e('sNlPayPlatformPub')) $e('sNlPayPlatformPub').value = a.platformPublicKeySet ? (a.platformPublicKey || '') : '';
+          if ($e('sNlPayEnergyPerMoney')) $e('sNlPayEnergyPerMoney').value = String(a.energyPerMoney || 100);
+          if ($e('sNlPayNotifyUrl')) $e('sNlPayNotifyUrl').value = a.notifyUrlExplicit ? (a.notifyUrl || '') : '';
+          if ($e('sNlPayClearEpayKey')) $e('sNlPayClearEpayKey').checked = false;
+          if ($e('sNlPayEpayKey')) {
+            $e('sNlPayEpayKey').value = '';
+            $e('sNlPayEpayKey').placeholder = a.epayKeySet ? (a.epayKeyMasked + '（留空不修改）') : 'MD5 密钥 / PEM 私钥';
+          }
           if ($e('sNlPayAppId')) $e('sNlPayAppId').value = a.appId || '';
           if ($e('sNlPayPointsPer100')) $e('sNlPayPointsPer100').value = String(a.pointsPer100);
           if ($e('sNlPayOutPointsPerEnergy')) $e('sNlPayOutPointsPerEnergy').value = String(a.outPointsPerEnergy);
@@ -1491,7 +1532,9 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
           if (hint) {
             hint.innerHTML = '<span class="badge ' + (a.ready ? 'ok' : 'warn') + '">' + (a.ready ? '收银台可用' : '未启用') + '</span> ' +
               '<span class="badge ' + (a.outReady ? 'ok' : '') + '">' + (a.outReady ? '转出可用' : '转出未启用') + '</span> ' +
-              '回调地址：<b class="mono">' + esc(a.callbackUrl || '(未生成)') + '</b> · ' +
+              '协议 <b>' + esc(a.protocol === 'epay' ? ('易支付 ' + a.signType) : '原生 HMAC') + '</b> · ' +
+              '异步通知：<b class="mono">' + esc(a.notifyUrl || '(未生成)') + '</b> · ' +
+              '同步返回：<b class="mono">' + esc(a.callbackUrl || '(未生成)') + '</b> · ' +
               '共 ' + esc(a.stats?.total || 0) + ' 单，收入 ' + esc(a.stats?.energyIn || 0) + ' 能量 / ' +
               esc(a.stats?.pointsIn || 0) + ' 积分，转出 ' + esc(a.stats?.energyOut || 0) + ' 能量。';
           }
@@ -1502,9 +1545,17 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
               await api.post('/api/admin/energy/config', {
                 enabled: !!$e('sNlPayEnabled')?.checked,
                 outEnabled: !!$e('sNlPayOutEnabled')?.checked,
+                protocol: (document.getElementById('sNlPayProtocol') as HTMLSelectElement | null)?.value || 'native',
+                signType: (document.getElementById('sNlPaySignType') as HTMLSelectElement | null)?.value || 'MD5',
                 appId: $e('sNlPayAppId')?.value || '',
                 token: $e('sNlPayToken')?.value || '',
                 clearToken: !!$e('sNlPayClearToken')?.checked,
+                epayPid: $e('sNlPayEpayPid')?.value || '',
+                epayKey: $e('sNlPayEpayKey')?.value || '',
+                clearEpayKey: !!$e('sNlPayClearEpayKey')?.checked,
+                platformPublicKey: $e('sNlPayPlatformPub')?.value || '',
+                energyPerMoney: Number($e('sNlPayEnergyPerMoney')?.value || 100),
+                notifyUrl: $e('sNlPayNotifyUrl')?.value || '',
                 pointsPer100: Number($e('sNlPayPointsPer100')?.value || 100),
                 outPointsPerEnergy: Number($e('sNlPayOutPointsPerEnergy')?.value || 3),
                 outMin: Number($e('sNlPayOutMin')?.value || 10),

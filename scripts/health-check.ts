@@ -2425,6 +2425,21 @@ for (const wf of ['.github/workflows/android-apk.yml',
 }
 check(/energy-regression\.ts/.test(read('.github/workflows/deploy.yml')),
   '部署 CI 包含能量兑换专项回归');
+check(fs.existsSync('src/lib/md5.ts') && /epayContent/.test(energyPay) &&
+      /verifyEpay/.test(energyPay) && /pay\/create/.test(energyPay),
+  '易支付兼容：纯 TS MD5 + 待签串 + 验签 + 下单接口');
+check(/app\.get\('\/notify'/.test(energyRoute) &&
+      /c\.text\('success'\)/.test(energyRoute),
+  '异步 notify 验签后回纯文本 success');
+check(/sNlPayProtocol/.test(energyAdminUi) &&
+      /nl_pay_epay_key/.test(read('src/routes/admin.ts')),
+  '后台可切换协议、易支付密钥列入敏感字段');
+check(/还没有收款应用/.test(read('docs-src/energy.md')) &&
+      /易支付兼容/.test(read('docs-src/energy.md')) &&
+      /No payment apps yet/.test(read('docs-src/en/energy.md')),
+  '中英文档说明「还没有收款应用」与两套协议差异');
+check(/易支付/.test(read('README.md')) && /接入协议/.test(read('README.md')),
+  'README 记录双协议口径');
 check(/launchUrl\(/.test(read('flutter/lib/pages_account.dart'))
   && /appTokenExchange/.test(read('flutter/lib/pages_account.dart'))
   && /url_launcher/.test(flPub),

@@ -15,6 +15,7 @@ import {
 
 type Config = {
   enabled: boolean; outEnabled: boolean; packages: number[];
+  protocol: string; signType: string; energyPerMoney: number;
   pointsPer100: number; outPointsPerEnergy: number; outMin: number; outMax: number;
   callbackUrl: string; appId: string; origin: string; loggedIn: boolean;
   bound: { userId: string; username: string } | null;
@@ -105,6 +106,8 @@ export function EnergyCard() {
 
   const inPoints = (amount: number) => cfg ? Math.max(1, Math.floor(amount * cfg.pointsPer100 / 100)) : 0;
   const outPoints = (amount: number) => cfg ? amount * cfg.outPointsPerEnergy : 0;
+  const moneyOf = (amount: number) => cfg?.protocol === 'epay'
+    ? (amount / cfg.energyPerMoney).toFixed(2) : '';
 
   return (
     <div className="card" id="energyCard">
@@ -115,6 +118,7 @@ export function EnergyCard() {
             {cfg?.enabled ? '能量收银台已启用' : '尚未启用'}
           </span>
           {cfg?.outEnabled && <span className="badge inf" data-en="Withdraw enabled">积分转能量已启用</span>}
+          {cfg?.protocol === 'epay' && <span className="badge inf">易支付 {cfg?.signType}</span>}
         </div>
       </div>
 
@@ -127,12 +131,13 @@ export function EnergyCard() {
           data-en="Pick a package, pay with NodeLoc energy at the official checkout. Points are credited only after the server verifies the order (signature + server-side status query), never from the browser redirect alone.">
           选套餐 → 在 NodeLoc 官方收银台用能量付款。<b>只有服务端验签并主动查单确认后</b>才入账，浏览器跳转本身不算到账。
           {cfg ? ` 当前比例：100 能量 = ${cfg.pointsPer100} 积分。` : ''}
+          {cfg?.protocol === 'epay' && ` 易支付兼容模式下金额按应用汇率折算：1 金额单位 = ${cfg.energyPerMoney} 能量。`}
         </p>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
           {(cfg?.packages || []).map((a) => (
             <button key={a} className={pkg === a ? 'btn primary sm' : 'btn sm ghost'} disabled={busy || !cfg?.enabled}
               onClick={() => setPkg(a)}>
-              {a} 能量 <span className="dim">→ {inPoints(a)} 积分</span>
+              {a} 能量 <span className="dim">→ {inPoints(a)} 积分{moneyOf(a) ? ` · 应付 ${moneyOf(a)}` : ''}</span>
             </button>
           ))}
           <button className="btn primary" disabled={busy || !cfg?.enabled || !pkg} onClick={() => void create()}
@@ -276,6 +281,14 @@ export default function EnergyPage() {
                 data-en="The site never sees your NodeLoc password and never asks for your personal token. The payment app credentials live only in Site Settings on the server.">
                 本站<b>不会索要你的 NodeLoc 密码或个人令牌</b>；支付应用凭证只保存在服务端「站点设置」里，后台只显示掩码。
               </p>
+              <p className="hint" style={{ marginTop: 8 }}
+                data-en="If the Energy Planet page says 'No payment apps yet', the site owner must click New App first. NodeLoc offers two protocols: the native API (pay_ / tk_ credentials, HMAC-SHA256) and the EPay-compatible API (pid + key, MD5 or RSA, async notify returning success). The owner picks one in Site Settings; both credit points only after a server-side status query.">
+                站长那边如果能量星球首页显示<b>「还没有收款应用」</b>，要先点右上角<b>「新建应用」</b>。
+                NodeLoc 有<b>两套协议</b>：新建应用拿到的 <span className="mono">pay_</span> /
+                <span className="mono">tk_</span> 走原生接口（HMAC-SHA256）；首页「怎么接入」列的是
+                <b>易支付兼容</b>（商户号 pid + 密钥，MD5 或 RSA，异步通知返回 <span className="mono">success</span>）。
+                后台选其一即可，两套都坚持「服务端主动查单后才入账」。
+              </p>
             </section>
 
             <section className="card ne-sec" id="ne-flow">
@@ -283,7 +296,7 @@ export default function EnergyPage() {
               <ol style={{ paddingLeft: 18, margin: 0 }}>
                 <li data-en="Choose a package. The site creates a unique order number and calls the official /payment/pay/{id}/process API with an HMAC-SHA256 signature.">选套餐，站点生成唯一订单号，用 HMAC-SHA256 签名调用官方下单接口。</li>
                 <li data-en="You land on www.nodeloc.com's official checkout and pay with energy; the order expires after 30 minutes.">你跳到 <span className="mono">www.nodeloc.com</span> 官方收银台用能量付款，订单 30 分钟未付自动过期。</li>
-                <li data-en="The browser returns to /api/energy/callback. The site verifies the callback signature but NEVER credits from it: it calls the query API server-side, confirms status=completed and matches order number and amount, then credits points exactly once.">浏览器回到 <span className="mono">/api/energy/callback</span>：站点<b>先验签</b>，但<b>绝不凭回调直接入账</b>——服务端再调查单接口，确认 <span className="mono">completed</span>、订单号与金额一致，才幂等加分一次。</li>
+                <li data-en="Native: the browser returns to /api/energy/callback; EPay: NodeLoc sends a signed async GET to /api/energy/notify. Both are verified, but NEITHER credits points directly: the server queries the order status, matches order id and amount, then credits exactly once. The notify endpoint answers with plain text success so NodeLoc stops retrying.">原生模式浏览器回到 <span className="mono">/api/energy/callback</span>；易支付模式由 NodeLoc 向 <span className="mono">/api/energy/notify</span> 发<b>带签名的服务端异步 GET</b>。两者都先验签，但<b>绝不凭通知直接入账</b>——服务端再主动查单，确认订单号与金额一致才幂等加分一次；异步通知回纯文本 <span className="mono">success</span>，避免平台重试 5 次。</li>
                 <li data-en="For points → energy, points are deducted first; if the official transfer fails (bad user ID/username, insufficient app balance, rate limit), points are rolled back automatically.">积分转能量：先扣积分，官方转账失败（用户 ID / 用户名不匹配、应用余额不足、限流等）自动原额回滚。</li>
               </ol>
               <p className="hint" style={{ marginTop: 10 }}

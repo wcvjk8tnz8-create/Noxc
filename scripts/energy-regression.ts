@@ -34,6 +34,8 @@ const read = (p: string) => fs.readFileSync(path.resolve(p), 'utf8');
 
 const TOKEN = 'tk_test_token_0123456789';
 const APP_ID = 'pay_noxc_test';
+const EPAY_PID = '1001';
+const EPAY_KEY = 'merchant_secret_noxc';
 const ORIGIN = 'https://www.nodeloc.com';
 const CALLBACK_FIELDS_NODE = [
   'transaction_id', 'external_reference', 'amount', 'platform_fee',
@@ -61,26 +63,51 @@ type MockState = {
   queryRef: string | null;
   transferFail: boolean;
   refundFail: boolean;
+  epayStatus: string;
+  epayMoney: string;
+  epayRef: string;
 };
 const mock: MockState = {
   calls: [], queryStatus: 'pending', queryAmount: null, queryRef: null,
   transferFail: false, refundFail: false,
+  epayStatus: 'pending', epayMoney: '1.00', epayRef: '',
 };
 
 const realFetch = globalThis.fetch;
 (globalThis as any).fetch = async (input: any, init?: any) => {
   const u = new URL(String(input));
   if (u.origin !== ORIGIN) throw new Error('回归里不允许访问非 NodeLoc 地址：' + u.origin);
-  const body = JSON.parse(String(init?.body || '{}'));
-  const sig = String(body.signature || '');
+  const rawBody = String(init?.body || '{}');
+  const body: any = rawBody.trim().startsWith('{')
+    ? JSON.parse(rawBody)
+    : Object.fromEntries(new URLSearchParams(rawBody));
+  const isEpay = u.pathname.startsWith('/payment/api/');
+  const sig = String(body.signature || body.sign || '');
   const fields = { ...body };
   delete fields.signature;
-  const sigOk = sig === officialSign(fields);
+  delete fields.sign;
+  // 易支付 MD5：待签串（排除 sign/sign_type/空值）末尾直接拼商户密钥
+  const { md5Hex } = await import('../src/lib/md5.js');
+  const { epayContent } = await import('../src/lib/nodelocPay.js');
+  const sigOk = isEpay
+    ? sig === md5Hex(epayContent(fields) + EPAY_KEY)
+    : sig === officialSign(fields);
   mock.calls.push({ path: u.pathname, body, sigOk });
   const json = (data: any, status = 200) => new Response(JSON.stringify(data), {
     status, headers: { 'Content-Type': 'application/json' },
   });
   if (!sigOk) return json({ success: false, message: 'signature mismatch' }, 403);
+  if (u.pathname.includes('/pay/create')) {
+    return json({ code: 0, trade_no: 'txn_epay',
+      payurl: `${ORIGIN}/payment/pay/txn_epay`, out_trade_no: body.out_trade_no });
+  }
+  if (u.pathname.includes('/pay/query')) {
+    return json({ code: 0, out_trade_no: mock.epayRef, trade_no: 'txn_epay',
+      money: mock.epayMoney, trade_status: mock.epayStatus });
+  }
+  if (u.pathname.includes('/pay/refund')) {
+    return json({ code: 0, trade_no: body.trade_no, money: body.money, status: 'refunded' });
+  }
   if (u.pathname.includes('/process')) {
     const amount = Number(body.amount);
     return json({ success: true, payment_url: `${ORIGIN}/payment/pay/txn_test`, transaction_id: 'txn_test', status: 'pending', amount });
@@ -347,6 +374,131 @@ let firstOrder = '';
   check(refundCall?.sigOk === true, '退款请求签名正确');
 }
 
+/* ---------------- G. 易支付兼容（用户截图「怎么接入」那套） ---------------- */
+{
+  const { md5Hex } = await import('../src/lib/md5.js');
+  const { epayContent, epayMd5Sign } = await import('../src/lib/nodelocPay.js');
+
+  check(md5Hex('abc') === '900150983cd24fb0d6963f7d28e17f72' &&
+        md5Hex('') === 'd41d8cd98f00b204e9800998ecf8427e',
+    '纯 TS MD5 通过 RFC 1321 标准向量（Workers 无原生 MD5）');
+  const epayFields = {
+    pid: EPAY_PID, out_trade_no: 'NLE-1', name: 'Noxc 积分', money: '1.00',
+    notify_url: 'https://x.test/api/energy/notify',
+    return_url: 'https://x.test/api/energy/callback',
+    sign_type: 'MD5', sign: 'ignored', empty: '',
+  };
+  check(epayContent(epayFields) ===
+    'money=1.00&name=Noxc 积分&notify_url=https://x.test/api/energy/notify' +
+    '&out_trade_no=NLE-1&pid=1001&return_url=https://x.test/api/energy/callback',
+    '易支付待签串：排除 sign/sign_type/空值，按 key 升序，不 URL 编码');
+  check(epayMd5Sign(epayFields, EPAY_KEY) === md5Hex(epayContent(epayFields) + EPAY_KEY),
+    'MD5 签名 = md5(待签串 + 商户密钥)，小写十六进制');
+
+  // 切到易支付兼容 + MD5，凭据只走后台 settings
+  asUser({ id: 1, role: 'admin' });
+  await j(await post('/api/admin/energy/config', {
+    protocol: 'epay', signType: 'MD5', enabled: true,
+    epayPid: EPAY_PID, epayKey: EPAY_KEY, energyPerMoney: 100,
+  }));
+  const cfgAdmin = await j(await req('/api/admin/energy/config'));
+  check(cfgAdmin.protocol === 'epay' && cfgAdmin.signType === 'MD5' &&
+        cfgAdmin.ready === true && cfgAdmin.epayKeySet === true &&
+        !cfgAdmin.epayKeyMasked.includes(EPAY_KEY),
+    '后台切协议后 ready=true，易支付密钥只回掩码');
+  check(cfgAdmin.notifyUrl.endsWith('/api/energy/notify') &&
+        cfgAdmin.callbackUrl.endsWith('/api/energy/callback'),
+    '后台同时给出异步 notify_url 与同步 return_url');
+  const pubCfg = await j(await req('/api/energy/config'));
+  check(pubCfg.protocol === 'epay' && pubCfg.enabled === true &&
+        JSON.stringify(pubCfg).includes(EPAY_KEY) === false,
+    '公开配置回显协议但绝不泄漏商户密钥');
+
+  // 下单：100 能量 / 汇率 100 = money 1.00
+  asUser({ id: 2, role: 'user' });
+  mock.epayRef = ''; mock.epayStatus = 'pending'; mock.epayMoney = '1.00';
+  const beforeAll = pointsOf(2);
+  const epayOrder = await j(await post('/api/energy/orders', { amount: 100 }));
+  check(epayOrder.success === true && epayOrder.money === '1.00' &&
+        epayOrder.paymentUrl.includes('txn_epay'),
+    '易支付下单：能量按汇率折成 money=1.00，返回官方收银台地址');
+  const epayId = epayOrder.orderId;
+  check(orderOf(epayId)?.protocol === 'epay' && orderOf(epayId)?.money === '1.00',
+    '订单锁定协议与金额，之后切协议也不会查错接口');
+  const createCall = mock.calls.find((c) => c.path.includes('/pay/create'));
+  check(createCall?.sigOk === true && createCall?.body?.sign_type === 'MD5' &&
+        createCall?.body?.notify_url?.includes('/api/energy/notify'),
+    '易支付下单请求 MD5 签名正确、带 notify_url / sign_type=MD5');
+
+  // ① 伪造签名异步通知 → 403 fail，绝不入账
+  const baseNotify: Record<string, string> = {
+    pid: EPAY_PID, out_trade_no: epayId, trade_no: 'txn_epay',
+    money: '1.00', trade_status: 'TRADE_SUCCESS', sign_type: 'MD5',
+  };
+  const forged = { ...baseNotify, sign: '0'.repeat(32) };
+  const rBad = await req('/api/energy/notify?' + new URLSearchParams(forged).toString());
+  check(rBad.status === 403 && (await rBad.text()) === 'fail',
+    '伪造签名的异步通知被拒（403 / fail，不回 success）');
+  check(pointsOf(2) === beforeAll, '伪造异步通知不入账');
+
+  // ② 验签通过但查单未完成 → 回 success，仍不入账
+  const goodSign = md5Hex(epayContent(baseNotify) + EPAY_KEY);
+  const goodNotify = { ...baseNotify, sign: goodSign };
+  const notifyUrl = '/api/energy/notify?' + new URLSearchParams(goodNotify).toString();
+  mock.epayRef = epayId; mock.epayStatus = 'pending';
+  const rPending = await req(notifyUrl);
+  check(rPending.status === 200 && (await rPending.text()) === 'success',
+    '验签通过回纯文本 success（避免平台重试 5 次）');
+  check(pointsOf(2) === beforeAll, '查单未完成时异步通知也不直接发货');
+
+  // ③ 查单 TRADE_SUCCESS + 金额一致 → 入账一次
+  mock.epayStatus = 'TRADE_SUCCESS';
+  const rOk = await req(notifyUrl);
+  check((await rOk.text()) === 'success' && pointsOf(2) === beforeAll + 100,
+    '服务端查单确认后异步通知入账 +100');
+  check(orderOf(epayId)?.status === 'completed', '易支付订单推进到 completed');
+
+  // ④ 重复通知幂等
+  await req(notifyUrl);
+  check(pointsOf(2) === beforeAll + 100, '重复异步通知幂等，不重复加分');
+
+  // ⑤ 金额不符的通知：绝不入账
+  const wrongMoney = { ...baseNotify, money: '9.99' };
+  const wrongSign = md5Hex(epayContent(wrongMoney) + EPAY_KEY);
+  mock.epayStatus = 'TRADE_SUCCESS';
+  const rWrong = await req('/api/energy/notify?' +
+    new URLSearchParams({ ...wrongMoney, sign: wrongSign }).toString());
+  check((await rWrong.text()) === 'success' && pointsOf(2) === beforeAll + 100,
+    '通知金额与订单不符：回 success 停止重试，但不入账');
+
+  // ⑥ 同步 return_url 只做展示，不作为到账凭证
+  const epayOrder2 = await j(await post('/api/energy/orders', { amount: 100 }));
+  mock.epayRef = epayOrder2.orderId; mock.epayStatus = 'TRADE_SUCCESS';
+  const ret = await req('/api/energy/callback?' + new URLSearchParams({
+    out_trade_no: epayOrder2.orderId, trade_no: 'txn_epay', money: '1.00',
+    trade_status: 'TRADE_SUCCESS', sign_type: 'MD5',
+    sign: md5Hex(epayContent({
+      out_trade_no: epayOrder2.orderId, trade_no: 'txn_epay', money: '1.00',
+      trade_status: 'TRADE_SUCCESS', sign_type: 'MD5',
+    }) + EPAY_KEY),
+  }).toString());
+  check(ret.status === 302, '易支付同步 return_url 只 302 回独立页');
+
+  // ⑦ 全额退款（易支付 money 必须与原订单一致）
+  asUser({ id: 1, role: 'admin' });
+  const beforeRefund = pointsOf(2);
+  const refunded = await j(await post(`/api/admin/energy/orders/${epayId}/refund`, {}));
+  check(refunded.success === true && pointsOf(2) === beforeRefund - 100 &&
+        orderOf(epayId)?.status === 'refunded',
+    '易支付全额退款：money 与原订单一致，积分回滚');
+  const refundCall = mock.calls.find((c) => c.path.includes('/pay/refund'));
+  check(refundCall?.sigOk === true && refundCall?.body?.money === '1.00',
+    '易支付退款请求签名正确且带原订单金额');
+
+  // 切回原生，避免影响其它静态断言
+  await j(await post('/api/admin/energy/config', { protocol: 'native' }));
+}
+
 /* ---------------- F. 静态断言 / 反向对照 ---------------- */
 {
   const pay = read('src/lib/nodelocPay.ts');
@@ -390,6 +542,17 @@ let firstOrder = '';
   check(/## 27\./.test(readme) && /### Z\.18/.test(readme) &&
         /已归档/.test(readme), 'README 第 27 节 + 文末 Z.18 + App 归档标注');
   check(/energy-regression\.ts/.test(deploy), 'CI 部署流程包含能量专项回归');
+  check(fs.existsSync('src/lib/md5.ts') && /epayContent/.test(pay) &&
+        /verifyEpay/.test(pay) && /pay\/create/.test(pay),
+    '易支付兼容：纯 TS MD5 + 待签串 + 验签 + /pay/create');
+  check(/app\.get\('\/notify'/.test(route) && /app\.post\('\/notify'/.test(route) &&
+        /c\.text\('success'\)/.test(route),
+    '异步 notify 支持 GET/POST，验签后回纯文本 success');
+  check(/nl_pay_epay_key/.test(read('src/routes/admin.ts')) &&
+        /sNlPayProtocol/.test(read('src/app/legacy/admin.ts')),
+    '易支付密钥列入后台敏感字段、后台有协议切换');
+  check(/epayPaidMatches/.test(route) && /energyPerMoney/.test(pay),
+    '易支付查单比对 out_trade_no / money / 状态，按汇率折能量');
 
   const wfs = ['.github/workflows/android-apk.yml', '.github/workflows/ios-ipa.yml', '.github/workflows/flutter-app.yml'];
   for (const wf of wfs) {

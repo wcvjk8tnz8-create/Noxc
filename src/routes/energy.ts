@@ -19,9 +19,10 @@ import { addPoints, getPoints, ensurePoints, UNLIMITED_POINTS } from '../lib/poi
 import { pointRules } from './points.js';
 import { invalidateSettings } from '../lib/settingsCache.js';
 import {
-  nlPayConfig, payReady, outReady, maskToken, verifyCallback,
+  nlPayConfig, payReady, outReady, maskToken, verifyCallback, verifyEpay,
   createOrder, queryOrder, refundOrder, transferEnergy, paidMatches,
-  NL_PAY_DEFAULTS,
+  createEpayOrder, queryEpayOrder, refundEpayOrder, epayPaidMatches,
+  NL_PAY_DEFAULTS, NL_PAY_NOTIFY_PATH,
 } from '../lib/nodelocPay.js';
 
 const app = new Hono();
@@ -44,6 +45,8 @@ async function ensureTable(env: any) {
        fee INTEGER,
        total_deduction INTEGER,
        detail TEXT,
+       protocol TEXT,
+       money TEXT,
        created_at INTEGER NOT NULL,
        updated_at INTEGER NOT NULL,
        paid_at INTEGER
@@ -51,6 +54,11 @@ async function ensureTable(env: any) {
   ).run();
   await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_nle_user ON nodeloc_energy_orders(user_id, created_at)').run();
   await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_nle_status ON nodeloc_energy_orders(status)').run();
+  /* 老库没有 money / protocol 两列时补上：不依赖部署脚本先跑 migration。 */
+  const cols: any = await env.DB.prepare('PRAGMA table_info(nodeloc_energy_orders)').all().catch(() => ({ results: [] }));
+  const names = new Set((cols.results || []).map((r: any) => String(r.name)));
+  if (!names.has('money')) await env.DB.prepare('ALTER TABLE nodeloc_energy_orders ADD COLUMN money TEXT').run().catch(() => {});
+  if (!names.has('protocol')) await env.DB.prepare('ALTER TABLE nodeloc_energy_orders ADD COLUMN protocol TEXT').run().catch(() => {});
 }
 
 function randHex(n: number): string {
@@ -79,6 +87,8 @@ function publicShape(order: any) {
     toUsername: order.to_username || '',
     fee: order.fee ?? null,
     totalDeduction: order.total_deduction ?? null,
+    money: order.money || '',
+    protocol: order.protocol || 'native',
     detail: order.detail || '',
     createdAt: Number(order.created_at),
     paidAt: order.paid_at ? Number(order.paid_at) : null,
@@ -96,9 +106,16 @@ async function settle(c: any, id: string): Promise<{ ok: boolean; duplicate?: bo
   if (o.status !== 'pending' || !o.transaction_id) return { ok: false, message: '订单不是待支付状态' };
 
   const cfg = await nlPayConfig(env, c.req.url);
-  const q = await queryOrder(cfg, String(o.transaction_id));
+  // 订单创建时就锁定协议：之后站长切协议也不会让旧订单查错接口
+  const epay = (o.protocol || cfg.protocol) === 'epay';
+  const q = epay
+    ? await queryEpayOrder(cfg, o.order_id, String(o.transaction_id || ''))
+    : await queryOrder(cfg, String(o.transaction_id));
   if (!q.ok) return { ok: false, message: q.message };
-  if (!paidMatches(q.data, o.order_id, Number(o.amount))) {
+  const matched = epay
+    ? epayPaidMatches(q.data, o.order_id, Number(o.amount), cfg.energyPerMoney)
+    : paidMatches(q.data, o.order_id, Number(o.amount));
+  if (!matched) {
     return { ok: false, message: 'NodeLoc 订单未完成，或订单号 / 金额与本站不一致，暂不入账' };
   }
   const d = q.data?.transaction || q.data?.data || q.data || {};
@@ -109,8 +126,8 @@ async function settle(c: any, id: string): Promise<{ ok: boolean; duplicate?: bo
      WHERE order_id = ? AND status = 'pending'`
   ).bind(
     now(), now(),
-    Number(d.platform_fee ?? 0) || 0,
-    Number(d.merchant_points ?? 0) || 0,
+    Number(d.platform_fee ?? d.fee ?? 0) || 0,
+    Number(d.merchant_points ?? d.points ?? 0) || 0,
     id,
   ).run();
   // D1 的 meta.changes 为 0 表示并发下已被另一请求先入账，绝不重复加分
@@ -139,6 +156,10 @@ app.get('/config', async (c) => {
   return ok(c, {
     enabled: payReady(cfg),
     outEnabled: outReady(cfg),
+    protocol: cfg.protocol,
+    signType: cfg.signType,
+    energyPerMoney: cfg.energyPerMoney,
+    notifyUrl: cfg.notifyUrl,
     packages: cfg.packages,
     pointsPer100: cfg.pointsPer100,
     outPointsPerEnergy: cfg.outPointsPerEnergy,
@@ -159,12 +180,14 @@ app.get('/callback', async (c) => {
   let msg = '';
   try {
     const cfg = await nlPayConfig(c.env, c.req.url);
-    if (!cfg.token) {
-      msg = '站点尚未配置 NodeLoc 支付令牌';
-    } else if (!(await verifyCallback(q as Record<string, string>, cfg.token))) {
-      msg = '回调签名校验失败';
+    // 同步 return_url 只做展示，不是到账凭证；仍验签并顺手触发服务端查单兜底
+    const signed = cfg.protocol === 'epay'
+      ? await verifyEpay(q as Record<string, string>, cfg)
+      : (!!cfg.token && await verifyCallback(q as Record<string, string>, cfg.token));
+    if (!signed) {
+      msg = cfg.protocol === 'epay' ? '同步返回签名校验失败' : '站点尚未配置支付令牌或回调签名校验失败';
     } else {
-      const id = String(q.external_reference || '');
+      const id = String(q.external_reference || q.out_trade_no || '');
       const r = await settle(c, id);
       state = r.ok ? 'ok' : 'pending';
       msg = r.message;
@@ -173,11 +196,49 @@ app.get('/callback', async (c) => {
     msg = `回调处理异常：${String(e).slice(0, 120)}`;
   }
   const url = new URL('/energy', c.req.url);
-  url.searchParams.set('order', String(q.external_reference || ''));
+  url.searchParams.set('order', String(q.external_reference || q.out_trade_no || ''));
   url.searchParams.set('state', state);
   if (msg) url.searchParams.set('msg', msg.slice(0, 160));
   return c.redirect(url.toString(), 302);
 });
+
+/* ---------------- 服务端异步通知 notify_url（易支付兼容） ----------------
+   NodeLoc 付款成功后向这里发**带签名的 GET/POST**。验签 + 核对
+   pid / out_trade_no / money / trade_status，再走 settle 主动查单入账。
+   只要验签通过且订单存在就回纯文本 success —— 不回会被重试 5 次；
+   验签失败必须拒绝，不能回成功应答。                                */
+async function handleNotify(c: any) {
+  const raw = c.req.method === 'GET'
+    ? (c.req.query() as Record<string, string>)
+    : await c.req.parseBody().catch(() => ({} as Record<string, unknown>));
+  const f: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw)) f[k] = String(v ?? '');
+  const cfg = await nlPayConfig(c.env, c.req.url);
+  if (!(await verifyEpay(f, cfg))) return c.text('fail', 403);
+  if (String(f.pid || '') !== cfg.epayPid) return c.text('fail', 403);
+  const id = String(f.out_trade_no || '');
+  if (!id) return c.text('fail', 400);
+  await ensureTable(c.env);
+  const o: any = await c.env.DB.prepare('SELECT * FROM nodeloc_energy_orders WHERE order_id = ?').bind(id).first();
+  if (!o) return c.text('success');   // 不是本站订单也别让平台反复重试
+  // 金额预检：money 必须等于下单时算出的金额；最终仍以服务端查单为准
+  const expected = String(o.money || (Number(o.amount) / cfg.energyPerMoney).toFixed(2));
+  if (f.money && Math.abs(Number(f.money) - Number(expected)) >= 0.005) {
+    await audit(c, null, 'energy.notify.amount_mismatch', id,
+      `通知金额 ${f.money} ≠ 订单金额 ${expected}`);
+    return c.text('success');        // 金额不符绝不入账，但不必重试
+  }
+  if (String(f.trade_status || '').toUpperCase() !== 'TRADE_SUCCESS' && f.trade_status) {
+    return c.text('success');        // 非成功状态不入账
+  }
+  if (o.status === 'pending') {
+    const r = await settle(c, id);
+    await audit(c, null, 'energy.notify', id, `${r.message}（trade_no=${f.trade_no || ''}）`);
+  }
+  return c.text('success');
+}
+app.get('/notify', handleNotify);
+app.post('/notify', handleNotify);
 
 /* ---------------- 用户：下单 / 查单 / 转出 ---------------- */
 
@@ -201,13 +262,17 @@ app.post('/orders', async (c) => {
 
   const id = orderId('NLE');
   const t = now();
+  const money = cfg.protocol === 'epay'
+    ? (amount / cfg.energyPerMoney).toFixed(2) : '';
   await c.env.DB.prepare(
     `INSERT INTO nodeloc_energy_orders
-     (order_id, user_id, kind, amount, points, status, created_at, updated_at)
-     VALUES (?,?,?,?,?,'pending',?,?)`
-  ).bind(id, u.id, 'in', amount, points, t, t).run();
+     (order_id, user_id, kind, amount, points, status, protocol, money, created_at, updated_at)
+     VALUES (?,?,?,?,?,'pending',?,?,?,?)`
+  ).bind(id, u.id, 'in', amount, points, cfg.protocol, money, t, t).run();
 
-  const r = await createOrder(cfg, amount, id, `Noxc 积分兑换 · ${amount} 能量`);
+  const r = cfg.protocol === 'epay'
+    ? await createEpayOrder(cfg, amount, id, `Noxc 积分兑换 · ${amount} 能量`, c.req.header('cf-connecting-ip') || '')
+    : await createOrder(cfg, amount, id, `Noxc 积分兑换 · ${amount} 能量`);
   if (!r.ok || !r.data?.payment_url || !r.data?.transaction_id) {
     await c.env.DB.prepare(
       "UPDATE nodeloc_energy_orders SET status = 'failed', detail = ?, updated_at = ? WHERE order_id = ?"
@@ -217,11 +282,12 @@ app.post('/orders', async (c) => {
   await c.env.DB.prepare(
     'UPDATE nodeloc_energy_orders SET transaction_id = ?, payment_url = ?, updated_at = ? WHERE order_id = ?'
   ).bind(String(r.data.transaction_id), String(r.data.payment_url), now(), id).run();
-  await audit(c, u.id, 'energy.order.create', id, `${amount} 能量 → ${points} 积分（待支付）`);
+  await audit(c, u.id, 'energy.order.create', id,
+    `${amount} 能量 → ${points} 积分（待支付，协议=${cfg.protocol}${money ? '，money=' + money : ''}）`);
   return ok(c, {
     orderId: id,
     paymentUrl: String(r.data.payment_url),
-    amount, points,
+    amount, points, money,
     expiresIn: 1800,
   });
 });
@@ -333,9 +399,17 @@ admin.get('/config', async (c) => {
      FROM nodeloc_energy_orders`
   ).first().catch(() => ({}));
   return ok(c, {
+    protocol: cfg.protocol,
+    signType: cfg.signType,
     enabled: cfg.enabled,
     outEnabled: cfg.outEnabled,
     appId: cfg.appId,
+    epayPid: cfg.epayPid,
+    epayKeySet: !!cfg.epayKey,
+    epayKeyMasked: maskToken(cfg.epayKey),
+    platformPublicKeySet: !!cfg.platformPublicKey,
+    platformPublicKey: cfg.platformPublicKey,
+    energyPerMoney: cfg.energyPerMoney,
     tokenSet: !!cfg.token,
     tokenMasked: maskToken(cfg.token),
     pointsPer100: cfg.pointsPer100,
@@ -344,8 +418,11 @@ admin.get('/config', async (c) => {
     outMax: cfg.outMax,
     packages: cfg.packages.join(','),
     callbackUrl: cfg.callbackUrl,
+    notifyUrl: cfg.notifyUrl,
+    notifyUrlExplicit: !cfg.notifyAuto,
     callbackUrlExplicit: !cfg.callbackAuto,
     callbackPath: '/api/energy/callback',
+    notifyPath: NL_PAY_NOTIFY_PATH,
     ready: payReady(cfg),
     outReady: outReady(cfg),
     stats: {
@@ -367,9 +444,24 @@ admin.post('/config', async (c) => {
   };
   if (b.enabled !== undefined) await set('nl_pay_enabled', b.enabled ? '1' : '0');
   if (b.outEnabled !== undefined) await set('nl_pay_out_enabled', b.outEnabled ? '1' : '0');
+  if (b.protocol !== undefined) await set('nl_pay_protocol', b.protocol === 'epay' ? 'epay' : 'native');
+  if (b.signType !== undefined) await set('nl_pay_sign_type', b.signType === 'RSA' ? 'RSA' : 'MD5');
   if (b.appId !== undefined) await set('nl_pay_app_id', String(b.appId).trim().slice(0, 120));
   if (b.token !== undefined && String(b.token).trim()) await set('nl_pay_token', String(b.token).trim().slice(0, 300));
   if (b.clearToken) await set('nl_pay_token', '');
+  if (b.epayPid !== undefined) await set('nl_pay_epay_pid', String(b.epayPid).trim().slice(0, 120));
+  if (b.epayKey !== undefined && String(b.epayKey).trim()) await set('nl_pay_epay_key', String(b.epayKey).trim().slice(0, 4000));
+  if (b.clearEpayKey) await set('nl_pay_epay_key', '');
+  if (b.platformPublicKey !== undefined) await set('nl_pay_platform_public_key', String(b.platformPublicKey).trim().slice(0, 4000));
+  if (b.energyPerMoney !== undefined) {
+    const n = Number(b.energyPerMoney);
+    if (Number.isFinite(n)) await set('nl_pay_energy_per_money', Math.min(1000000, Math.max(1, Math.floor(n))));
+  }
+  if (b.notifyUrl !== undefined) {
+    const v = String(b.notifyUrl).trim();
+    if (v && !/^https:\/\//i.test(v)) return fail(c, '异步通知地址必须是 https:// 开头');
+    await set('nl_pay_notify_url', v.slice(0, 300));
+  }
   const num = (v: unknown, d: number, lo: number, hi: number) => {
     const n = Number(v);
     return Number.isFinite(n) ? Math.min(hi, Math.max(lo, Math.floor(n))) : d;
@@ -392,7 +484,9 @@ admin.post('/config', async (c) => {
   invalidateSettings();
   const cfg = await nlPayConfig(c.env, c.req.url);
   await audit(c, u?.id, 'admin.energy.config', 'site',
-    `enabled=${cfg.enabled ? 1 : 0} out=${cfg.outEnabled ? 1 : 0} app=${cfg.appId || '(空)'} token=${cfg.token ? '已配置' : '未配置'}`);
+    `protocol=${cfg.protocol}/${cfg.signType} enabled=${cfg.enabled ? 1 : 0} out=${cfg.outEnabled ? 1 : 0} ` +
+    `app=${cfg.appId || '(空)'} token=${cfg.token ? '已配置' : '未配置'} ` +
+    `pid=${cfg.epayPid || '(空)'} key=${cfg.epayKey ? '已配置' : '未配置'}`);
   return ok(c, { ready: payReady(cfg), outReady: outReady(cfg), tokenMasked: maskToken(cfg.token) });
 });
 
@@ -427,7 +521,10 @@ admin.post('/orders/:id/refund', async (c) => {
     return fail(c, '只有已完成入账的能量兑换订单可以退款');
   }
   const cfg = await nlPayConfig(c.env, c.req.url);
-  const r = await refundOrder(cfg, String(o.transaction_id), Number(o.amount));
+  const r = (o.protocol || cfg.protocol) === 'epay'
+    ? await refundEpayOrder(cfg, String(o.transaction_id),
+        String(o.money || (Number(o.amount) / cfg.energyPerMoney).toFixed(2)))
+    : await refundOrder(cfg, String(o.transaction_id), Number(o.amount));
   if (!r.ok) return fail(c, r.message, 502);
   const after = await addPoints(c.env.DB, Number(o.user_id), -Number(o.points),
     'nodeloc_energy_refund', `NodeLoc 订单退款回滚 -${Number(o.points)} 积分（${id}）`);
