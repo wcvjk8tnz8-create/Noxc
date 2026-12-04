@@ -2440,6 +2440,18 @@ check(/还没有收款应用/.test(read('docs-src/energy.md')) &&
   '中英文档说明「还没有收款应用」与两套协议差异');
 check(/易支付/.test(read('README.md')) && /接入协议/.test(read('README.md')),
   'README 记录双协议口径');
+check(/status === '1'/.test(energyPay) && /pay_info/.test(energyPay) &&
+      /mapi\.php/.test(energyPay) && /NL_EPAY_CLOSE/.test(energyPay) &&
+      /NL_EPAY_MERCHANT_INFO/.test(energyPay),
+  '易支付按官方接口表：查单状态 1/2/0、pay_info、按接口判 code、close/merchant-info');
+check(/fields\.sign_type !== 'RSA'/.test(energyPay) && /\^\\p\{White_Space\}/.test(energyPay),
+  'MD5/RSA 禁止降级、待签串排除纯空白值');
+check(/param: orderId/.test(energyPay) && !/clientip/.test(energyPay),
+  '下单只传官方文档字段（param 透传），不带其它实现的扩展字段');
+check(/setupCallbackUrl/.test(energyRoute) && /审核/.test(read('docs-src/energy.md')) &&
+      /应用编辑页/.test(read('docs-src/energy.md')),
+  '新建应用只填一个回调地址、审核后在详情选协议、汇率在编辑页');
+check(/expired/.test(energyRoute), '原生查单 expired 时订单不再无限 pending');
 check(/launchUrl\(/.test(read('flutter/lib/pages_account.dart'))
   && /appTokenExchange/.test(read('flutter/lib/pages_account.dart'))
   && /url_launcher/.test(flPub),

@@ -18,11 +18,14 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash, createHmac, webcrypto } from 'node:crypto';
+import { createHash, createHmac, webcrypto, generateKeyPairSync,
+         sign as nodeSign, verify as nodeVerify } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { Hono } from 'hono';
 import { energyRoutes, energyAdminRoutes } from '../src/routes/energy.js';
-import { sign, signPayload, CALLBACK_FIELDS } from '../src/lib/nodelocPay.js';
+import { sign, signPayload, CALLBACK_FIELDS,
+         epayContent, epayMd5Sign, verifyEpay, epayPaidMatches } from '../src/lib/nodelocPay.js';
+import { md5Hex } from '../src/lib/md5.js';
 
 // Node 24 的 globalThis.crypto 是 WebCrypto；老版本兜底
 if (!globalThis.crypto?.subtle) (globalThis as any).crypto = webcrypto;
@@ -55,6 +58,15 @@ function officialCallbackSign(params: Record<string, string>): string {
   return officialSign(f);
 }
 
+/* 官方 RSA V2：商户私钥签请求、平台公钥验应答与通知。两对密钥分开更贴近真实。 */
+const gen = () => generateKeyPairSync('rsa', {
+  modulusLength: 2048,
+  publicKeyEncoding: { type: 'spki', format: 'pem' },
+  privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+});
+const merchantPair = gen();
+const platformPair = gen();
+
 /* ---------------- mock NodeLoc 官方接口 ---------------- */
 type MockState = {
   calls: { path: string; body: any; sigOk: boolean }[];
@@ -63,14 +75,21 @@ type MockState = {
   queryRef: string | null;
   transferFail: boolean;
   refundFail: boolean;
-  epayStatus: string;
+  /** 官方 /pay/query：1 已付 / 2 已退款 / 0 其他 */
+  epayStatus: number;
   epayMoney: string;
   epayRef: string;
+  /** /pay/create 成功只保证 code:0 + pay_info，不保证返回 trade_no */
+  epayNoTradeNo: boolean;
+  epayCreateCode: number;
+  /** RSA V2 应答是否带平台签名：none / valid / bad */
+  epayRespSign: 'none' | 'valid' | 'bad';
 };
 const mock: MockState = {
   calls: [], queryStatus: 'pending', queryAmount: null, queryRef: null,
   transferFail: false, refundFail: false,
-  epayStatus: 'pending', epayMoney: '1.00', epayRef: '',
+  epayStatus: 0, epayMoney: '1.00', epayRef: '',
+  epayNoTradeNo: false, epayCreateCode: 0, epayRespSign: 'none',
 };
 
 const realFetch = globalThis.fetch;
@@ -86,27 +105,54 @@ const realFetch = globalThis.fetch;
   const fields = { ...body };
   delete fields.signature;
   delete fields.sign;
-  // 易支付 MD5：待签串（排除 sign/sign_type/空值）末尾直接拼商户密钥
-  const { md5Hex } = await import('../src/lib/md5.js');
-  const { epayContent } = await import('../src/lib/nodelocPay.js');
-  const sigOk = isEpay
-    ? sig === md5Hex(epayContent(fields) + EPAY_KEY)
-    : sig === officialSign(fields);
+  // 易支付：MD5 旧版末尾直接拼商户密钥；RSA V2 用商户私钥 SHA256withRSA → base64
+  let sigOk: boolean;
+  if (isEpay && body.sign_type === 'RSA') {
+    try {
+      sigOk = nodeVerify('RSA-SHA256', Buffer.from(epayContent(fields)),
+        merchantPair.publicKey, Buffer.from(sig, 'base64'));
+    } catch { sigOk = false; }
+  } else if (isEpay) {
+    sigOk = sig === md5Hex(epayContent(fields) + EPAY_KEY);
+  } else {
+    sigOk = sig === officialSign(fields);
+  }
   mock.calls.push({ path: u.pathname, body, sigOk });
   const json = (data: any, status = 200) => new Response(JSON.stringify(data), {
     status, headers: { 'Content-Type': 'application/json' },
   });
+  /** 官方「应答和通知用平台公钥验证」：模拟平台对响应签名。 */
+  const epayJson = (d: any) => {
+    if (mock.epayRespSign === 'none') return json(d);
+    const s = nodeSign('RSA-SHA256', Buffer.from(epayContent(d)),
+      platformPair.privateKey).toString('base64');
+    return json({ ...d, sign_type: 'RSA',
+      sign: mock.epayRespSign === 'bad' ? 'AAAA' + s.slice(4) : s });
+  };
   if (!sigOk) return json({ success: false, message: 'signature mismatch' }, 403);
   if (u.pathname.includes('/pay/create')) {
-    return json({ code: 0, trade_no: 'txn_epay',
-      payurl: `${ORIGIN}/payment/pay/txn_epay`, out_trade_no: body.out_trade_no });
+    const d: any = {
+      code: mock.epayCreateCode,
+      pay_info: `${ORIGIN}/payment/pay/txn_epay`,   // 官方：V2 收银页地址在 pay_info
+      out_trade_no: body.out_trade_no,
+    };
+    if (!mock.epayNoTradeNo) d.trade_no = 'txn_epay';
+    return epayJson(d);
   }
   if (u.pathname.includes('/pay/query')) {
-    return json({ code: 0, out_trade_no: mock.epayRef, trade_no: 'txn_epay',
-      money: mock.epayMoney, trade_status: mock.epayStatus });
+    return epayJson({ code: 0, out_trade_no: mock.epayRef, trade_no: 'txn_epay',
+      money: mock.epayMoney, status: mock.epayStatus });   // 官方：1 已付 / 2 已退款 / 0 其他
   }
   if (u.pathname.includes('/pay/refund')) {
-    return json({ code: 0, trade_no: body.trade_no, money: body.money, status: 'refunded' });
+    return epayJson({ code: 0, ...(body.trade_no
+      ? { trade_no: body.trade_no } : { out_trade_no: body.out_trade_no }),
+      money: body.money, status: 'refunded' });
+  }
+  if (u.pathname.includes('/pay/close')) {
+    return epayJson({ code: 0, out_trade_no: body.out_trade_no, status: 'closed' });
+  }
+  if (u.pathname.includes('/merchant/info')) {
+    return epayJson({ code: 0, pid: body.pid, currency: 'CNY', rate: 100 });
   }
   if (u.pathname.includes('/process')) {
     const amount = Number(body.amount);
@@ -374,7 +420,7 @@ let firstOrder = '';
   check(refundCall?.sigOk === true, '退款请求签名正确');
 }
 
-/* ---------------- G. 易支付兼容（用户截图「怎么接入」那套） ---------------- */
+/* ---------------- G. 易支付兼容（查单状态按官方 1/2/0） ---------------- */
 {
   const { md5Hex } = await import('../src/lib/md5.js');
   const { epayContent, epayMd5Sign } = await import('../src/lib/nodelocPay.js');
@@ -416,7 +462,7 @@ let firstOrder = '';
 
   // 下单：100 能量 / 汇率 100 = money 1.00
   asUser({ id: 2, role: 'user' });
-  mock.epayRef = ''; mock.epayStatus = 'pending'; mock.epayMoney = '1.00';
+  mock.epayRef = ''; mock.epayStatus = 0; mock.epayMoney = '1.00';
   const beforeAll = pointsOf(2);
   const epayOrder = await j(await post('/api/energy/orders', { amount: 100 }));
   check(epayOrder.success === true && epayOrder.money === '1.00' &&
@@ -445,14 +491,14 @@ let firstOrder = '';
   const goodSign = md5Hex(epayContent(baseNotify) + EPAY_KEY);
   const goodNotify = { ...baseNotify, sign: goodSign };
   const notifyUrl = '/api/energy/notify?' + new URLSearchParams(goodNotify).toString();
-  mock.epayRef = epayId; mock.epayStatus = 'pending';
+  mock.epayRef = epayId; mock.epayStatus = 0;
   const rPending = await req(notifyUrl);
   check(rPending.status === 200 && (await rPending.text()) === 'success',
     '验签通过回纯文本 success（避免平台重试 5 次）');
   check(pointsOf(2) === beforeAll, '查单未完成时异步通知也不直接发货');
 
   // ③ 查单 TRADE_SUCCESS + 金额一致 → 入账一次
-  mock.epayStatus = 'TRADE_SUCCESS';
+  mock.epayStatus = 1;
   const rOk = await req(notifyUrl);
   check((await rOk.text()) === 'success' && pointsOf(2) === beforeAll + 100,
     '服务端查单确认后异步通知入账 +100');
@@ -465,7 +511,7 @@ let firstOrder = '';
   // ⑤ 金额不符的通知：绝不入账
   const wrongMoney = { ...baseNotify, money: '9.99' };
   const wrongSign = md5Hex(epayContent(wrongMoney) + EPAY_KEY);
-  mock.epayStatus = 'TRADE_SUCCESS';
+  mock.epayStatus = 1;
   const rWrong = await req('/api/energy/notify?' +
     new URLSearchParams({ ...wrongMoney, sign: wrongSign }).toString());
   check((await rWrong.text()) === 'success' && pointsOf(2) === beforeAll + 100,
@@ -473,7 +519,7 @@ let firstOrder = '';
 
   // ⑥ 同步 return_url 只做展示，不作为到账凭证
   const epayOrder2 = await j(await post('/api/energy/orders', { amount: 100 }));
-  mock.epayRef = epayOrder2.orderId; mock.epayStatus = 'TRADE_SUCCESS';
+  mock.epayRef = epayOrder2.orderId; mock.epayStatus = 1;
   const ret = await req('/api/energy/callback?' + new URLSearchParams({
     out_trade_no: epayOrder2.orderId, trade_no: 'txn_epay', money: '1.00',
     trade_status: 'TRADE_SUCCESS', sign_type: 'MD5',
@@ -497,6 +543,148 @@ let firstOrder = '';
 
   // 切回原生，避免影响其它静态断言
   await j(await post('/api/admin/energy/config', { protocol: 'native' }));
+}
+
+/* ---------------- H. 官方文档逐条对齐（docs.nodeloc.com 原文） ---------------- */
+{
+  const beforeH = pointsOf(2);
+  const md5Cfg: any = { signType: 'MD5', epayKey: EPAY_KEY, platformPublicKey: '' };
+  const rsaCfg: any = {
+    signType: 'RSA', epayKey: merchantPair.privateKey,
+    platformPublicKey: platformPair.publicKey,
+  };
+
+  // ① 待签串：官方示例去掉空值 / 纯空白值 / sign / sign_type；数字 0 不是空值
+  check(epayContent({ a: '1', b: '   ', c: 0, sign: 'x', sign_type: 'MD5' }) === 'a=1&c=0',
+    '官方 epayContent：纯空白值排除、数字 0 保留、sign/sign_type 排除');
+  check(epayContent({ a: '0', b: '' }) === 'a=0', '空串排除但字符串 "0" 保留');
+
+  // ② /pay/query 状态是数字 1 已付 / 2 已退款 / 0 其他（上一版只认 TRADE_SUCCESS）
+  const qBase = { code: 0, out_trade_no: 'X', money: '1.00' };
+  check(epayPaidMatches({ ...qBase, status: 1 }, 'X', 1) === true,
+    '官方查单 status=1 已付 → 允许入账');
+  check(epayPaidMatches({ ...qBase, status: '1' }, 'X', 1) === true,
+    'status 为字符串 "1" 同样识别');
+  check(epayPaidMatches({ ...qBase, status: 2 }, 'X', 1) === false,
+    'status=2 已退款 → 绝不入账');
+  check(epayPaidMatches({ ...qBase, status: 0 }, 'X', 1) === false,
+    'status=0 其他状态 → 绝不入账（且不被 || 吞掉）');
+  check(epayPaidMatches({ ...qBase, trade_status: 'TRADE_SUCCESS' }, 'X', 1) === true,
+    '异步通知风格 trade_status=TRADE_SUCCESS 仍兼容');
+  check(epayPaidMatches({ ...qBase, status: 1, money: '9.99' }, 'X', 1) === false,
+    '金额与锁定 money 不符 → 不入账');
+  check(epayPaidMatches({ ...qBase, status: 1, out_trade_no: 'Y' }, 'X', 1) === false,
+    '商户订单号不符 → 不入账');
+
+  // ③ sign_type 门禁：禁止 MD5 / RSA 互相降级（官方 verifyEpay 第一行）
+  const md5Fields = { a: '1', sign_type: 'MD5' };
+  const md5Sig = epayMd5Sign(md5Fields, EPAY_KEY);
+  check(await verifyEpay({ ...md5Fields, sign: md5Sig }, md5Cfg) === true,
+    'MD5 通知签名正确 → 验签通过');
+  check(await verifyEpay({ a: '1', sign_type: 'RSA', sign: md5Sig }, md5Cfg) === false,
+    'MD5 模式收到 sign_type=RSA 通知 → 拒绝，禁止降级');
+  check(await verifyEpay({ a: '1', sign_type: 'MD5', sign: 'whatever' }, rsaCfg) === false &&
+        await verifyEpay({ a: '1', sign: 'whatever' }, rsaCfg) === false,
+    'RSA 模式缺 sign_type 或带 MD5 → 拒绝');
+  const rsaFields = { a: '1', sign_type: 'RSA' };
+  const rsaSig = nodeSign('RSA-SHA256', Buffer.from(epayContent(rsaFields)),
+    platformPair.privateKey).toString('base64');
+  check(await verifyEpay({ ...rsaFields, sign: rsaSig }, rsaCfg) === true,
+    'RSA 模式用平台公钥验通知通过');
+
+  // ④ V2 成功只认 code:0；code:1 是旧版 mapi.php 的口径，不能混
+  asUser({ id: 1, role: 'admin' });
+  await j(await post('/api/admin/energy/config', {
+    protocol: 'epay', signType: 'MD5', enabled: true,
+    epayPid: EPAY_PID, epayKey: EPAY_KEY, energyPerMoney: 100,
+  }));
+  const cbCfg = await j(await req('/api/admin/energy/config'));
+  check(cbCfg.setupCallbackUrl.endsWith('/api/energy/notify'),
+    '易支付模式后台提示：新建应用表单只填 notify 那一个回调地址');
+  asUser({ id: 2, role: 'user' });
+  mock.epayCreateCode = 1;
+  const badCreate = await j(await post('/api/energy/orders', { amount: 100 }));
+  check(badCreate.success === false && /期望 code=0/.test(String(badCreate.message || '')),
+    '官方「按所用接口判断业务结果」：/pay/create 返回 code:1 必须判失败');
+  mock.epayCreateCode = 0;
+
+  // ⑤ pay_info 是 V2 收银页地址；/pay/create 不保证返回 trade_no
+  mock.epayNoTradeNo = true;
+  const noTxn = await j(await post('/api/energy/orders', { amount: 100 }));
+  check(noTxn.success === true && noTxn.paymentUrl.includes('txn_epay') &&
+        noTxn.money === '1.00',
+    '官方：/pay/create 成功 pay_info 为收银页地址，无 trade_no 也能建单');
+  const lastCreate: any = mock.calls.filter((c) => c.path.includes('/pay/create')).pop();
+  check(lastCreate?.body?.param === noTxn.orderId &&
+        !('clientip' in (lastCreate?.body || {})),
+    '下单只传官方文档字段：param 透传订单号，不带 clientip');
+  check(!orderOf(noTxn.orderId)?.transaction_id,
+    'trade_no 缺失时订单不写死平台交易号，查单回退 out_trade_no');
+
+  // ⑥ 金额按下单时锁定的 money 校验：站长改汇率不影响历史订单
+  asUser({ id: 1, role: 'admin' });
+  await j(await post('/api/admin/energy/config', { energyPerMoney: 200 }));
+  asUser({ id: 2, role: 'user' });
+  mock.epayRef = noTxn.orderId; mock.epayStatus = 1; mock.epayMoney = '1.00';
+  const locked = await j(await post(`/api/energy/orders/${noTxn.orderId}/check`, {}));
+  check(locked.status === 'completed' && pointsOf(2) === beforeH + 100,
+    '改汇率到 200 后旧订单仍按锁定的 money=1.00 入账（不按当前汇率重算）');
+  asUser({ id: 1, role: 'admin' });
+  await j(await post('/api/admin/energy/config', { energyPerMoney: 100 }));
+
+  // ⑦ 退款：trade_no 缺失时回退 out_trade_no，money 与原订单一致
+  const rNoTxn = await j(await post(`/api/admin/energy/orders/${noTxn.orderId}/refund`, {}));
+  check(rNoTxn.success === true && pointsOf(2) === beforeH,
+    '无 trade_no 的订单也能全额退款并回滚积分');
+  const lastRefund: any = mock.calls.filter((c) => c.path.includes('/pay/refund')).pop();
+  check(lastRefund?.body?.out_trade_no === noTxn.orderId &&
+        !('trade_no' in (lastRefund?.body || {})) &&
+        lastRefund?.body?.money === '1.00' && lastRefund?.sigOk === true,
+    '官方 /pay/refund：传订单号和原 money，签名正确');
+
+  // ⑧ RSA V2：商户私钥签请求（带 timestamp）、平台公钥验应答
+  await j(await post('/api/admin/energy/config', {
+    protocol: 'epay', signType: 'RSA', enabled: true,
+    epayPid: EPAY_PID, epayKey: merchantPair.privateKey,
+    platformPublicKey: platformPair.publicKey, energyPerMoney: 100,
+  }));
+  asUser({ id: 2, role: 'user' });
+  mock.epayNoTradeNo = false; mock.epayRespSign = 'valid'; mock.epayRef = '';
+  const rsaOk = await j(await post('/api/energy/orders', { amount: 100 }));
+  check(rsaOk.success === true, 'RSA V2 应答带正确平台签名 → 下单成功');
+  const rsaCall: any = mock.calls.filter((c) => c.path.includes('/pay/create')).pop();
+  check(rsaCall?.body?.sign_type === 'RSA' && /^\d{10}$/.test(rsaCall?.body?.timestamp || '') &&
+        rsaCall?.sigOk === true,
+    'RSA 请求带 Unix 秒级 timestamp，商户私钥签名被官方算法验证');
+  mock.epayRespSign = 'bad';
+  const rsaBad = await j(await post('/api/energy/orders', { amount: 100 }));
+  check(rsaBad.success === false && /应答的平台签名校验失败/.test(String(rsaBad.message || '')),
+    '应答签名错误 → 直接拒绝，绝不静默放过');
+  mock.epayRespSign = 'none';
+  const rsaCompat = await j(await post('/api/energy/orders', { amount: 100 }));
+  check(rsaCompat.success === true, '平台不签应答时保持兼容（仍靠服务端查单兜底）');
+
+  // ⑨ 官方其余接口：/pay/close 关单、/merchant/info 查商户信息
+  asUser({ id: 1, role: 'admin' });
+  const closed = await j(await post(`/api/admin/energy/orders/${rsaCompat.orderId}/close`, {}));
+  check(closed.success === true && orderOf(rsaCompat.orderId)?.status === 'expired',
+    '官方 /pay/close：关闭待付款订单，本地转 expired');
+  const closeCall: any = mock.calls.filter((c) => c.path.includes('/pay/close')).pop();
+  check(closeCall?.sigOk === true && closeCall?.body?.out_trade_no === rsaCompat.orderId,
+    '/pay/close 走官方路径且签名正确');
+  const mi = await j(await req('/api/admin/energy/merchant-info'));
+  check(mi.success === true && mi.info?.pid === EPAY_PID,
+    '官方 /merchant/info：后台可查询商户信息（币种 / 汇率）');
+  const infoCall: any = mock.calls.filter((c) => c.path.includes('/merchant/info')).pop();
+  check(infoCall?.sigOk === true, '/merchant/info 请求签名正确');
+
+  // ⑩ 恢复默认，避免影响 F 段静态断言与其它回归
+  await j(await post('/api/admin/energy/config', { protocol: 'native', signType: 'MD5' }));
+  const nativeCfg = await j(await req('/api/admin/energy/config'));
+  check(nativeCfg.setupCallbackUrl.endsWith('/api/energy/callback'),
+    '切回原生后后台提示改填 /api/energy/callback');
+  mock.epayRespSign = 'none'; mock.epayNoTradeNo = false;
+  mock.epayCreateCode = 0; mock.epayStatus = 0; mock.epayRef = '';
 }
 
 /* ---------------- F. 静态断言 / 反向对照 ---------------- */
@@ -553,6 +741,30 @@ let firstOrder = '';
     '易支付密钥列入后台敏感字段、后台有协议切换');
   check(/epayPaidMatches/.test(route) && /energyPerMoney/.test(pay),
     '易支付查单比对 out_trade_no / money / 状态，按汇率折能量');
+  check(/status === '1'/.test(pay) && /2 已退款/.test(pay) && /0 为其他状态|0 其他/.test(pay),
+    '查单按官方数字状态 1 已付 / 2 已退款 / 0 其他判定');
+  check(/pay_info/.test(pay) && /successCode = path\.includes\('mapi\.php'\)/.test(pay),
+    'V2 收银页地址取 pay_info；code 按所用接口判定（mapi.php 才是 1）');
+  check(/NL_EPAY_CLOSE/.test(pay) && /NL_EPAY_MERCHANT_INFO/.test(pay) &&
+        /\/payment\/api\/pay\/submit/.test(pay) &&
+        /\/payment\/api\/submit\.php/.test(pay) && /mapi\.php/.test(pay),
+    '官方接口表路径齐全：pay/submit、submit.php、pay/close、merchant/info、mapi.php');
+  check(/fields\.sign_type !== 'RSA'/.test(pay) &&
+        /fields\.sign_type && fields\.sign_type !== 'MD5'/.test(pay),
+    'MD5 / RSA 禁止互相降级；RSA 应答用平台公钥验签');
+  check(/\^\\p\{White_Space\}/.test(pay), '待签串按官方示例排除纯空白值');
+  check(/param: orderId/.test(pay) && !/clientip/.test(pay),
+    '下单只传官方字段（param 透传），不带别的易支付实现才有的 clientip');
+  check(/setupCallbackUrl/.test(route) && /setupCallbackUrl/.test(read('src/app/legacy/admin.ts')),
+    '后台按协议提示新建应用表单该填的那一个回调地址');
+  check(/expired/.test(route), '原生查单返回 expired 时订单不再无限 pending');
+  check(/已付/.test(read('docs-src/energy.md')) && /pay_info/.test(read('docs-src/energy.md')) &&
+        /应用编辑页/.test(read('docs-src/energy.md')) &&
+        /审核/.test(read('docs-src/energy.md')) && /币种/.test(read('docs-src/energy.md')),
+    '中文文档记录审核流程、币种汇率、pay_info 与 1/2/0 状态');
+  check(/status `1` paid/.test(read('docs-src/en/energy.md')) &&
+        /app's edit page/.test(read('docs-src/en/energy.md')),
+    '英文文档同步官方口径');
 
   const wfs = ['.github/workflows/android-apk.yml', '.github/workflows/ios-ipa.yml', '.github/workflows/flutter-app.yml'];
   for (const wf of wfs) {

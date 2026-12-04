@@ -22,12 +22,25 @@ The site never asks for your NodeLoc password or personal token.
 
 Open `https://www.nodeloc.com/payment/applications`. If it says
 **"No payment apps yet"**, click **New App** in the top-right first (trust level
-≥ Silver, admin approval required). The "How to integrate" section below is just
-documentation — it does not mean an app exists.
+≥ Silver, admin approval required). The form has one **Callback URL** field
+("notify your site after a successful payment", e.g. `https://example.com/pay/notify`).
+**The submission must be approved by an admin before it can be used.** The
+"How to integrate" section is documentation only — it does not create an app.
 
-Pick the protocol matching the credentials you receive, fill them in
-**Site Settings → NodeLoc Energy Exchange** and save. The panel shows the
-generated callback URLs and order statistics.
+After approval, **pick the protocol in the app details** to receive its
+credentials: native gives a `pay_` app id + `tk_` token (shown once; rotating it
+immediately invalidates the old one); EPay gives a merchant id, gateway address
+and matching signing key. **The app's edit page shows and updates the currency
+and exchange rate** — the rate defines how much energy one currency unit buys.
+
+Fill the single Callback URL according to the protocol:
+- Native: `https://<your-site>/api/energy/callback` (signed browser redirect)
+- EPay: `https://<your-site>/api/energy/notify` (server-side async GET)
+
+`return_url` is sent at order time and need not be registered. Then pick the
+protocol, fill the credentials in **Site Settings → NodeLoc Energy Exchange**
+and save. The panel shows which callback URL to use, plus a diagnostic URL and
+order statistics.
 
 ## Two protocols (pick one in Site Settings)
 
@@ -38,16 +51,21 @@ NodeLoc exposes two APIs; do not mix up their credentials:
 | For | New payment apps (recommended) | Existing EPay systems — just change the gateway URL |
 | Credentials | `pay_` app id + `tk_` token (shown once) | Merchant `pid` + key (`MD5`) or an RSA key pair |
 | Create order | `POST /payment/pay/{id}/process` | `POST /payment/api/pay/create` (also `/payment/api/submit.php`) |
-| Signature | HMAC-SHA256 with `sha256(token).hex()` **text** as key, fields sorted as `k=v&…` | MD5 over the same canonical string (excluding `sign`/`sign_type`/empty values) with the merchant key **appended directly**, lowercase hex; or RSA(SHA256WithRSA) → base64 |
-| Amount | `amount` is energy (positive integer) | `money` is a currency amount converted at the app's exchange rate; set "1 unit = N energy" in Site Settings |
-| Notification | Browser GET to `/api/energy/callback`, seven signed fields | Signed **server-side async GET** to `/api/energy/notify`, answered with plain text `success` (retries 5 times otherwise); synchronous `return_url` is display-only |
-| Query | `POST /payment/query/{id}` | `POST /payment/api/pay/query` (`TRADE_SUCCESS` + `out_trade_no` + `money`) |
+| Signature | HMAC-SHA256 with `sha256(token).hex()` **text** as key, fields sorted as `k=v&…`, empty values kept | Canonical string **drops empty/whitespace-only values, `sign` and `sign_type`**; MD5 appends the merchant key **directly** (lowercase hex, sends `sign_type=MD5`); RSA V2 uses SHA256withRSA (PKCS#1 v1.5) → Base64, with a Unix-second `timestamp` and `sign_type=RSA`; **responses and notifications are verified with the platform public key** |
+| Amount | `amount` is energy (positive integer; numeric fields use the same decimal string when signing and sending) | `money` is an amount **in the app's configured currency** (not necessarily CNY); set "1 currency unit = N energy" in Site Settings to match the app's edit page |
+| Success code | `success: true` | V2 `/pay/create` succeeds with `code: 0`, cashier URL in `pay_info`; legacy `mapi.php` succeeds with `code: 1`, URL in `payurl`. **Judge by the endpoint used** |
+| Notification | Browser GET to `/api/energy/callback`, first seven signed fields with empty values kept; users may close the tab, so query server-side | **Signed GET** to `/api/energy/notify`, verify merchant id, `out_trade_no`, `trade_no`, `money`, `trade_status=TRADE_SUCCESS`, then answer plain text `success` + HTTP 2xx after idempotent processing (up to 5 retries); `return_url` is display-only |
+| Query | `POST /payment/query/{id}` returns status, amount, fees, net credit, timestamp and `expired` | `POST /payment/api/pay/query` by `trade_no` or `out_trade_no`; **status `1` paid / `2` refunded / `0` other** |
+| Other endpoints | `POST /payment/refund/{id}` full refund, `POST /payment/transfer/{id}` transfer | `POST /payment/api/pay/refund` (order ref + original `money`), `/pay/close`, `/merchant/info`; legacy `submit.php` / `mapi.php` / `api.php` |
 
-**Shared security rule**: every callback/notification is signature-verified but
-**never ships goods by itself**; the server queries the order status again and
-credits points idempotently only after order id and amount match. MD5 is used
-only for protocol compatibility (Workers has no native MD5, so a pure TS
-implementation is bundled), never for security-sensitive hashing.
+**Shared security rule**: every callback/notification is signature-verified
+and **MD5 / RSA must not be downgraded into each other** (the notification's
+`sign_type` must match Site Settings), but **never ships goods by itself**; the
+server queries the order status again and credits points idempotently only after
+order id and amount match. The amount is the **`money` locked at order time**,
+never recomputed from the current rate. MD5 is used only for protocol
+compatibility (Workers has no native MD5, so a pure TS implementation is
+bundled), never for security-sensitive hashing.
 
 Outgoing transfers (`points → energy`) exist only on the native API
 (`POST /payment/transfer/{id}`), so that direction always needs `pay_` / `tk_`

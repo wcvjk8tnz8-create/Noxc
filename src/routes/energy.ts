@@ -22,6 +22,7 @@ import {
   nlPayConfig, payReady, outReady, maskToken, verifyCallback, verifyEpay,
   createOrder, queryOrder, refundOrder, transferEnergy, paidMatches,
   createEpayOrder, queryEpayOrder, refundEpayOrder, epayPaidMatches,
+  closeEpayOrder, queryMerchantInfo,
   NL_PAY_DEFAULTS, NL_PAY_NOTIFY_PATH,
 } from '../lib/nodelocPay.js';
 
@@ -103,17 +104,30 @@ async function settle(c: any, id: string): Promise<{ ok: boolean; duplicate?: bo
   if (!o) return { ok: false, message: '订单不存在' };
   if (o.kind !== 'in') return { ok: false, message: '该订单不是能量兑换积分订单' };
   if (o.status === 'completed') return { ok: true, duplicate: true, message: '订单已入账', order: o };
-  if (o.status !== 'pending' || !o.transaction_id) return { ok: false, message: '订单不是待支付状态' };
+  if (o.status !== 'pending') return { ok: false, message: '订单不是待支付状态' };
 
   const cfg = await nlPayConfig(env, c.req.url);
   // 订单创建时就锁定协议：之后站长切协议也不会让旧订单查错接口
   const epay = (o.protocol || cfg.protocol) === 'epay';
+  // 官方 /pay/create 成功只保证 code:0 + pay_info，不保证返回 trade_no；
+  // 易支付查单用 out_trade_no 即可，原生必须靠 transaction_id。
+  if (!epay && !o.transaction_id) return { ok: false, message: '订单缺少平台交易号' };
   const q = epay
     ? await queryEpayOrder(cfg, o.order_id, String(o.transaction_id || ''))
     : await queryOrder(cfg, String(o.transaction_id));
   if (!q.ok) return { ok: false, message: q.message };
+  const qd = q.data?.transaction || q.data?.data || q.data || {};
+  // 原生 /payment/query/{id} 会返回 expired；已过期订单别无限挂在 pending
+  if (!epay && (qd.expired === true || qd.expired === 1 || String(qd.expired) === 'true')) {
+    await env.DB.prepare(
+      "UPDATE nodeloc_energy_orders SET status = 'expired', detail = ?, updated_at = ? WHERE order_id = ? AND status = 'pending'"
+    ).bind('NodeLoc 订单已过期（通常创建后 30 分钟）', now(), id).run();
+    return { ok: false, message: '订单已过期，请重新下单' };
+  }
+  // 金额用下单时锁定的 money，绝不按当前汇率重算：站长改汇率不影响历史订单
+  const lockedMoney = Number(o.money || (Number(o.amount) / cfg.energyPerMoney).toFixed(2));
   const matched = epay
-    ? epayPaidMatches(q.data, o.order_id, Number(o.amount), cfg.energyPerMoney)
+    ? epayPaidMatches(q.data, o.order_id, lockedMoney)
     : paidMatches(q.data, o.order_id, Number(o.amount));
   if (!matched) {
     return { ok: false, message: 'NodeLoc 订单未完成，或订单号 / 金额与本站不一致，暂不入账' };
@@ -221,6 +235,12 @@ async function handleNotify(c: any) {
   await ensureTable(c.env);
   const o: any = await c.env.DB.prepare('SELECT * FROM nodeloc_energy_orders WHERE order_id = ?').bind(id).first();
   if (!o) return c.text('success');   // 不是本站订单也别让平台反复重试
+  // 下单时 param=orderId，通知里应原样返回；不一致说明串单或被篡改，绝不入账
+  if (f.param && f.param !== id) {
+    await audit(c, null, 'energy.notify.param_mismatch', id,
+      `透传参数 ${f.param} ≠ 订单号 ${id}`);
+    return c.text('success');
+  }
   // 金额预检：money 必须等于下单时算出的金额；最终仍以服务端查单为准
   const expected = String(o.money || (Number(o.amount) / cfg.energyPerMoney).toFixed(2));
   if (f.money && Math.abs(Number(f.money) - Number(expected)) >= 0.005) {
@@ -271,9 +291,12 @@ app.post('/orders', async (c) => {
   ).bind(id, u.id, 'in', amount, points, cfg.protocol, money, t, t).run();
 
   const r = cfg.protocol === 'epay'
-    ? await createEpayOrder(cfg, amount, id, `Noxc 积分兑换 · ${amount} 能量`, c.req.header('cf-connecting-ip') || '')
+    ? await createEpayOrder(cfg, amount, id, `Noxc 积分兑换 · ${amount} 能量`)
     : await createOrder(cfg, amount, id, `Noxc 积分兑换 · ${amount} 能量`);
-  if (!r.ok || !r.data?.payment_url || !r.data?.transaction_id) {
+  // 官方 /pay/create 不保证返回 trade_no，易支付只要有收银页地址即可建单
+  const hasUrl = !!r.data?.payment_url;
+  const hasTxn = cfg.protocol === 'epay' || !!r.data?.transaction_id;
+  if (!r.ok || !hasUrl || !hasTxn) {
     await c.env.DB.prepare(
       "UPDATE nodeloc_energy_orders SET status = 'failed', detail = ?, updated_at = ? WHERE order_id = ?"
     ).bind((r.message || '下单失败').slice(0, 300), now(), id).run();
@@ -423,6 +446,8 @@ admin.get('/config', async (c) => {
     callbackUrlExplicit: !cfg.callbackAuto,
     callbackPath: '/api/energy/callback',
     notifyPath: NL_PAY_NOTIFY_PATH,
+    // 官方「新建收款应用」表单只有一个「回调地址」输入框，按协议二选一
+    setupCallbackUrl: cfg.protocol === 'epay' ? cfg.notifyUrl : cfg.callbackUrl,
     ready: payReady(cfg),
     outReady: outReady(cfg),
     stats: {
@@ -432,6 +457,34 @@ admin.get('/config', async (c) => {
       energyOut: Number(s?.energyOut || 0),
     },
   });
+});
+
+/* 按官方文档 /pay/close：用订单号关闭待付款订单，避免 pending 越积越多。 */
+admin.post('/orders/:id/close', async (c) => {
+  const b: any = await c.env.DB.prepare('SELECT * FROM nodeloc_energy_orders WHERE order_id = ?')
+    .bind(c.req.param('id')).first().catch(() => null);
+  if (!b) return fail(c, '订单不存在', 404);
+  if (b.status !== 'pending') return fail(c, '只有待付款订单可以关闭');
+  const cfg = await nlPayConfig(c.env, c.req.url);
+  if ((b.protocol || cfg.protocol) !== 'epay') return fail(c, '原生接口订单会自动过期，无需手动关闭');
+  const r = await closeEpayOrder(cfg, String(b.order_id), String(b.transaction_id || ''));
+  if (!r.ok) return fail(c, r.message, 502);
+  await c.env.DB.prepare(
+    "UPDATE nodeloc_energy_orders SET status = 'expired', detail = ?, updated_at = ? WHERE order_id = ? AND status = 'pending'"
+  ).bind('管理员通过 /pay/close 关闭', now(), b.order_id).run();
+  await audit(c, userOf(c)?.id ?? null, 'energy.order.close', b.order_id, '关闭待付款订单');
+  return ok(c, { status: 'expired' });
+});
+
+/* 按官方文档 /merchant/info：查询商户信息，用于核对应用币种与汇率配置。 */
+admin.get('/merchant-info', async (c) => {
+  const cfg = await nlPayConfig(c.env, c.req.url);
+  if (cfg.protocol !== 'epay' || !cfg.epayPid || !cfg.epayKey) {
+    return fail(c, '请先切换到易支付兼容协议并填好商户号与密钥');
+  }
+  const r = await queryMerchantInfo(cfg);
+  if (!r.ok) return fail(c, r.message, 502);
+  return ok(c, { info: r.data });
 });
 
 admin.post('/config', async (c) => {
@@ -517,13 +570,16 @@ admin.post('/orders/:id/refund', async (c) => {
   await ensureTable(c.env);
   const o: any = await c.env.DB.prepare('SELECT * FROM nodeloc_energy_orders WHERE order_id = ?').bind(id).first();
   if (!o) return fail(c, '订单不存在', 404);
-  if (o.kind !== 'in' || o.status !== 'completed' || !o.transaction_id) {
+  // 官方 /pay/create 不保证返回 trade_no；易支付订单靠 out_trade_no 退款
+  const epayOrder = (o.protocol || 'native') === 'epay';
+  if (o.kind !== 'in' || o.status !== 'completed' || (!epayOrder && !o.transaction_id)) {
     return fail(c, '只有已完成入账的能量兑换订单可以退款');
   }
   const cfg = await nlPayConfig(c.env, c.req.url);
   const r = (o.protocol || cfg.protocol) === 'epay'
-    ? await refundEpayOrder(cfg, String(o.transaction_id),
-        String(o.money || (Number(o.amount) / cfg.energyPerMoney).toFixed(2)))
+    ? await refundEpayOrder(cfg, String(o.transaction_id || o.order_id),
+        String(o.money || (Number(o.amount) / cfg.energyPerMoney).toFixed(2)),
+        !!o.transaction_id)
     : await refundOrder(cfg, String(o.transaction_id), Number(o.amount));
   if (!r.ok) return fail(c, r.message, 502);
   const after = await addPoints(c.env.DB, Number(o.user_id), -Number(o.points),

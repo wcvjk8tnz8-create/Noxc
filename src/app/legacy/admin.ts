@@ -755,10 +755,20 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
                 </select></div>
               </div>
               <div class="hint" style="margin:8px 0">
-                <b>两套都能用，别混填</b>：点「新建应用」拿到的 <span class="mono">pay_</span> 编号 +
-                <span class="mono">tk_</span> 令牌走<b>原生接口</b>；能量星球首页「怎么接入」列的是
-                <b>易支付兼容</b>（<span class="mono">/payment/api/pay/create</span>、MD5、异步通知返回
-                <span class="mono">success</span>），用<b>商户号 pid + 密钥</b>。按你实际拿到的凭据选一个。
+                <b>官方流程</b>：在能量星球点「新建应用」，填名称与<b>一个</b>回调地址
+                （<span class="mono">https://example.com/pay/notify</span> 那种格式），
+                提交后<b>等管理员审核通过</b>，再进<b>应用详情选择所用协议</b>，才会拿到对应凭据。
+                <br>新建收款应用表单里那一个回调地址按协议填：
+                <b>原生</b> → <span class="mono" id="sNlSetupCbHint">/api/energy/callback</span>（浏览器回跳）；
+                <b>易支付</b> → <span class="mono">/api/energy/notify</span>（服务端异步通知）。
+                <span class="mono">return_url</span> 是下单时传的参数，不用预先登记。
+                <br><b>两套都能用，别混填</b>：原生拿 <span class="mono">pay_</span> 编号 +
+                <span class="mono">tk_</span> 令牌（令牌只显示一次，换发后旧令牌立即失效，HMAC-SHA256）；
+                易支付拿<b>商户号 pid + 对应签名密钥</b>（MD5 旧版 / RSA V2，
+                <span class="mono">/payment/api/pay/create</span> 成功 <span class="mono">code:0</span>、
+                收银页地址在 <span class="mono">pay_info</span>，查单状态 <span class="mono">1 已付 / 2 已退款 / 0 其他</span>）。
+                <br><b>money 是应用所设币种的金额</b>，不是固定「元」；汇率决定一个币种单位折多少能量，
+                在应用的<b>编辑页面</b>查看和更新，下面「1 个币种单位 = N 能量」要与之完全一致。
                 「积分 → 能量」转出只有原生接口支持，仍要填 pay_ / tk_。
               </div>
               <div class="grid2">
@@ -769,13 +779,13 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
                 <div><span class="dim">易支付商户号 pid</span><input id="sNlPayEpayPid" type="text" autocomplete="off" placeholder="应用卡片上的商户号"></div>
                 <div><span class="dim">易支付密钥 / RSA 私钥 PEM（留空不修改）</span><input id="sNlPayEpayKey" type="password" autocomplete="new-password" placeholder="MD5 密钥 或 PEM 私钥"></div>
                 <div><span class="dim">平台公钥 PEM（RSA 验通知用）</span><input id="sNlPayPlatformPub" type="text" autocomplete="off" placeholder="-----BEGIN PUBLIC KEY-----"></div>
-                <div><span class="dim">1 金额单位（元）= 多少能量</span><input id="sNlPayEnergyPerMoney" type="number" min="1" placeholder="100"></div>
+                <div><span class="dim">1 个应用币种单位 = 多少能量（应用编辑页汇率）</span><input id="sNlPayEnergyPerMoney" type="number" min="1" placeholder="100"></div>
               </div>
               <div style="margin:8px 0">
                 <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px"><input id="sNlPayClearEpayKey" type="checkbox"> 清除已保存的易支付密钥</label>
               </div>
               <div class="grid2">
-                <div><span class="dim">异步通知 notify_url（留空 = 自动生成）</span><input id="sNlPayNotifyUrl" type="text" autocomplete="off" placeholder="https://.../api/energy/notify"></div>
+                <div><span class="dim">异步通知 notify_url（易支付；留空 = 自动生成）</span><input id="sNlPayNotifyUrl" type="text" autocomplete="off" placeholder="https://.../api/energy/notify"></div>
               </div>
               <div style="margin:8px 0">
                 <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px"><input id="sNlPayEnabled" type="checkbox"> 启用「能量 → 本站积分」收银台</label>
@@ -1505,6 +1515,7 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
           const $sel = (id) => document.getElementById(id) as HTMLSelectElement | null;
           if ($sel('sNlPayProtocol')) $sel('sNlPayProtocol').value = a.protocol || 'native';
           if ($sel('sNlPaySignType')) $sel('sNlPaySignType').value = a.signType || 'MD5';
+          if ($e('sNlSetupCbHint')) $e('sNlSetupCbHint').textContent = a.setupCallbackUrl || '/api/energy/callback';
           if ($e('sNlPayEpayPid')) $e('sNlPayEpayPid').value = a.epayPid || '';
           if ($e('sNlPayPlatformPub')) $e('sNlPayPlatformPub').value = a.platformPublicKeySet ? (a.platformPublicKey || '') : '';
           if ($e('sNlPayEnergyPerMoney')) $e('sNlPayEnergyPerMoney').value = String(a.energyPerMoney || 100);

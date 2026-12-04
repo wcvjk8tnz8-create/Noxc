@@ -31,10 +31,26 @@ import { md5Hex, md5Equal } from './md5.js';
 export const NL_PAY_ORIGIN = 'https://www.nodeloc.com';
 export const NL_PAY_CALLBACK_PATH = '/api/energy/callback';   // 浏览器同步 return_url
 export const NL_PAY_NOTIFY_PATH = '/api/energy/notify';       // 服务端异步 notify_url
+/* 官方文档「易支付兼容接口」请求表，逐条对齐：
+   GET|POST /payment/api/pay/submit        浏览器下单，跳到收银页
+   POST     /payment/api/pay/create        服务器下单，code:0，pay_info 为收银页地址
+   POST     /payment/api/pay/query         用 trade_no 或 out_trade_no 查询
+   POST     /payment/api/pay/refund        传订单号和原 money，全额退款
+   POST     /payment/api/pay/close         用订单号关闭待付款的订单
+   POST     /payment/api/merchant/info     查询商户信息
+   GET|POST /payment/api/submit.php        旧版插件的浏览器入口
+   POST     /payment/api/mapi.php          旧版接口下单，code:1，payurl 为收银地址
+   GET|POST /payment/api/api.php           旧版商户/订单/列表/退款查询
+   注意 pay/submit ≠ submit.php：前者是新版易支付，后者是旧版插件。 */
 export const NL_EPAY_CREATE = '/payment/api/pay/create';
-export const NL_EPAY_SUBMIT = '/payment/api/submit.php';
+export const NL_EPAY_SUBMIT = '/payment/api/pay/submit';
 export const NL_EPAY_QUERY = '/payment/api/pay/query';
 export const NL_EPAY_REFUND = '/payment/api/pay/refund';
+export const NL_EPAY_CLOSE = '/payment/api/pay/close';
+export const NL_EPAY_MERCHANT_INFO = '/payment/api/merchant/info';
+export const NL_EPAY_LEGACY_SUBMIT = '/payment/api/submit.php';
+export const NL_EPAY_LEGACY_MAPI = '/payment/api/mapi.php';
+export const NL_EPAY_LEGACY_API = '/payment/api/api.php';
 
 /** 后台没配时的默认值：100 能量 = 100 积分；转出 3 积分 = 1 能量。 */
 export const NL_PAY_DEFAULTS = {
@@ -43,7 +59,7 @@ export const NL_PAY_DEFAULTS = {
   outMin: 10,
   outMax: 2000,
   packages: [100, 500, 1000] as number[],
-  energyPerMoney: 100,   // 1 金额单位（元）= 100 能量，按应用里设置的汇率改
+  energyPerMoney: 100,   // 1 个「应用所设币种单位」= 100 能量，在应用编辑页查看/更新汇率
 };
 
 export type NlPayProtocol = 'native' | 'epay';
@@ -63,7 +79,7 @@ export type NlPayConfig = {
   epayKey: string;
   /** RSA 模式验平台回调用的平台公钥 PEM */
   platformPublicKey: string;
-  /** 1 金额单位折多少能量（创建应用时设的汇率） */
+  /** 1 个应用币种单位折多少能量（应用编辑页可查看/更新） */
   energyPerMoney: number;
   pointsPer100: number;
   outPointsPerEnergy: number;
@@ -289,31 +305,36 @@ export function paidMatches(txn: any, orderId: string, amount: number): boolean 
 }
 
 /* ==========================================================================
- * 易支付兼容协议 · 用户截图「能量星球 → 怎么接入」那一套
+ * 易支付兼容协议 · docs.nodeloc.com「能量星球支付集成」原文口径
  *
- * 页面写的：接口地址 /payment/api/pay/create、兼容 /payment/api/submit.php、
- * 「签名方式 MD5，参数按字母排序后拼上密钥」；付款成功后 NodeLoc 会请求
- * 你的回调地址，验签通过、确认金额一致后再发货，并返回 success，
- * 没收到 success 会重试 5 次 —— 这是**服务端异步 notify**，不是浏览器回跳。
- *
- * 知识库补充口径：
- *   · 参与签名 = 所有**非空**字段，排除 sign / sign_type，按 key ASCII 升序
- *     拼 `k=v&...`；MD5 版在末尾**直接拼**商户密钥（不是 `&key=`），
- *     输出 32 位小写十六进制，发送 sign_type=MD5
- *   · V2 用 RSA(SHA256WithRSA) 对同一串签名、输出 base64，并带 10 位秒级
- *     timestamp；V2 成功应答 code=0，旧版 mapi.php 成功 code=1
- *   · 异步通知是**带签名的 GET**：核对 pid / out_trade_no / trade_no /
- *     money / trade_status=TRADE_SUCCESS 后返回纯文本 success
+ *   · money 是**应用所设币种**的金额，按应用汇率换算为能量（不是「元」）
+ *   · 下单传 pid / out_trade_no / money / notify_url，通常还传 name / return_url，
+ *     可传 type 与业务透传字段 param；通知地址必须可公开访问的 HTTPS
+ *   · V2 服务器下单 POST /payment/api/pay/create，成功 code:0，收银页地址在 pay_info
+ *   · 查单 POST /payment/api/pay/query：状态 **1 已付 / 2 已退款 / 0 为其他状态**
+ *     （旧版 mapi.php 成功 code:1、地址在 payurl —— 按所用接口判断，别混）
+ *   · 签名：统一排序参数，**去掉空值、纯空白值、sign 和 sign_type**，原样拼接。
+ *     MD5 旧版在末尾直接拼商户密钥算小写十六进制 MD5，发送 sign_type=MD5；
+ *     RSA V2 用商户私钥 SHA256withRSA(PKCS#1 v1.5)，结果 Base64，请求带
+ *     Unix 秒级 timestamp 与 sign_type=RSA；**应答和通知都用平台公钥验证**
+ *   · 异步通知：订单成功后向 notify_url 发**签名后的 GET**，核对签名、商户号、
+ *     out_trade_no、trade_no、money、trade_status=TRADE_SUCCESS，数据库幂等处理后
+ *     回纯文本 success + HTTP 2xx；未确认送达最多重试五次。return_url 仅展示。
  *
  * 安全口径不变：无论 MD5 还是 RSA、无论同步 return 还是异步 notify，
  * 都不直接发货；服务端再主动查单确认，才幂等入账。
  * ========================================================================== */
 
-/** 待签串：排除 sign / sign_type / 空值，按 key ASCII 升序拼 k=v&...（不 URL 编码）。 */
+/** 待签串：排除 sign / sign_type / 空值与纯空白值，按 key 升序原样拼接（不 URL 编码）。
+ *  与官方 epayContent 示例逐字节一致：数字 0 不是空值，必须保留。 */
 export function epayContent(fields: Record<string, string | number>): string {
   return Object.keys(fields)
-    .filter((k) => k !== 'sign' && k !== 'sign_type' &&
-      fields[k] !== '' && fields[k] !== undefined && fields[k] !== null)
+    .filter((k) => {
+      if (k === 'sign' || k === 'sign_type') return false;
+      const v = fields[k];
+      if (v === undefined || v === null) return false;
+      return !/^\p{White_Space}*$/u.test(String(v));
+    })
     .sort()
     .map((k) => `${k}=${fields[k]}`)
     .join('&');
@@ -388,8 +409,10 @@ export async function verifyEpay(
   fields: Record<string, string>, cfg: NlPayConfig,
 ): Promise<boolean> {
   const got = String(fields.sign || '');
+  // 官方 verifyEpay 第一行：必须带 sign_type=RSA，且 sign 是字符串。
+  // MD5 模式下若通知带 sign_type 则必须也是 MD5，避免把 RSA 降级成 MD5 验。
   if (cfg.signType === 'RSA') {
-    if (!cfg.platformPublicKey || !got) return false;
+    if (fields.sign_type !== 'RSA' || !cfg.platformPublicKey || !got) return false;
     try {
       const key = await importRsaPublic(cfg.platformPublicKey);
       const bin = atob(got);
@@ -399,6 +422,7 @@ export async function verifyEpay(
         new TextEncoder().encode(epayContent(fields)));
     } catch { return false; }
   }
+  if (fields.sign_type && fields.sign_type !== 'MD5') return false;
   return md5Equal(got.toLowerCase(), epayMd5Sign(fields, cfg.epayKey));
 }
 
@@ -437,31 +461,45 @@ async function epayPost(
   let data: any = {};
   try { data = text ? JSON.parse(text) : {}; } catch { data = { raw: text.slice(0, 300) }; }
   if (!res.ok) return { ok: false, data, message: cnError(res.status, text), status: res.status };
-  // V2 code=0 / 旧版 mapi.php code=1 / 少数实现直接 success:true
-  const code = Number(data.code);
-  const bizOk = data.success === true || code === 0 || code === 1 ||
-                String(data.status).toLowerCase() === 'success';
+  // 官方原文：「V2 成功应答使用 code: 0，旧版 mapi.php 成功为 code: 1。按所用接口判断业务结果。」
+  // 绝不能对 /pay/* 同时接受 0 和 1 —— 否则 V2 的失败应答 code:1 会被当成成功。
+  // 另外 /pay/query 的 status 是订单状态(1 已付/2 已退款/0 其他)，不是业务成功码。
+  const successCode = path.includes('mapi.php') ? 1 : 0;
+  const bizOk = Number(data.code) === successCode || data.success === true;
   if (!bizOk) {
     return {
       ok: false, data,
-      message: `NodeLoc 易支付接口失败：${String(data.msg || data.message || data.error || text).slice(0, 200)}`,
+      message: `NodeLoc 易支付接口失败（期望 code=${successCode}）：${String(data.msg || data.message || data.error || text).slice(0, 200)}`,
       status: res.status,
     };
+  }
+  // 官方：「应答和通知用平台公钥验证」。MD5 旧版无应答签名；RSA V2 若响应带
+  // sign 就验。没带 sign 的接口保持兼容；验不过直接拒绝，绝不静默放过。
+  if (cfg.signType === 'RSA' && cfg.platformPublicKey &&
+      data && typeof data === 'object' && typeof data.sign === 'string') {
+    if (!(await verifyEpay(data as Record<string, string>, cfg))) {
+      return { ok: false, data, message: 'NodeLoc 应答的平台签名校验失败', status: res.status };
+    }
   }
   return { ok: true, data, message: '', status: res.status };
 }
 
 function pickUrl(d: any): string {
-  for (const k of ['payurl', 'pay_info', 'pay_url', 'payment_url', 'qrcode', 'url']) {
+  // 官方：/pay/create 成功 pay_info 为收银页地址；旧版 mapi.php 成功地址在 payurl
+  for (const k of ['pay_info', 'payurl', 'pay_url', 'payment_url', 'qrcode', 'url']) {
     const v = d?.[k];
     if (typeof v === 'string' && /^(https?:|weixin:|alipay:)/i.test(v)) return v;
   }
   return '';
 }
 
-/** 易支付下单：能量按应用汇率折成 money（元，两位小数）。 */
+/** 易支付下单：能量按应用汇率折成「应用所设币种」的 money（两位小数）。
+ *  官方字段只有 pid / out_trade_no / money / notify_url / name / return_url /
+ *  type / param —— 不传别的易支付实现才有的扩展字段，避免平台拒收。
+ *  注意：/pay/create 成功只保证 code:0 + pay_info，**不保证返回 trade_no**，
+ *  所以查单/退款都要允许回退到 out_trade_no。 */
 export async function createEpayOrder(
-  cfg: NlPayConfig, energy: number, orderId: string, description: string, clientIp = '',
+  cfg: NlPayConfig, energy: number, orderId: string, description: string,
 ): Promise<NlPayResult> {
   const money = (energy / cfg.energyPerMoney).toFixed(2);
   const fields: Record<string, string> = {
@@ -471,8 +509,8 @@ export async function createEpayOrder(
     money,
     notify_url: cfg.notifyUrl,
     return_url: cfg.callbackUrl,
+    param: orderId,   // 业务透传字段，异步通知里原样返回，可二次核对
   };
-  if (clientIp) fields.clientip = clientIp;
   if (cfg.signType === 'RSA') fields.timestamp = String(Math.floor(Date.now() / 1000));
   const r = await epayPost(NL_EPAY_CREATE, fields, cfg);
   if (!r.ok) return r;
@@ -490,29 +528,50 @@ export async function createEpayOrder(
 
 export function queryEpayOrder(cfg: NlPayConfig, orderId: string, tradeNo = '') {
   const fields: Record<string, string> = { pid: cfg.epayPid, out_trade_no: orderId };
-  if (tradeNo) fields.trade_no = tradeNo;
+  if (tradeNo) fields.trade_no = tradeNo;   // 官方：trade_no 或 out_trade_no 均可查
   if (cfg.signType === 'RSA') fields.timestamp = String(Math.floor(Date.now() / 1000));
   return epayPost(NL_EPAY_QUERY, fields, cfg);
 }
 
-/** 全额退款：money 必须与原订单金额字符串一致。 */
-export function refundEpayOrder(cfg: NlPayConfig, tradeNo: string, money: string) {
-  const fields: Record<string, string> = { pid: cfg.epayPid, trade_no: tradeNo, money };
+/** 全额退款：传订单号和原 money。trade_no 缺失时回退 out_trade_no。 */
+export function refundEpayOrder(cfg: NlPayConfig, orderRef: string, money: string, isTradeNo = true) {
+  const fields: Record<string, string> = {
+    pid: cfg.epayPid, [isTradeNo ? 'trade_no' : 'out_trade_no']: orderRef, money,
+  };
   if (cfg.signType === 'RSA') fields.timestamp = String(Math.floor(Date.now() / 1000));
   return epayPost(NL_EPAY_REFUND, fields, cfg);
 }
 
-/** 查单结果是否「已付款且订单号 / 金额都对得上」。 */
+/** 用订单号关闭待付款的订单（官方 /pay/close）。 */
+export function closeEpayOrder(cfg: NlPayConfig, orderId: string, tradeNo = '') {
+  const fields: Record<string, string> = { pid: cfg.epayPid, out_trade_no: orderId };
+  if (tradeNo) fields.trade_no = tradeNo;
+  if (cfg.signType === 'RSA') fields.timestamp = String(Math.floor(Date.now() / 1000));
+  return epayPost(NL_EPAY_CLOSE, fields, cfg);
+}
+
+/** 查询商户信息（官方 /merchant/info），可用来核对应用币种与汇率。 */
+export function queryMerchantInfo(cfg: NlPayConfig) {
+  const fields: Record<string, string> = { pid: cfg.epayPid };
+  if (cfg.signType === 'RSA') fields.timestamp = String(Math.floor(Date.now() / 1000));
+  return epayPost(NL_EPAY_MERCHANT_INFO, fields, cfg);
+}
+
+/** 查单结果是否「已付款且订单号 / 金额都对得上」。
+ *  官方 /pay/query 的状态是数字：**1 已付 / 2 已退款 / 0 为其他状态**。
+ *  异步通知里才是 trade_status=TRADE_SUCCESS，两种都要认。
+ *  金额用**下单时锁定的 money**，不按当前汇率重算（站长改汇率不影响旧订单）。 */
 export function epayPaidMatches(
-  txn: any, orderId: string, energy: number, energyPerMoney: number,
+  txn: any, orderId: string, expectedMoney: number,
 ): boolean {
   const d = txn?.transaction || txn?.data || txn || {};
-  const status = String(d.trade_status || d.status || '').toUpperCase();
-  const okStatus = status === 'TRADE_SUCCESS' || status === 'SUCCESS' ||
-                   status === 'COMPLETED' || status === 'PAID';
+  // 必须用 ??：status=0 是有效状态，用 || 会被吞成空串
+  const raw = d.trade_status ?? d.status ?? '';
+  const status = String(raw).toUpperCase();
+  const okStatus = status === '1' || status === 'TRADE_SUCCESS' ||
+                   status === 'SUCCESS' || status === 'COMPLETED' || status === 'PAID';
   const ref = String(d.out_trade_no ?? d.external_reference ?? '');
   const money = Number(d.money ?? d.amount);
-  const expected = Number((energy / energyPerMoney).toFixed(2));
   return okStatus && ref === orderId && Number.isFinite(money) &&
-         Math.abs(money - expected) < 0.005;
+         Number.isFinite(expectedMoney) && Math.abs(money - expectedMoney) < 0.005;
 }

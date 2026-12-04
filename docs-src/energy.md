@@ -22,10 +22,23 @@ NodeLoc 密码或个人令牌。
 
 打开 `https://www.nodeloc.com/payment/applications`。如果页面显示
 **「还没有收款应用」**，先点右上角 **「新建应用」**（信任等级 ≥ 白银会员，
-需管理员审批）；页面下方的「怎么接入」只是接入说明，不代表应用已创建。
+需管理员审批）。表单只有四个字段：应用名称、网站地址（可选）、
+**回调地址**（「付款成功之后通知你的网站」，示例 `https://example.com/pay/notify`）、
+简介（可选）。**提交后要等管理员审核，通过了才能用**；页面下方的「怎么接入」
+只是接入说明，不代表应用已创建。
 
-创建后按你拿到的凭据选协议，在「站点设置 → NodeLoc 能量兑换」里填好并保存。
-后台会显示自动生成的回调地址与订单统计。
+审核通过后，在**应用详情里选择所用协议**，才会拿到对应凭据：
+原生是 `pay_` 应用编号 + `tk_` 原生接口令牌（只显示一次，换发后旧令牌立即失效）；
+易支付是商户号、易支付地址和对应签名密钥。**币种与汇率在应用的编辑页面
+查看和更新**，汇率决定「一个币种单位折成多少能量」。
+
+回调地址按协议**只填一个**：
+- 原生：`https://<你的站点>/api/energy/callback`（浏览器带签名参数回跳）
+- 易支付：`https://<你的站点>/api/energy/notify`（服务端异步 GET 通知）
+
+`return_url` 是下单时传的参数，不需要预先登记。在「站点设置 →
+NodeLoc 能量兑换」选好协议、填好凭据并保存；后台会显示该填的那个回调地址、
+另一个诊断地址与订单统计。
 
 > 应用申请人账户需要有足够能量余额（含手续费）才能使用「积分 → 能量」转出；
 > 转出方固定为支付应用申请人，不能转出其他人的能量。
@@ -39,14 +52,18 @@ NodeLoc 同时提供两套接口，别把凭据混填：
 | 适用 | 新建支付应用（推荐） | 已有易支付系统，改个地址就能接 |
 | 凭据 | `pay_` 应用编号 + `tk_` 令牌（只显示一次） | 商户号 `pid` + 商户密钥（`MD5`）或 RSA 密钥对 |
 | 下单 | `POST /payment/pay/{id}/process` | `POST /payment/api/pay/create`，兼容 `/payment/api/submit.php` |
-| 签名 | HMAC-SHA256：`key = sha256(token).hex()` 文本作密钥，字段升序 `k=v` 用 `&` 连接 | MD5：同样待签串（排除 `sign`/`sign_type`/空值）**末尾直接拼商户密钥**，取小写十六进制；或 RSA(SHA256WithRSA) 输出 base64 |
-| 金额 | `amount` 直接是能量正整数 | `money` 是金额单位（元），按应用汇率折能量；后台「1 金额单位 = N 能量」 |
-| 通知 | 浏览器 GET 回 `/api/energy/callback`，七字段验签 | 服务端异步 GET 到 `/api/energy/notify`，回纯文本 `success`，没收到会重试 5 次；同步 `return_url` 只做展示 |
-| 查单 | `POST /payment/query/{id}` | `POST /payment/api/pay/query`（`TRADE_SUCCESS` + `out_trade_no` + `money`） |
+| 签名 | HMAC-SHA256：`key = sha256(token).hex()` 文本作密钥，字段升序 `k=v` 用 `&` 连接、空值保留 | 待签串**去掉空值、纯空白值、`sign`、`sign_type`** 后原样拼接；MD5 旧版末尾**直接拼商户密钥**取小写十六进制并发送 `sign_type=MD5`；RSA V2 用商户私钥 SHA256withRSA(PKCS#1 v1.5) 输出 Base64、带秒级 `timestamp` 与 `sign_type=RSA`，**应答和通知都用平台公钥验证** |
+| 金额 | `amount` 直接是能量正整数（数字字段签名与发送都用十进制字符串） | `money` 是**应用所设币种**的金额（不是固定「元」），按应用汇率折能量；后台「1 个币种单位 = N 能量」须与应用编辑页一致 |
+| 成功码 | `success: true` | V2 `/pay/create` 等成功 `code: 0`、收银页地址在 `pay_info`；旧版 `mapi.php` 成功 `code: 1`、地址在 `payurl`。**按所用接口判断，别混** |
+| 通知 | 浏览器 GET 回 `/api/energy/callback`，前七字段验签、保留空值；用户可能关页，必须服务端查单 | 服务端**签名后的 GET** 到 `/api/energy/notify`，核对商户号、`out_trade_no`、`trade_no`、`money`、`trade_status=TRADE_SUCCESS`，幂等后回纯文本 `success` + HTTP 2xx，未确认送达最多重试五次；同步 `return_url` 只做展示 |
+| 查单 | `POST /payment/query/{id}`，返回状态、金额、费用、净入账、时间戳与 `expired` | `POST /payment/api/pay/query`，用 `trade_no` 或 `out_trade_no`；**状态 `1` 已付 / `2` 已退款 / `0` 其他** |
+| 其他接口 | `POST /payment/refund/{id}` 全额退款、`POST /payment/transfer/{id}` 转能量 | `POST /payment/api/pay/refund`（订单号 + 原 `money`）、`/pay/close` 关单、`/merchant/info` 查商户信息；旧版另有 `submit.php` / `mapi.php` / `api.php` |
 
-**共同的安全口径**：回调/通知先验签，但**绝不凭通知直接发货**；服务端再主动查单，
-确认订单号与金额一致才幂等入账。MD5 只用于协议兼容（Workers 无原生 MD5，
-本站内置纯 TS 实现），不用于任何安全敏感哈希。
+**共同的安全口径**：回调/通知先验签，且 **MD5 / RSA 不能互相降级**（通知里的
+`sign_type` 必须与后台所选一致）；但**绝不凭通知直接发货**，服务端再主动查单，
+确认订单号与金额一致才幂等入账。金额用**下单时锁定的 `money`**，不按当前汇率
+重算——站长后改汇率不会影响历史订单。MD5 只用于协议兼容（Workers 无原生
+MD5，本站内置纯 TS 实现），不用于任何安全敏感哈希。
 
 「积分 → 能量」只有原生接口提供 `POST /payment/transfer/{id}`，所以转出方向
 始终需要填 `pay_` / `tk_`，与收款选哪套协议无关。
@@ -72,10 +89,11 @@ NodeLoc 同时提供两套接口，别把凭据混填：
    返回官方收银台 `payment_url`。
 3. 到 `www.nodeloc.com` 官方收银台用能量付款；订单 **30 分钟**未付自动过期。
 4. 原生模式浏览器回到 `/api/energy/callback`；易支付模式由 NodeLoc 向
-   `/api/energy/notify` 发**带签名的服务端异步 GET**（本站回纯文本 `success`，
-   避免重试 5 次）。两者站点都**先验签**，但**绝不凭通知直接入账**——
-   服务端再主动调查询接口，确认 `completed` / `TRADE_SUCCESS` 且订单号、
-   金额完全一致，才幂等加分一次。
+   `/api/energy/notify` 发**带签名的服务端异步 GET**（本站回纯文本 `success`
+   与 HTTP 2xx，避免重试五次）。两者站点都**先验签**，但**绝不凭通知直接入账**——
+   服务端再主动调查询接口，确认 `completed` / 易支付 `status = 1` 且订单号、
+   金额完全一致，才幂等加分一次。原生查单返回 `expired` 时订单转 `expired`
+   不再挂在 pending。
 5. 关掉收银台也不会丢单：回到 `/energy` 在订单上点「检查支付」，结果以服务端查单为准。
 
 签名口径（原生）：先把令牌做 SHA-256 取小写十六进制文本，以这段文本作为 HMAC-SHA256
