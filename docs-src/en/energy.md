@@ -27,20 +27,34 @@ Open `https://www.nodeloc.com/payment/applications`. If it says
 **The submission must be approved by an admin before it can be used.** The
 "How to integrate" section is documentation only — it does not create an app.
 
-After approval, **pick the protocol in the app details** to receive its
-credentials: native gives a `pay_` app id + `tk_` token (shown once; rotating it
-immediately invalidates the old one); EPay gives a merchant id, gateway address
-and matching signing key. **The app's edit page shows and updates the currency
-and exchange rate** — the rate defines how much energy one currency unit buys.
+After approval, open **App details** — **both credential sets are shown at
+once; there is no "pick a protocol" step**. Use the set matching the protocol
+selected in Site Settings and leave the other one empty:
 
-Fill the single Callback URL according to the protocol:
+- Native: `pay_` app id + `tk_` token (**shown only once at generation**; the
+  details page usually keeps just a "Regenerate" button — do not click casually,
+  rotating immediately invalidates the old token)
+- EPay: merchant id, gateway address and matching signing key (masked; use
+  "Show" / "Copy")
+- The rate is printed in the details, e.g. `1 CNY = 100 energy` → enter `100`;
+  the app's **edit page** shows and updates it
+
+Fill the single Callback URL according to the protocol (the form calls it
+"notify your site after a successful payment"):
 - Native: `https://<your-site>/api/energy/callback` (signed browser redirect)
-- EPay: `https://<your-site>/api/energy/notify` (server-side async GET)
+- EPay: `https://<your-site>/api/energy/notify` recommended (async GET)
 
+**An app already registered with `/api/energy/callback` does not need changing**:
+both `/callback` and `/notify` accept EPay async notifications — requests with
+`trade_status` get plain text `success` + HTTP 2xx, browser returns get a 302.
 `return_url` is sent at order time and need not be registered. Then pick the
 protocol, fill the credentials in **Site Settings → NodeLoc Energy Exchange**
-and save. The panel shows which callback URL to use, plus a diagnostic URL and
-order statistics.
+and save.
+
+> **Shortest path**: if the `tk_` token was already saved, just select
+> **Native** in Site Settings and enable it — merchant id, key, gateway address
+> and endpoint are all unnecessary. Only switch to EPay and copy the key if you
+> actually want that protocol.
 
 ## Two protocols (pick one in Site Settings)
 
@@ -50,7 +64,7 @@ NodeLoc exposes two APIs; do not mix up their credentials:
 |---|---|---|
 | For | New payment apps (recommended) | Existing EPay systems — just change the gateway URL |
 | Credentials | `pay_` app id + `tk_` token (shown once) | Merchant `pid` + key (`MD5`) or an RSA key pair |
-| Create order | `POST /payment/pay/{id}/process` | `POST /payment/api/pay/create` (also `/payment/api/submit.php`) |
+| Create order | `POST /payment/pay/{id}/process` | Selectable: `POST /payment/api/pay/create` (V2), `GET/POST /payment/api/submit.php` (browser redirect from app details), `POST /payment/api/mapi.php` (legacy). `submit.php` puts only the signature in the URL — the key never reaches the browser |
 | Signature | HMAC-SHA256 with `sha256(token).hex()` **text** as key, fields sorted as `k=v&…`, empty values kept | Canonical string **drops empty/whitespace-only values, `sign` and `sign_type`**; MD5 appends the merchant key **directly** (lowercase hex, sends `sign_type=MD5`); RSA V2 uses SHA256withRSA (PKCS#1 v1.5) → Base64, with a Unix-second `timestamp` and `sign_type=RSA`; **responses and notifications are verified with the platform public key** |
 | Amount | `amount` is energy (positive integer; numeric fields use the same decimal string when signing and sending) | `money` is an amount **in the app's configured currency** (not necessarily CNY); set "1 currency unit = N energy" in Site Settings to match the app's edit page |
 | Success code | `success: true` | V2 `/pay/create` succeeds with `code: 0`, cashier URL in `pay_info`; legacy `mapi.php` succeeds with `code: 1`, URL in `payurl`. **Judge by the endpoint used** |

@@ -754,19 +754,36 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
                   <option value="RSA">RSA · SHA256WithRSA（V2）</option>
                 </select></div>
               </div>
+              <div class="grid2" style="margin-top:8px">
+                <div><span class="dim">易支付下单端点（应用详情给了哪个就选哪个）</span><select id="sNlPayEpayEndpoint">
+                  <option value="create">V2 服务器下单 /payment/api/pay/create（code:0 · pay_info）</option>
+                  <option value="submit">应用详情「易支付地址」/payment/api/submit.php（浏览器跳转）</option>
+                  <option value="mapi">旧版服务器下单 /payment/api/mapi.php（code:1 · payurl）</option>
+                </select></div>
+                <div><span class="dim">查单接口</span><input type="text" value="/payment/api/pay/query（统一用 out_trade_no）" disabled></div>
+              </div>
               <div class="hint" style="margin:8px 0">
-                <b>官方流程</b>：在能量星球点「新建应用」，填名称与<b>一个</b>回调地址
-                （<span class="mono">https://example.com/pay/notify</span> 那种格式），
-                提交后<b>等管理员审核通过</b>，再进<b>应用详情选择所用协议</b>，才会拿到对应凭据。
-                <br>新建收款应用表单里那一个回调地址按协议填：
+                <b>官方流程</b>：在能量星球点「新建应用」，填名称与<b>一个</b>回调地址，
+                提交后<b>等管理员审核通过</b>。应用<b>已通过</b>后打开「详情」，
+                <b>两套凭据是同时摆在那里的</b>（没有「选协议」这一步）：商户号 + 密钥 +
+                易支付地址 + 汇率，以及应用编号 <span class="mono">pay_</span> + 原生接口令牌。
+                按后台这里选的协议取用对应那一组即可，另一组留空不影响。
+                <br>详情里的那一个「回调地址」按协议建议填：
                 <b>原生</b> → <span class="mono" id="sNlSetupCbHint">/api/energy/callback</span>（浏览器回跳）；
                 <b>易支付</b> → <span class="mono">/api/energy/notify</span>（服务端异步通知）。
-                <span class="mono">return_url</span> 是下单时传的参数，不用预先登记。
-                <br><b>两套都能用，别混填</b>：原生拿 <span class="mono">pay_</span> 编号 +
-                <span class="mono">tk_</span> 令牌（令牌只显示一次，换发后旧令牌立即失效，HMAC-SHA256）；
-                易支付拿<b>商户号 pid + 对应签名密钥</b>（MD5 旧版 / RSA V2，
-                <span class="mono">/payment/api/pay/create</span> 成功 <span class="mono">code:0</span>、
-                收银页地址在 <span class="mono">pay_info</span>，查单状态 <span class="mono">1 已付 / 2 已退款 / 0 其他</span>）。
+                <b>已经登记成 /api/energy/callback 也不用回去改</b>：本站两个端点都兼容易支付异步通知，
+                带 <span class="mono">trade_status</span> 的会回纯文本 <span class="mono">success</span>，
+                浏览器回跳则 302 回页面。<span class="mono">return_url</span> 是下单时传的参数，不用预先登记。
+                <br><b>两套都能用，别混填</b>：原生用 <span class="mono">pay_</span> 编号 +
+                <span class="mono">tk_</span> 令牌（令牌只在生成时显示一次，别随手点「重新生成」，
+                换发后旧令牌立即失效，HMAC-SHA256）；易支付用<b>商户号 pid + 详情里那串密钥</b>
+                （MD5 旧版 / RSA V2）。汇率详情里直接写着，例如
+                <span class="mono">1 CNY = 100 能量</span> 就在下面填 100。
+                <br>易支付端点按详情给的选：详情「易支付地址」是
+                <span class="mono">submit.php</span> 就选浏览器跳转；「怎么接入」里的
+                <span class="mono">pay/create</span> 是 V2 服务器下单
+                （<span class="mono">code:0</span>、收银页在 <span class="mono">pay_info</span>）；
+                查单状态 <span class="mono">1 已付 / 2 已退款 / 0 其他</span>。
                 <br><b>money 是应用所设币种的金额</b>，不是固定「元」；汇率决定一个币种单位折多少能量，
                 在应用的<b>编辑页面</b>查看和更新，下面「1 个币种单位 = N 能量」要与之完全一致。
                 「积分 → 能量」转出只有原生接口支持，仍要填 pay_ / tk_。
@@ -1515,6 +1532,7 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
           const $sel = (id) => document.getElementById(id) as HTMLSelectElement | null;
           if ($sel('sNlPayProtocol')) $sel('sNlPayProtocol').value = a.protocol || 'native';
           if ($sel('sNlPaySignType')) $sel('sNlPaySignType').value = a.signType || 'MD5';
+          if ($sel('sNlPayEpayEndpoint')) $sel('sNlPayEpayEndpoint').value = a.epayEndpoint || 'create';
           if ($e('sNlSetupCbHint')) $e('sNlSetupCbHint').textContent = a.setupCallbackUrl || '/api/energy/callback';
           if ($e('sNlPayEpayPid')) $e('sNlPayEpayPid').value = a.epayPid || '';
           if ($e('sNlPayPlatformPub')) $e('sNlPayPlatformPub').value = a.platformPublicKeySet ? (a.platformPublicKey || '') : '';
@@ -1558,6 +1576,7 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
                 outEnabled: !!$e('sNlPayOutEnabled')?.checked,
                 protocol: (document.getElementById('sNlPayProtocol') as HTMLSelectElement | null)?.value || 'native',
                 signType: (document.getElementById('sNlPaySignType') as HTMLSelectElement | null)?.value || 'MD5',
+                epayEndpoint: (document.getElementById('sNlPayEpayEndpoint') as HTMLSelectElement | null)?.value || 'create',
                 appId: $e('sNlPayAppId')?.value || '',
                 token: $e('sNlPayToken')?.value || '',
                 clearToken: !!$e('sNlPayClearToken')?.checked,

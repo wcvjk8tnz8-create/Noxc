@@ -284,9 +284,12 @@ export default function EnergyPage() {
               <p className="hint" style={{ marginTop: 8 }}
                 data-en="If the Energy Planet page says 'No payment apps yet', the site owner must click New App first. NodeLoc offers two protocols: the native API (pay_ / tk_ credentials, HMAC-SHA256) and the EPay-compatible API (pid + key, MD5 or RSA, async notify returning success). The owner picks one in Site Settings; both credit points only after a server-side status query.">
                 站长那边如果能量星球首页显示<b>「还没有收款应用」</b>，要先点右上角<b>「新建应用」</b>，
-                提交后<b>等管理员审核</b>，获批后到<b>应用详情选择协议</b>才拿到凭据。
+                提交后<b>等管理员审核</b>。获批后打开「详情」，
+                <b>两套凭据是同时给出的</b>（商户号 + 密钥 + 易支付地址 + 汇率，
+                以及 <span className="mono">pay_</span> 编号 + 原生令牌），按后台所选协议取用一组即可。
                 官方表单只填<b>一个回调地址</b>：原生填 <span className="mono">/api/energy/callback</span>，
-                易支付填 <span className="mono">/api/energy/notify</span>。
+                易支付建议 <span className="mono">/api/energy/notify</span>；
+                已登记成 <span className="mono">/api/energy/callback</span> 也不用改，两个端点都兼容。
                 NodeLoc 有<b>两套协议</b>：原生拿 <span className="mono">pay_</span> /
                 <span className="mono">tk_</span>（HMAC-SHA256）；易支付拿商户号 pid + 密钥
                 （MD5 旧版 / RSA V2，<span className="mono">/pay/create</span> 成功

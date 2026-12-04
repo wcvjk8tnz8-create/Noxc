@@ -64,11 +64,15 @@ export const NL_PAY_DEFAULTS = {
 
 export type NlPayProtocol = 'native' | 'epay';
 export type NlSignType = 'MD5' | 'RSA';
+/** 应用详情里给的「易支付地址」可能是旧版 submit.php；V2 服务器下单是 pay/create。 */
+export type NlEpayEndpoint = 'create' | 'submit' | 'mapi';
 
 export type NlPayConfig = {
   /** 原生 = 知识库新集成推荐（pay_ + tk_）；易支付 = 页面「怎么接入」那套 */
   protocol: NlPayProtocol;
   signType: NlSignType;
+  /** 易支付下单端点：V2 服务器下单 / 应用详情给的浏览器跳转 / 旧版服务器下单 */
+  epayEndpoint: NlEpayEndpoint;
   enabled: boolean;
   outEnabled: boolean;
   appId: string;
@@ -107,6 +111,9 @@ export async function nlPayConfig(env: any, requestUrl?: string): Promise<NlPayC
   const g = (k: string) => m.get(k) ?? '';
   const protocol: NlPayProtocol = g('nl_pay_protocol') === 'epay' ? 'epay' : 'native';
   const signType: NlSignType = g('nl_pay_sign_type') === 'RSA' ? 'RSA' : 'MD5';
+  const epRaw = g('nl_pay_epay_endpoint');
+  const epayEndpoint: NlEpayEndpoint =
+    epRaw === 'submit' ? 'submit' : epRaw === 'mapi' ? 'mapi' : 'create';
   const appId = g('nl_pay_app_id').trim();
   const token = g('nl_pay_token').trim();
   const epayPid = g('nl_pay_epay_pid').trim();
@@ -130,6 +137,7 @@ export async function nlPayConfig(env: any, requestUrl?: string): Promise<NlPayC
   return {
     protocol,
     signType,
+    epayEndpoint,
     enabled: g('nl_pay_enabled') === '1',
     outEnabled: g('nl_pay_out_enabled') === '1',
     appId,
@@ -496,8 +504,15 @@ function pickUrl(d: any): string {
 /** 易支付下单：能量按应用汇率折成「应用所设币种」的 money（两位小数）。
  *  官方字段只有 pid / out_trade_no / money / notify_url / name / return_url /
  *  type / param —— 不传别的易支付实现才有的扩展字段，避免平台拒收。
- *  注意：/pay/create 成功只保证 code:0 + pay_info，**不保证返回 trade_no**，
- *  所以查单/退款都要允许回退到 out_trade_no。 */
+ *
+ *  应用详情里「易支付地址」给的是 submit.php（旧版浏览器跳转），「怎么接入」
+ *  给的是 pay/create（V2 服务器下单）。两者都是同一个应用的接口，后台可切：
+ *    · create  → POST /payment/api/pay/create，code:0，收银页在 pay_info
+ *    · submit  → 生成带签名的 GET 收银页 URL 直接给浏览器（老系统改地址就能接）
+ *    · mapi    → POST /payment/api/mapi.php，code:1，收银页在 payurl
+ *  查单统一走 /payment/api/pay/query（支持 out_trade_no）。
+ *
+ *  注意：服务器下单不保证返回 trade_no，所以查单/退款都要允许回退 out_trade_no。 */
 export async function createEpayOrder(
   cfg: NlPayConfig, energy: number, orderId: string, description: string,
 ): Promise<NlPayResult> {
@@ -512,7 +527,33 @@ export async function createEpayOrder(
     param: orderId,   // 业务透传字段，异步通知里原样返回，可二次核对
   };
   if (cfg.signType === 'RSA') fields.timestamp = String(Math.floor(Date.now() / 1000));
-  const r = await epayPost(NL_EPAY_CREATE, fields, cfg);
+
+  // submit.php 是浏览器入口：只把 sign/sign_type 放进 URL，商户密钥绝不下发浏览器
+  if (cfg.epayEndpoint === 'submit') {
+    const base: Record<string, string> = {};
+    for (const [k, v] of Object.entries(fields)) {
+      if (v !== '' && v !== undefined && v !== null) base[k] = String(v);
+    }
+    base.sign_type = cfg.signType;
+    try {
+      const signature = cfg.signType === 'RSA'
+        ? await epayRsaSign(base, cfg.epayKey)
+        : epayMd5Sign(base, cfg.epayKey);
+      const u = new URL(cfg.signType === 'RSA' ? NL_EPAY_SUBMIT : NL_EPAY_LEGACY_SUBMIT, NL_PAY_ORIGIN);
+      for (const [k, v] of Object.entries({ ...base, sign: signature })) {
+        u.searchParams.set(k, v);
+      }
+      return {
+        ok: true, status: 0, message: '',
+        data: { payment_url: u.toString(), transaction_id: '', money, energy, endpoint: 'submit' },
+      };
+    } catch (e) {
+      return { ok: false, data: {}, message: `易支付签名失败（检查密钥格式）：${String(e).slice(0, 160)}`, status: 0 };
+    }
+  }
+
+  const path = cfg.epayEndpoint === 'mapi' ? NL_EPAY_LEGACY_MAPI : NL_EPAY_CREATE;
+  const r = await epayPost(path, fields, cfg);
   if (!r.ok) return r;
   const d = r.data || {};
   return {

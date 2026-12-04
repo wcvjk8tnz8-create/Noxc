@@ -82,6 +82,8 @@ type MockState = {
   /** /pay/create 成功只保证 code:0 + pay_info，不保证返回 trade_no */
   epayNoTradeNo: boolean;
   epayCreateCode: number;
+  /** 旧版 mapi.php 的业务码：成功 1，失败 0 */
+  epayMapiCode: number;
   /** RSA V2 应答是否带平台签名：none / valid / bad */
   epayRespSign: 'none' | 'valid' | 'bad';
 };
@@ -89,7 +91,7 @@ const mock: MockState = {
   calls: [], queryStatus: 'pending', queryAmount: null, queryRef: null,
   transferFail: false, refundFail: false,
   epayStatus: 0, epayMoney: '1.00', epayRef: '',
-  epayNoTradeNo: false, epayCreateCode: 0, epayRespSign: 'none',
+  epayNoTradeNo: false, epayCreateCode: 0, epayMapiCode: 1, epayRespSign: 'none',
 };
 
 const realFetch = globalThis.fetch;
@@ -130,6 +132,16 @@ const realFetch = globalThis.fetch;
       sign: mock.epayRespSign === 'bad' ? 'AAAA' + s.slice(4) : s });
   };
   if (!sigOk) return json({ success: false, message: 'signature mismatch' }, 403);
+  if (u.pathname.includes('mapi.php')) {
+    // 官方：旧版接口下单成功 code:1，收银地址在 payurl
+    const d: any = {
+      code: mock.epayMapiCode,
+      payurl: `${ORIGIN}/payment/pay/txn_epay`,
+      out_trade_no: body.out_trade_no,
+    };
+    if (!mock.epayNoTradeNo) d.trade_no = 'txn_epay';
+    return epayJson(d);
+  }
   if (u.pathname.includes('/pay/create')) {
     const d: any = {
       code: mock.epayCreateCode,
@@ -520,15 +532,15 @@ let firstOrder = '';
   // ⑥ 同步 return_url 只做展示，不作为到账凭证
   const epayOrder2 = await j(await post('/api/energy/orders', { amount: 100 }));
   mock.epayRef = epayOrder2.orderId; mock.epayStatus = 1;
+  // 官方：return_url 只用于展示，异步通知才带 trade_status=TRADE_SUCCESS
+  const retFields: Record<string, string> = {
+    pid: EPAY_PID, out_trade_no: epayOrder2.orderId, trade_no: 'txn_epay',
+    money: '1.00', sign_type: 'MD5',
+  };
   const ret = await req('/api/energy/callback?' + new URLSearchParams({
-    out_trade_no: epayOrder2.orderId, trade_no: 'txn_epay', money: '1.00',
-    trade_status: 'TRADE_SUCCESS', sign_type: 'MD5',
-    sign: md5Hex(epayContent({
-      out_trade_no: epayOrder2.orderId, trade_no: 'txn_epay', money: '1.00',
-      trade_status: 'TRADE_SUCCESS', sign_type: 'MD5',
-    }) + EPAY_KEY),
+    ...retFields, sign: md5Hex(epayContent(retFields) + EPAY_KEY),
   }).toString());
-  check(ret.status === 302, '易支付同步 return_url 只 302 回独立页');
+  check(ret.status === 302, '易支付同步 return_url 只 302 回独立页（不带 trade_status）');
 
   // ⑦ 全额退款（易支付 money 必须与原订单一致）
   asUser({ id: 1, role: 'admin' });
@@ -687,6 +699,114 @@ let firstOrder = '';
   mock.epayCreateCode = 0; mock.epayStatus = 0; mock.epayRef = '';
 }
 
+/* ---------------- I. 应用详情只给这些凭据时也必须能跑 ----------------
+   截图事实：审核通过后「详情」同时给出 商户号 61 + 密钥 + 易支付地址
+   submit.php + 汇率 1 CNY = 100 能量 + pay_ 编号 + 原生令牌，
+   且登记的回调地址是 /api/energy/callback（不是 /notify）。          */
+{
+  // ① 已登记 /callback 的应用：平台把易支付异步通知发到登记地址也能入账
+  asUser({ id: 1, role: 'admin' });
+  await j(await post('/api/admin/energy/config', {
+    protocol: 'epay', signType: 'MD5', enabled: true,
+    epayPid: EPAY_PID, epayKey: EPAY_KEY, energyPerMoney: 100,
+    epayEndpoint: 'create',
+  }));
+  const cbCfg = await j(await req('/api/admin/energy/config'));
+  check(cbCfg.callbackCompatible === true,
+    '后台标注：已登记 /callback 的应用不用回去改地址');
+  asUser({ id: 2, role: 'user' });
+  const beforeI = pointsOf(2);
+  mock.epayNoTradeNo = false; mock.epayCreateCode = 0;
+  mock.epayRef = ''; mock.epayStatus = 0; mock.epayRespSign = 'none';
+  const oI = await j(await post('/api/energy/orders', { amount: 100 }));
+  const nFields: Record<string, string> = {
+    pid: EPAY_PID, out_trade_no: oI.orderId, trade_no: 'txn_epay',
+    money: '1.00', trade_status: 'TRADE_SUCCESS', sign_type: 'MD5',
+    param: oI.orderId,
+  };
+  mock.epayRef = oI.orderId; mock.epayStatus = 1;
+  const cbHit = await req('/api/energy/callback?' + new URLSearchParams({
+    ...nFields, sign: md5Hex(epayContent(nFields) + EPAY_KEY),
+  }).toString());
+  check(cbHit.status === 200 && (await cbHit.text()) === 'success',
+    '易支付异步通知发到已登记的 /callback：回纯文本 success（不是 302）');
+  check(pointsOf(2) === beforeI + 100 && orderOf(oI.orderId)?.status === 'completed',
+    '登记地址收到通知也能幂等入账（平台不会再重试 5 次）');
+
+  // ② 原生模式仍走浏览器回跳 302（同一端点按参数分流）
+  asUser({ id: 1, role: 'admin' });
+  await j(await post('/api/admin/energy/config', { protocol: 'native' }));
+  asUser({ id: 2, role: 'user' });
+  const nativeCb = await req('/api/energy/callback?' + new URLSearchParams({
+    transaction_id: 'txn_test', external_reference: 'NO_SUCH_ORDER',
+    amount: '100', platform_fee: '3', merchant_points: '100',
+    status: 'completed', paid_at: '1700000000',
+    signature: officialCallbackSign({
+      transaction_id: 'txn_test', external_reference: 'NO_SUCH_ORDER',
+      amount: '100', platform_fee: '3', merchant_points: '100',
+      status: 'completed', paid_at: '1700000000',
+    }),
+  }).toString());
+  check(nativeCb.status === 302, '原生浏览器回跳仍 302 回独立页（不被误判成异步通知）');
+
+  // ③ 端点 submit.php：详情给的「易支付地址」，只生成签名 URL，不发起服务器请求
+  asUser({ id: 1, role: 'admin' });
+  await j(await post('/api/admin/energy/config', {
+    protocol: 'epay', signType: 'MD5', epayEndpoint: 'submit', enabled: true,
+    epayPid: EPAY_PID, epayKey: EPAY_KEY, energyPerMoney: 100,
+  }));
+  asUser({ id: 2, role: 'user' });
+  const callsBefore = mock.calls.length;
+  const oSubmit = await j(await post('/api/energy/orders', { amount: 100 }));
+  check(oSubmit.success === true && oSubmit.paymentUrl.includes('/payment/api/submit.php'),
+    '端点 submit.php：直接给出官方「易支付地址」的收银页 URL');
+  check(mock.calls.length === callsBefore,
+    'submit.php 是浏览器入口，服务器不发起下单 POST');
+  const su = new URL(oSubmit.paymentUrl);
+  const suFields: Record<string, string> = {};
+  for (const [k, v] of su.searchParams) if (k !== 'sign' && k !== 'sign_type') suFields[k] = v;
+  check(su.searchParams.get('sign') === md5Hex(epayContent(suFields) + EPAY_KEY) &&
+        su.searchParams.get('sign_type') === 'MD5' &&
+        !oSubmit.paymentUrl.includes(EPAY_KEY),
+    'submit.php URL 带正确 MD5 签名，商户密钥绝不下发浏览器');
+  check(su.searchParams.get('param') === oSubmit.orderId &&
+        su.searchParams.get('money') === '1.00' &&
+        su.searchParams.get('notify_url')?.includes('/api/energy/notify'),
+    'submit.php URL 带官方字段与自动生成的 notify_url');
+  check(!orderOf(oSubmit.orderId)?.transaction_id,
+    'submit.php 无 trade_no，查单/退款回退 out_trade_no');
+
+  // ④ 端点 mapi.php：旧版成功 code:1、地址在 payurl，code:0 必须判失败
+  asUser({ id: 1, role: 'admin' });
+  await j(await post('/api/admin/energy/config', { epayEndpoint: 'mapi' }));
+  asUser({ id: 2, role: 'user' });
+  const oMapi = await j(await post('/api/energy/orders', { amount: 100 }));
+  check(oMapi.success === true && oMapi.paymentUrl.includes('txn_epay'),
+    '端点 mapi.php：官方旧版 code:1 + payurl 识别成功');
+  const mapiCall: any = mock.calls.filter((c) => c.path.includes('mapi.php')).pop();
+  check(mapiCall?.sigOk === true, 'mapi.php 请求签名正确');
+  mock.epayMapiCode = 0;   // 旧版眼中的失败码
+  const mapiBad = await j(await post('/api/energy/orders', { amount: 100 }));
+  check(mapiBad.success === false && /期望 code=1/.test(String(mapiBad.message || '')),
+    'mapi.php 返回 code:0 必须判失败（按所用接口判断业务结果）');
+  mock.epayMapiCode = 1;
+
+  // ⑤ 汇率就是详情里写的 1 CNY = 100 能量：100 能量 → money=1.00
+  check(oSubmit.money === '1.00' && oMapi.money === '1.00',
+    '详情汇率 1 CNY = 100 能量 → 后台填 100，下单 money=1.00');
+
+  // ⑥ 端点配置持久化与回显
+  asUser({ id: 1, role: 'admin' });
+  const epCfg = await j(await req('/api/admin/energy/config'));
+  check(epCfg.epayEndpoint === 'mapi', '后台保存并回显所选易支付端点');
+  await j(await post('/api/admin/energy/config', { protocol: 'native', epayEndpoint: 'create' }));
+  const backCfg = await j(await req('/api/admin/energy/config'));
+  check(backCfg.epayEndpoint === 'create' &&
+        backCfg.setupCallbackUrl.endsWith('/api/energy/callback'),
+    '切回原生后端点复位、提示改填 /callback');
+  mock.epayNoTradeNo = false; mock.epayStatus = 0; mock.epayRef = '';
+}
+
 /* ---------------- F. 静态断言 / 反向对照 ---------------- */
 {
   const pay = read('src/lib/nodelocPay.ts');
@@ -757,6 +877,18 @@ let firstOrder = '';
     '下单只传官方字段（param 透传），不带别的易支付实现才有的 clientip');
   check(/setupCallbackUrl/.test(route) && /setupCallbackUrl/.test(read('src/app/legacy/admin.ts')),
     '后台按协议提示新建应用表单该填的那一个回调地址');
+  check(/q\.trade_status/.test(route) && /handleNotify\(c\)/.test(route),
+    '已登记 /callback 的应用也能接收易支付异步通知并回 success');
+  check(/NL_EPAY_LEGACY_SUBMIT/.test(pay) && /NL_EPAY_LEGACY_MAPI/.test(pay) &&
+        /epayEndpoint === 'submit'/.test(pay) && /epayEndpoint === 'mapi'/.test(pay),
+    '支持应用详情给的 submit.php 与旧版 mapi.php 两个下单端点');
+  check(/sNlPayEpayEndpoint/.test(read('src/app/legacy/admin.ts')) &&
+        /nl_pay_epay_endpoint/.test(route),
+    '后台可切换并持久化易支付下单端点');
+  check(/两套凭据是同时给出/.test(read('README.md')) &&
+        /两套凭据是同时摆在那里/.test(read('docs-src/energy.md')) &&
+        /both credential sets are shown at/.test(read('docs-src/en/energy.md')),
+    '中英文档纠正：审核后详情同时给两套凭据，没有「选协议」步骤');
   check(/expired/.test(route), '原生查单返回 expired 时订单不再无限 pending');
   check(/已付/.test(read('docs-src/energy.md')) && /pay_info/.test(read('docs-src/energy.md')) &&
         /应用编辑页/.test(read('docs-src/energy.md')) &&

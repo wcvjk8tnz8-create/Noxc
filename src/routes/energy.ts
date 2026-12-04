@@ -172,6 +172,7 @@ app.get('/config', async (c) => {
     outEnabled: outReady(cfg),
     protocol: cfg.protocol,
     signType: cfg.signType,
+    epayEndpoint: cfg.epayEndpoint,
     energyPerMoney: cfg.energyPerMoney,
     notifyUrl: cfg.notifyUrl,
     packages: cfg.packages,
@@ -190,16 +191,24 @@ app.get('/config', async (c) => {
 /** 浏览器 GET 回调：只验签 + 触发查单，成功与否一律 302 回独立页，不暴露 500。 */
 app.get('/callback', async (c) => {
   const q = c.req.query();
+  // 应用详情里「回调地址」是**创建应用时登记的那一个**（表单写「付款成功之后通知你的网站」）。
+  // 原生模式它是浏览器回跳；易支付模式下平台也可能把异步 GET 通知发到这里，
+  // 而不是下单时传的 notify_url。所以同一个端点两种都要接：
+  // 带 trade_status 的一律按异步通知处理并回纯文本 success，否则才 302 回页面。
+  if ((q.sign || q.sign_type) && q.trade_status) {
+    return handleNotify(c);
+  }
   let state = 'failed';
   let msg = '';
   try {
     const cfg = await nlPayConfig(c.env, c.req.url);
     // 同步 return_url 只做展示，不是到账凭证；仍验签并顺手触发服务端查单兜底
-    const signed = cfg.protocol === 'epay'
+    const epayStyle = !!(q.sign || q.sign_type || q.out_trade_no);
+    const signed = epayStyle
       ? await verifyEpay(q as Record<string, string>, cfg)
       : (!!cfg.token && await verifyCallback(q as Record<string, string>, cfg.token));
     if (!signed) {
-      msg = cfg.protocol === 'epay' ? '同步返回签名校验失败' : '站点尚未配置支付令牌或回调签名校验失败';
+      msg = epayStyle ? '同步返回签名校验失败' : '站点尚未配置支付令牌或回调签名校验失败';
     } else {
       const id = String(q.external_reference || q.out_trade_no || '');
       const r = await settle(c, id);
@@ -306,7 +315,8 @@ app.post('/orders', async (c) => {
     'UPDATE nodeloc_energy_orders SET transaction_id = ?, payment_url = ?, updated_at = ? WHERE order_id = ?'
   ).bind(String(r.data.transaction_id), String(r.data.payment_url), now(), id).run();
   await audit(c, u.id, 'energy.order.create', id,
-    `${amount} 能量 → ${points} 积分（待支付，协议=${cfg.protocol}${money ? '，money=' + money : ''}）`);
+    `${amount} 能量 → ${points} 积分（待支付，协议=${cfg.protocol}${money ? '，money=' + money : ''}` +
+    `${cfg.protocol === 'epay' ? '，端点=' + cfg.epayEndpoint : ''}）`);
   return ok(c, {
     orderId: id,
     paymentUrl: String(r.data.payment_url),
@@ -424,6 +434,7 @@ admin.get('/config', async (c) => {
   return ok(c, {
     protocol: cfg.protocol,
     signType: cfg.signType,
+    epayEndpoint: cfg.epayEndpoint,
     enabled: cfg.enabled,
     outEnabled: cfg.outEnabled,
     appId: cfg.appId,
@@ -446,8 +457,11 @@ admin.get('/config', async (c) => {
     callbackUrlExplicit: !cfg.callbackAuto,
     callbackPath: '/api/energy/callback',
     notifyPath: NL_PAY_NOTIFY_PATH,
-    // 官方「新建收款应用」表单只有一个「回调地址」输入框，按协议二选一
+    // 官方「新建收款应用」表单只有一个「回调地址」输入框。
+    // 建议按协议填，但 /callback 与 /notify 两端现在都兼容易支付通知，
+    // 已经登记成 /callback 的应用不用回去改也能正常收款。
     setupCallbackUrl: cfg.protocol === 'epay' ? cfg.notifyUrl : cfg.callbackUrl,
+    callbackCompatible: true,
     ready: payReady(cfg),
     outReady: outReady(cfg),
     stats: {
@@ -499,6 +513,8 @@ admin.post('/config', async (c) => {
   if (b.outEnabled !== undefined) await set('nl_pay_out_enabled', b.outEnabled ? '1' : '0');
   if (b.protocol !== undefined) await set('nl_pay_protocol', b.protocol === 'epay' ? 'epay' : 'native');
   if (b.signType !== undefined) await set('nl_pay_sign_type', b.signType === 'RSA' ? 'RSA' : 'MD5');
+  if (b.epayEndpoint !== undefined) await set('nl_pay_epay_endpoint',
+    ['create', 'submit', 'mapi'].includes(String(b.epayEndpoint)) ? String(b.epayEndpoint) : 'create');
   if (b.appId !== undefined) await set('nl_pay_app_id', String(b.appId).trim().slice(0, 120));
   if (b.token !== undefined && String(b.token).trim()) await set('nl_pay_token', String(b.token).trim().slice(0, 300));
   if (b.clearToken) await set('nl_pay_token', '');

@@ -2452,6 +2452,16 @@ check(/setupCallbackUrl/.test(energyRoute) && /审核/.test(read('docs-src/energ
       /应用编辑页/.test(read('docs-src/energy.md')),
   '新建应用只填一个回调地址、审核后在详情选协议、汇率在编辑页');
 check(/expired/.test(energyRoute), '原生查单 expired 时订单不再无限 pending');
+check(/q\.trade_status/.test(energyRoute) && /handleNotify\(c\)/.test(energyRoute),
+  '已登记 /callback 的应用也能接收易支付异步通知并回 success');
+check(/epayEndpoint === 'submit'/.test(energyPay) &&
+      /epayEndpoint === 'mapi'/.test(energyPay) &&
+      /sNlPayEpayEndpoint/.test(energyAdminUi),
+  '易支付端点可切 V2 pay/create、详情给的 submit.php、旧版 mapi.php');
+check(/两套凭据是同时给出/.test(read('README.md')) &&
+      /两套凭据是同时摆在那里/.test(read('docs-src/energy.md')) &&
+      /both credential sets are shown at/.test(read('docs-src/en/energy.md')),
+  '文档纠正：审核后详情同时给两套凭据，没有「选协议」步骤');
 check(/launchUrl\(/.test(read('flutter/lib/pages_account.dart'))
   && /appTokenExchange/.test(read('flutter/lib/pages_account.dart'))
   && /url_launcher/.test(flPub),
