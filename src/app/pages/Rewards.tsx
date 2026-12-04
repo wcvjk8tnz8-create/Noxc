@@ -63,6 +63,18 @@ export default function RewardsPage() {
           </div>
         </div>
       
+        {/* NodeLoc 能量兑换入口：独立页 /energy，和文档一样可直接打开 */}
+        <div className="card" id="energyEntryCard">
+          <div className="head-row">
+            <h2 data-en="NodeLoc energy exchange">NodeLoc 能量兑换</h2>
+            <a className="btn sm ghost" href="/energy" data-en="Open standalone page">打开独立页面 →</a>
+          </div>
+          <p className="hint" style={{margin: "-4px 0 0"}}
+             data-en="Exchange NodeLoc community energy for site points, or spend points to receive energy. Payment runs on NodeLoc's official checkout; the site credits points only after server-side verification.">
+            用 NodeLoc 社区能量兑换本站积分，或用积分换回能量。付款走 NodeLoc 官方收银台，服务端验签并主动查单确认后才入账；<b>不需要填你的 NodeLoc 密码或令牌</b>。
+          </p>
+        </div>
+
         <div className="card">
           <h2>我的兑换记录</h2>
           <div id="myLogs" className="tablewrap"><div className="empty">加载中…</div></div>

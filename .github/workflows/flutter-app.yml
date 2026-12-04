@@ -1,19 +1,10 @@
 name: Build Noxc Flutter App
 
-# 参考 PiliPlus / PiliNara：一套 Dart 代码覆盖 Android / iOS / iPad。
+# 【已归档】主线回到网页端；不再随 push 自动出包。
+# 参考 PiliPlus / PiliNara 的 Flutter 工程保留为存档，需要时手动 Run workflow。
 # 平台壳不入库，CI 用 `flutter create` 按 SDK 版本生成后注入配置。
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'flutter/**'
-      - '.github/workflows/flutter-app.yml'
-      - 'scripts/gen-flutter-assets.py'
-      - 'scripts/flutter-platform-patch.py'
-      - 'scripts/flutter-sync-check.py'
-      - 'scripts/flutter-app-regression.ts'
-      - 'src/routes/app.ts'
-      - 'src/lib/appSchema.ts'
+  # 仅手动触发：网页功能改动不再触发双端编译（归档口径见 README Z.18）
   workflow_dispatch:
     inputs:
       runner:

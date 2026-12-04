@@ -1,16 +1,9 @@
 name: Build Noxc Android APK
 
-# 完全原生 App 不打包网页，前端改版不需要重出包。
-# 只有 android/ 或本 workflow 变化时才触发；也可随时手动跑一次。
+# 【已归档】主线回到网页端；不再随 push 自动出包。
+# 需要旧包时在 Actions 里手动 Run workflow。
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'android/**'
-      - '.github/workflows/android-apk.yml'
-      - 'scripts/android-apk-regression.ts'
-      - 'scripts/android-resource-check.py'
-      - 'scripts/gen-android-icons.py'
+  # 仅手动触发：网页功能改动不再触发双端编译（归档口径见 README Z.18）
   workflow_dispatch:
     inputs:
       site_url:

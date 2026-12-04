@@ -1,17 +1,9 @@
 name: Build Noxc iOS IPA
 
-# Universal 原生 App（iPhone + iPad）。只有 iOS 工程 / 生成脚本 / 服务端契约
-# 变化时才出包；也可随时手动跑一次。
+# 【已归档】主线回到网页端；不再随 push 自动出包。
+# 需要旧包时在 Actions 里手动 Run workflow。
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'ios/**'
-      - '.github/workflows/ios-ipa.yml'
-      - 'scripts/gen-ios-project.py'
-      - 'scripts/ios-sync-check.py'
-      - 'src/routes/app.ts'
-      - 'src/lib/appSchema.ts'
+  # 仅手动触发：网页功能改动不再触发双端编译（归档口径见 README Z.18）
   workflow_dispatch:
     inputs:
       runner:

@@ -130,8 +130,9 @@ trig=d.get('on', d.get(True, {})) or {}
 print(json.dumps({'triggers':list(trig),'jobs':list(d.get('jobs',{})),'permissions':d.get('permissions')},ensure_ascii=False))`,
       '.github/workflows/android-apk.yml'], { encoding: 'utf8' });
     const j = JSON.parse(parsed.trim().split('\n').pop() || '{}');
-    check(j.jobs.includes('build') && j.triggers.length >= 2,
-      'PyYAML 真解析 workflow：build job + push/workflow_dispatch 双触发');
+    check(j.jobs.includes('build') && j.triggers.includes('workflow_dispatch')
+      && !j.triggers.includes('push'),
+      'PyYAML 真解析 workflow：build job + 仅手动触发（App 已归档，不再 push 出包）');
     check(j.permissions && j.permissions.contents === 'write', 'workflow 具备 contents: write');
   } catch (e: any) {
     check(false, `workflow YAML 解析：${String(e?.stderr || e).slice(0, 200)}`);
@@ -445,8 +446,8 @@ check(/def canSign = ksPath && ksPass && ksAlias && ksKeyPass && file\(ksPath\)\
   'release 签名只在四个 env 齐全且 keystore 存在时启用');
 check(!/storePassword\s+['"]|keyPassword\s+['"]|keyAlias\s+['"]/.test(gradle),
   'build.gradle 不写死任何密码');
-check(/paths:/.test(wf) && /'android\/\*\*'/.test(wf) && /workflow_dispatch:/.test(wf),
-  '只在 android/ 变化时自动构建，也可手动触发');
+check(!/paths:/.test(wf) && /workflow_dispatch:/.test(wf) && !/^\s+push:/m.test(wf),
+  '归档：不再随 push 自动构建，只保留手动 Run workflow');
 check(/java-version: '17'/.test(wf) && /platforms;android-34/.test(wf)
   && /gradle-8\.9-bin\.zip/.test(wf) && /GITHUB_PATH/.test(wf),
   'CI：JDK17 + Android34 + 官方 Gradle 8.9');

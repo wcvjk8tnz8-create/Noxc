@@ -50,6 +50,7 @@ import emailRequestRoutes from './routes/emailRequests.js';
 import showcaseRoutes from './routes/showcase.js';
 import { createAppRoutes } from './routes/app.js';
 import appAuthRoutes, { authorizePage } from './routes/appAuth.js';
+import { energyRoutes, energyAdminRoutes } from './routes/energy.js';
 
 const app = new Hono();
 
@@ -431,6 +432,10 @@ app.route('/api/subdomains', subdomainRoutes);
 // NS 委派：/api/delegation/providers 与 /api/subdomains/:id/delegation
 app.route('/api/delegation', delegationRoutes);
 app.route('/api/subdomains', delegationRoutes);
+/* NodeLoc 能量兑换：用户端 /api/energy（含公开回调），管理端 /api/admin/energy。
+   管理端挂在 /api/admin/* 的 requireAdmin 之后、adminRoutes 之前。 */
+app.route('/api/admin/energy', energyAdminRoutes);
+app.route('/api/energy', energyRoutes);
 app.route('/api/admin', adminRoutes);
 /* 数据备份：子域名 / 用户 CSV + 站点设置 JSON，可重新汇入（仅管理员） */
 app.route('/api/admin/backup', backupRoutes);

@@ -736,6 +736,43 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
               <div class="tablewrap" id="externalReqBox"><div class="hint">载入中…</div></div>
             </div>
 
+            <div class="field" id="energySettingsCard">
+              <label>NodeLoc 能量兑换 · 官方能量星球支付</label>
+              <div class="hint" style="margin-bottom:10px">
+                在 <span class="mono">www.nodeloc.com/payment/applications</span> 创建支付应用（信任等级 ≥ 白银、需管理员审批），
+                把 <span class="mono">pay_</span> 应用编号与 <span class="mono">tk_</span> 令牌填在下面，
+                并把应用回调地址设为下方显示的 <span class="mono">/api/energy/callback</span>。
+                <b>只在这里填，不用环境变量、不用 Worker Secret、保存即生效</b>；令牌只回掩码，绝不进公开配置。
+              </div>
+              <div class="grid2">
+                <div><span class="dim">支付应用编号 Payment ID</span><input id="sNlPayAppId" type="text" autocomplete="off" placeholder="pay_..."></div>
+                <div><span class="dim">原生接口令牌 Token（留空不修改）</span><input id="sNlPayToken" type="password" autocomplete="new-password" placeholder="tk_..."></div>
+              </div>
+              <div style="margin:8px 0">
+                <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px"><input id="sNlPayEnabled" type="checkbox"> 启用「能量 → 本站积分」收银台</label>
+                <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;margin-left:16px"><input id="sNlPayOutEnabled" type="checkbox"> 启用「积分 → NodeLoc 能量」转出</label>
+                <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;margin-left:16px"><input id="sNlPayClearToken" type="checkbox"> 清除已保存令牌</label>
+              </div>
+              <div class="grid2">
+                <div><span class="dim">每 100 能量兑换积分数</span><input id="sNlPayPointsPer100" type="number" min="1" placeholder="100"></div>
+                <div><span class="dim">每 1 能量消耗积分数</span><input id="sNlPayOutPointsPerEnergy" type="number" min="1" placeholder="3"></div>
+                <div><span class="dim">转出单次最小能量</span><input id="sNlPayOutMin" type="number" min="1" placeholder="10"></div>
+                <div><span class="dim">转出单次最大能量</span><input id="sNlPayOutMax" type="number" min="1" placeholder="2000"></div>
+                <div><span class="dim">能量套餐（逗号分隔）</span><input id="sNlPayPackages" type="text" autocomplete="off" placeholder="100,500,1000"></div>
+                <div><span class="dim">回调地址（留空 = 自动用当前站点）</span><input id="sNlPayCallbackUrl" type="text" autocomplete="off" placeholder="https://..."></div>
+              </div>
+              <div class="hint" style="margin:8px 0">回调地址必须 <b>https</b> 且公网可达；收款的平台手续费与转出的转账手续费都由支付应用申请人承担，不从用户积分里扣。订单 30 分钟过期，服务端验签 + 主动查单后才入账。</div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+                <button class="btn primary" id="btnEnergySave" type="button">保存能量兑换配置</button>
+                <button class="btn sm ghost" id="btnEnergyRefresh" type="button">刷新订单</button>
+              </div>
+              <div class="hint" id="energyHint" style="margin-top:8px">载入中…</div>
+              <div class="hint" style="margin:10px 0 8px;border-top:1px solid var(--zx-hair);padding-top:10px">
+                <b>最近 100 笔能量订单</b>：待支付订单可强制补查单；已入账订单可全额退款（能量原路退回、积分回滚）。
+              </div>
+              <div class="tablewrap" id="energyOrderBox"><div class="hint">载入中…</div></div>
+            </div>
+
             <div class="field">
               <label>保留域名</label>
               <div><span class="dim">额外保留名称</span><input id="sReservedLabels" type="text" autocomplete="off" placeholder="例如：pay,live,lab" value="${esc(s.reserved_labels || '')}"></div>
@@ -1390,6 +1427,105 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
           if (hint) hint.innerHTML = '<span class="badge warn">留空</span> 未配置站点级令牌时，用户可在「用 API 连接」时临时填自己的 mbt_ Token（仅本次使用、不保存）。';
         }
       }
+
+      /* ---------- NodeLoc 能量兑换：独立配置接口 + 订单管理 ----------
+         刻意不塞进 /api/admin/settings 的大 payload：令牌只走
+         /api/admin/energy/config，后台只回掩码，保存后服务端立即失效缓存。 */
+      const $e = (id) => document.getElementById(id) as HTMLInputElement | null;
+      async function loadEnergyOrders() {
+        const box = document.getElementById('energyOrderBox');
+        if (!box) return;
+        try {
+          const d = await api.get('/api/admin/energy/orders');
+          const items = d.items || [];
+          if (!items.length) { box.innerHTML = '<div class="hint">还没有能量订单</div>'; }
+          else {
+            box.innerHTML = '<table><thead><tr><th>订单号</th><th>用户</th><th>方向</th><th>能量 / 积分</th><th>状态</th><th>时间</th><th>操作</th></tr></thead><tbody>' +
+              items.map((o) => '<tr>' +
+                '<td class="mono">' + esc(o.orderId) + '</td>' +
+                '<td>#' + esc(o.userId || '') + '</td>' +
+                '<td>' + (o.kind === 'in' ? '能量→积分' : '积分→能量') + '</td>' +
+                '<td>' + esc(o.amount) + ' / ' + esc(o.points) + '</td>' +
+                '<td>' + esc(o.status) + '</td>' +
+                '<td class="nowrap" style="color:var(--muted)">' + esc(fmtTime(o.createdAt)) + '</td>' +
+                '<td>' + (o.status === 'pending' && o.kind === 'in'
+                    ? '<button class="btn sm ghost" data-eact="check" data-eid="' + esc(o.orderId) + '">补查单</button> ' : '') +
+                  (o.status === 'completed' && o.kind === 'in'
+                    ? '<button class="btn sm ghost" data-eact="refund" data-eid="' + esc(o.orderId) + '">全额退款</button>' : '') +
+                '</td></tr>').join('') + '</tbody></table>';
+            box.onclick = async (ev) => {
+              const btn = (ev.target as HTMLElement)?.closest('[data-eact]') as HTMLElement | null;
+              if (!btn) return;
+              const act = btn.getAttribute('data-eact');
+              const id = btn.getAttribute('data-eid');
+              if (!act || !id) return;
+              btn.setAttribute('disabled', 'true');
+              try {
+                const r = await api.post('/api/admin/energy/orders/' + encodeURIComponent(id) + '/' + act, {});
+                settingsFeedback(act === 'refund' ? '已全额退款，积分已回滚' : (r.message || '已补查单'));
+                await loadEnergyConfig();
+              } catch (e) { settingsFeedback(e.message || '操作失败', 'err'); }
+              finally { btn.removeAttribute('disabled'); }
+            };
+          }
+        } catch (e) { box.innerHTML = '<div class="hint">' + esc(e.message || '订单载入失败') + '</div>'; }
+      }
+      async function loadEnergyConfig() {
+        try {
+          const a = await api.get('/api/admin/energy/config');
+          if ($e('sNlPayAppId')) $e('sNlPayAppId').value = a.appId || '';
+          if ($e('sNlPayPointsPer100')) $e('sNlPayPointsPer100').value = String(a.pointsPer100);
+          if ($e('sNlPayOutPointsPerEnergy')) $e('sNlPayOutPointsPerEnergy').value = String(a.outPointsPerEnergy);
+          if ($e('sNlPayOutMin')) $e('sNlPayOutMin').value = String(a.outMin);
+          if ($e('sNlPayOutMax')) $e('sNlPayOutMax').value = String(a.outMax);
+          if ($e('sNlPayPackages')) $e('sNlPayPackages').value = a.packages || '';
+          if ($e('sNlPayCallbackUrl')) $e('sNlPayCallbackUrl').value = a.callbackUrlExplicit ? (a.callbackUrl || '') : '';
+          if ($e('sNlPayEnabled')) $e('sNlPayEnabled').checked = !!a.enabled;
+          if ($e('sNlPayOutEnabled')) $e('sNlPayOutEnabled').checked = !!a.outEnabled;
+          if ($e('sNlPayClearToken')) $e('sNlPayClearToken').checked = false;
+          if ($e('sNlPayToken')) {
+            $e('sNlPayToken').value = '';
+            $e('sNlPayToken').placeholder = a.tokenSet ? (a.tokenMasked + '（留空不修改）') : 'tk_...（必填）';
+          }
+          const hint = document.getElementById('energyHint');
+          if (hint) {
+            hint.innerHTML = '<span class="badge ' + (a.ready ? 'ok' : 'warn') + '">' + (a.ready ? '收银台可用' : '未启用') + '</span> ' +
+              '<span class="badge ' + (a.outReady ? 'ok' : '') + '">' + (a.outReady ? '转出可用' : '转出未启用') + '</span> ' +
+              '回调地址：<b class="mono">' + esc(a.callbackUrl || '(未生成)') + '</b> · ' +
+              '共 ' + esc(a.stats?.total || 0) + ' 单，收入 ' + esc(a.stats?.energyIn || 0) + ' 能量 / ' +
+              esc(a.stats?.pointsIn || 0) + ' 积分，转出 ' + esc(a.stats?.energyOut || 0) + ' 能量。';
+          }
+          const save = document.getElementById('btnEnergySave') as HTMLButtonElement | null;
+          if (save) save.onclick = async () => {
+            save.disabled = true;
+            try {
+              await api.post('/api/admin/energy/config', {
+                enabled: !!$e('sNlPayEnabled')?.checked,
+                outEnabled: !!$e('sNlPayOutEnabled')?.checked,
+                appId: $e('sNlPayAppId')?.value || '',
+                token: $e('sNlPayToken')?.value || '',
+                clearToken: !!$e('sNlPayClearToken')?.checked,
+                pointsPer100: Number($e('sNlPayPointsPer100')?.value || 100),
+                outPointsPerEnergy: Number($e('sNlPayOutPointsPerEnergy')?.value || 3),
+                outMin: Number($e('sNlPayOutMin')?.value || 10),
+                outMax: Number($e('sNlPayOutMax')?.value || 2000),
+                packages: $e('sNlPayPackages')?.value || '100,500,1000',
+                callbackUrl: $e('sNlPayCallbackUrl')?.value || '',
+              });
+              settingsFeedback('能量兑换配置已保存，立即生效');
+              await loadEnergyConfig();
+            } catch (e) { settingsFeedback(e.message || '保存失败', 'err'); }
+            finally { save.disabled = false; }
+          };
+          const refresh = document.getElementById('btnEnergyRefresh');
+          if (refresh) (refresh as HTMLButtonElement).onclick = () => { void loadEnergyOrders(); };
+          await loadEnergyOrders();
+        } catch (e) {
+          const hintEl = document.getElementById('energyHint');
+          if (hintEl) hintEl.textContent = '配置载入失败：' + (e.message || '未知错误');
+        }
+      }
+      void loadEnergyConfig();
 
       // 自定义 DNS 提供商：URL 可回显，Key/Secret 只显示掩码；留空表示不修改
       {

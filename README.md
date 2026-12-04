@@ -2209,7 +2209,13 @@ job 里**一个步骤都没有**，`runner_id = 0`、`runner_name` 为空。不�
 
 ---
 
-## 26. Noxc Flutter 主工程（PiliPlus / PiliNara 路线）
+## 26. Noxc Flutter 主工程（PiliPlus / PiliNara 路线）· **已归档**
+
+> **2026-12-04 起主线回到网页端**：不再继续做 App，`android/` / `ios/` /
+> `flutter/` 三个工程与出包 workflow 保留为存档、不再随 push 自动构建；
+> 需要旧包时在 Actions 里手动 `Run workflow`。原因与后续口径见文末 **Z.18**。
+> 网页端功能以第 27 节「NodeLoc 能量兑换」及之后章节为准。
+
 
 社区反馈「SwiftUI 那版做得一般，参考 PiliPlus / PiliNara 那些」。这两个项目都是
 **Flutter + Dart 一套代码覆盖 Android / iOS / Pad**，Material 3 + 动态主题色 +
@@ -2290,4 +2296,61 @@ Android(Java) + iOS(SwiftUI) 两套代码、两套视觉、两套适配，
 `--no-fatal-warnings` 处理；`flutter create` 没生成 `android/` / `ios/` →
 检查 SDK 版本，平台壳不入库是刻意的；iPad 四向 / 分屏失效 → 确认 CI 跑了
 `flutter-platform-patch.py`；IPA 秒取消 → 按 Z.16 换 macOS runner 标签。
+
+---
+
+## 27. NodeLoc 能量兑换（网页端）
+
+社区反馈「回来网页，不要做 app 了，支持 NodeLoc 的能量兑换」。本节是主线功能：
+独立页 **`/energy`**（和 `/docs` 一样可直接打开 / 刷新 / 外链），奖励中心与侧栏
+都有入口；后台在「站点设置 → NodeLoc 能量兑换」。
+
+**两个方向**（后台独立开关，默认都关，需先填官方支付应用凭证）：
+
+| 方向 | 链路 |
+|---|---|
+| 能量 → 本站积分 | 下单 `POST /payment/pay/{id}/process` → NodeLoc 官方收银台 → 回调验签 → **服务端主动查单**确认 `completed` + 订单号/金额一致 → 幂等 `addPoints` |
+| 本站积分 → 能量 | 绑定 NodeLoc 后 `POST /payment/transfer/{id}`；先扣积分，接口失败自动原额回滚 |
+
+- 签名：`key = sha256(token).hex()` 文本作为 HMAC-SHA256 密钥，字段按键升序拼
+  `k=v` 用 `&` 连接、空值保留、不 URL 编码；回调固定七字段验签
+- **回调绝不直接发货**，付款人关掉浏览器也能在订单上点「检查支付」兜底
+- 令牌只存 `settings`，后台只回掩码、留空不修改、可清除；**不用环境变量 /
+  Worker Secret**（按站长此前明确要求），保存即失效缓存立即生效
+- 管理员可看最近 100 笔订单、强制补查单、全额退款（能量原路退回、积分回滚）
+- 订单 30 分钟过期；收款平台费与转出手续费由支付应用申请人承担，不扣用户积分
+
+新增文件：`src/lib/nodelocPay.ts`（官方接口封装）、`src/routes/energy.ts`、
+`src/app/pages/Energy.tsx`、`docs-src/energy.md` / `en/energy.md`。
+回归：`scripts/energy-regression.ts`（真跑 Hono + mock 官方接口）。
+
+### Z.18 · App 归档与 NodeLoc 能量支付的易错点
+
+**为什么归档 App**：交付过多轮原生 / Flutter 客户端后，社区反馈重心应回到网页；
+三套客户端代码、三套视觉与适配让每次站内功能都要写两遍。2026-12-04 起
+`android/` / `ios/` / `flutter/` 保留为存档，三个出包 workflow 改为
+**仅 `workflow_dispatch` 手动触发**，网页改动不再触发双端编译。
+App 专用接口 `/api/app/v1/*` 与浏览器授权登录保留兼容，不删、不破坏。
+
+**能量支付排错顺序**
+
+1. **「尚未启用」**：后台没勾开关，或 `pay_xxx` / `tk_xxx` 没填齐。
+   令牌只显示一次，换发后旧令牌立即失效。
+2. **下单 401 / 403**：应用未获批、编号或令牌不对；检查 `payment/applications`
+   里的应用状态与权限。
+3. **付了钱不积分**：回调只是带签名的浏览器跳转，**不是到账凭证**。看订单
+   状态时点「检查支付」或后台「补查单」；服务端查单要同时满足
+   `status=completed`、`external_reference` 等于本站订单号、`amount` 完全相等。
+4. **409**：同一 `order_id` 已支付，或重复下单；每笔业务请用独立订单号。
+5. **429**：官方限流（60 次/分、1000 次/时），稍后重试，别写轮询。
+6. **积分转能量失败但积分没退**：正常会原额回滚并写 `point_logs`；若页面提示
+   失败，去审计日志搜 `energy.withdraw.failed` 与回滚流水。
+7. **回调验签失败**：确认令牌没被换发、回调地址是 **HTTPS 公网可达**、
+   七个验签字段的空值都保留（没值的也必须带空字符串参与拼接）。
+8. **转出提示用户不匹配**：`to_user_id` 与 `to_username` 必须同时正确且指向
+   同一 NodeLoc 用户；改名后要重新绑定 NodeLoc 账号。
+9. **浏览器授权登录旧入口**：归档后仍保留，见 Z.17；与能量支付无关。
+
+**口径边界**：能量**不能提现**、不要在站外买卖（NodeLoc 规则）；本站只做
+「付能量换积分」与「花积分收能量」两种兑换，不提供能量交易。
 

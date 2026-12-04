@@ -2393,6 +2393,38 @@ check(/## 26\./.test(read('README.md'))
   '主 README 第 26 节记录 Flutter 改版与参考来源');
 check(/### Z\.17/.test(read('README.md')),
   '文末 Z.17 记录 SwiftUI 版被否定的原因与 iOS 签名限制');
+
+/* 网页主线 · NodeLoc 能量兑换（第 27 节）与 App 归档（Z.18） */
+const energyRoute = read('src/routes/energy.ts');
+const energyPay = read('src/lib/nodelocPay.ts');
+const energyAdminUi = read('src/app/legacy/admin.ts');
+check(/energyRoutes/.test(read('src/index.ts')) &&
+      /energyAdminRoutes/.test(read('src/index.ts')),
+  'NodeLoc 能量兑换路由挂载到 Worker');
+check(/payment\/pay\//.test(energyPay) && /payment\/query\//.test(energyPay) &&
+      /payment\/transfer\//.test(energyPay) && /payment\/refund\//.test(energyPay),
+  '官方四个原生支付接口齐全');
+check(/verifyCallback/.test(energyRoute) && /queryOrder\(cfg/.test(energyRoute),
+  '回调先验签、再由服务端主动查单确认');
+check(/'nl_pay_token'/.test(read('src/routes/admin.ts')) &&
+      /tokenMasked/.test(energyRoute), '令牌不下发、后台只回掩码');
+check(/energy/.test(read('src/lib/spaRoutes.ts')) &&
+      read('src/app/App.tsx').includes("'/energy': EnergyPage"),
+  '独立页 /energy 有 SPA 回落与路由');
+check(/## 27\./.test(read('README.md')) && /### Z\.18/.test(read('README.md')) &&
+      fs.existsSync('docs-src/energy.md') && fs.existsSync('docs-src/en/energy.md'),
+  'README 第 27 节 / 文末 Z.18 / 中英文档齐全');
+check(/sNlPayAppId/.test(energyAdminUi) && /btnEnergySave/.test(energyAdminUi),
+  '后台设置页有能量配置卡片');
+for (const wf of ['.github/workflows/android-apk.yml',
+                  '.github/workflows/ios-ipa.yml',
+                  '.github/workflows/flutter-app.yml']) {
+  const s = read(wf);
+  check(!/^\s+push:/m.test(s) && /workflow_dispatch:/.test(s),
+    'App 归档：' + wf.split('/').pop() + ' 仅手动触发');
+}
+check(/energy-regression\.ts/.test(read('.github/workflows/deploy.yml')),
+  '部署 CI 包含能量兑换专项回归');
 check(/launchUrl\(/.test(read('flutter/lib/pages_account.dart'))
   && /appTokenExchange/.test(read('flutter/lib/pages_account.dart'))
   && /url_launcher/.test(flPub),

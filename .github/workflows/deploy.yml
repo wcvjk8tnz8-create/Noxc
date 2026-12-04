@@ -223,6 +223,9 @@ jobs:
           node-version: 24
       - name: DC 码注册抵扣回归
         run: npx tsx scripts/discount-code-regression.ts
+      # NodeLoc 能量兑换：真跑 Hono + node:sqlite（同样需要 Node 24）
+      - name: NodeLoc 能量兑换回归
+        run: npx tsx scripts/energy-regression.ts
       - name: 切回 Node 20（构建与部署沿用既有版本）
         uses: actions/setup-node@v4
         with:
