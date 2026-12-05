@@ -67,6 +67,11 @@ async function ensureTable(env: any) {
   if (!names.has('refund_of')) await env.DB.prepare('ALTER TABLE nodeloc_energy_orders ADD COLUMN refund_of TEXT').run().catch(() => {});
 }
 
+/* 紧急熔断标记由 schema.sql 的 INSERT OR IGNORE 在部署时幂等种入：
+   老库升级后「积分 → 能量」立刻停，但 nl_pay_out_enabled 原值不删；
+   站长在后台重新勾「启用转出」会把它写成 0，之后部署也不会再覆盖。
+   这里不每请求写 D1，省读取/写入额度。 */
+
 function randHex(n: number): string {
   const buf = new Uint8Array(n);
   crypto.getRandomValues(buf);
@@ -167,7 +172,7 @@ async function settle(c: any, id: string): Promise<{ ok: boolean; duplicate?: bo
     const srcUpd = await env.DB.prepare(
       `UPDATE nodeloc_energy_orders
        SET status = 'refunded', detail = ?, updated_at = ?
-       WHERE order_id = ? AND status = 'completed'`
+       WHERE order_id = ? AND status IN ('completed','disputed')`
     ).bind(`${Number(o.amount)} 能量已退回，${Number(o.points)} 积分已原额返还`, now(), srcId).run();
     if (Number(srcUpd.meta?.changes ?? 1) > 0) {
       const g = await applyPointsDelta(env.DB, Number(o.user_id), Number(o.points),
@@ -200,6 +205,8 @@ app.get('/config', async (c) => {
   return ok(c, {
     enabled: payReady(cfg),
     outEnabled: outReady(cfg),
+    emergencyStop: cfg.emergencyStop,
+    outDailyCap: cfg.outDailyCap,
     protocol: cfg.protocol,
     signType: cfg.signType,
     epayEndpoint: cfg.epayEndpoint,
@@ -381,6 +388,54 @@ app.post('/orders/:id/check', async (c) => {
  * 在 NodeLoc 收银台把等量能量付回来；服务端查单确认后才原额返还积分。
  * 浏览器跳转/回调都不发货，依旧只认服务端主动查单。
  */
+/**
+ * 为一笔已完成的「积分 → 能量」订单生成「付回能量」退款单。
+ * 用户自助 / 管理员代发 / 管理员批量「全部退回」共用这一条实现，绝不各写一套。
+ * 积分返还永远发生在 settle() 查单确认之后，这里只建单、不动积分。
+ */
+async function createPaybackOrder(c: any, o: any, cfg: any, actorId: number, via: string) {
+  await ensureTable(c.env);
+  const exist: any = await c.env.DB.prepare(
+    `SELECT * FROM nodeloc_energy_orders
+     WHERE refund_of = ? AND kind = 'refund' AND status IN ('pending','completed')
+     ORDER BY created_at DESC LIMIT 1`
+  ).bind(o.order_id).first();
+  if (exist) {
+    return { created: false, reason: 'exists', orderId: String(exist.order_id),
+      status: String(exist.status), paymentUrl: String(exist.payment_url || '') };
+  }
+  const amount = Number(o.amount);
+  const points = Number(o.points);
+  const rid = orderId('NLR');
+  const ts = now();
+  const money = cfg.protocol === 'epay' ? (amount / cfg.energyPerMoney).toFixed(2) : '';
+  await c.env.DB.prepare(
+    `INSERT INTO nodeloc_energy_orders
+     (order_id, user_id, kind, amount, points, status, protocol, money, refund_of, created_at, updated_at)
+     VALUES (?,?,?,?,?,'pending',?,?,?,?,?)`
+  ).bind(rid, Number(o.user_id), 'refund', amount, points, cfg.protocol, money, o.order_id, ts, ts).run();
+
+  const desc = `Noxc 兑换退款 · 退回 ${amount} 能量`;
+  const r = cfg.protocol === 'epay'
+    ? await createEpayOrder(cfg, amount, rid, desc)
+    : await createOrder(cfg, amount, rid, desc);
+  const hasUrl = !!r.data?.payment_url;
+  const hasTxn = cfg.protocol === 'epay' || !!r.data?.transaction_id;
+  if (!r.ok || !hasUrl || !hasTxn) {
+    await c.env.DB.prepare(
+      "UPDATE nodeloc_energy_orders SET status = 'failed', detail = ?, updated_at = ? WHERE order_id = ?"
+    ).bind((r.message || '创建退款单失败').slice(0, 300), now(), rid).run();
+    return { created: false, reason: String(r.message || '创建退款单失败'), orderId: rid };
+  }
+  await c.env.DB.prepare(
+    'UPDATE nodeloc_energy_orders SET transaction_id = ?, payment_url = ?, updated_at = ? WHERE order_id = ?'
+  ).bind(String(r.data.transaction_id), String(r.data.payment_url), now(), rid).run();
+  await audit(c, actorId, 'energy.refund.request', rid,
+    `原单 ${o.order_id} 申请退款（${via}）：需付回 ${amount} 能量，确认后返还 ${points} 积分`);
+  return { created: true, reason: '', orderId: rid,
+    paymentUrl: String(r.data.payment_url), amount, points, money, status: 'pending' };
+}
+
 app.post('/orders/:id/refund', async (c) => {
   const u = userOf(c);
   if (!u) return loginFirst(c);
@@ -395,51 +450,16 @@ app.post('/orders/:id/refund', async (c) => {
   const cfg = await nlPayConfig(c.env, c.req.url);
   if (!payReady(cfg)) return fail(c, '能量收银台尚未启用，暂时无法退款', 400);
 
-  // 同一原单只允许一笔有效退款单；重复点返回已有的收银页，不重复建单
-  const exist: any = await c.env.DB.prepare(
-    `SELECT * FROM nodeloc_energy_orders
-     WHERE refund_of = ? AND kind = 'refund' AND status IN ('pending','completed')
-     ORDER BY created_at DESC LIMIT 1`
-  ).bind(id).first();
-  if (exist) {
-    if (exist.status === 'completed') return fail(c, '该订单已完成退款');
-    return ok(c, {
-      orderId: exist.order_id, paymentUrl: String(exist.payment_url || ''),
-      amount: Number(exist.amount), points: Number(exist.points), resume: true,
-    });
+  const r = await createPaybackOrder(c, o, cfg, u.id, '用户自助');
+  if (!r.created && r.reason === 'exists') {
+    if (r.status === 'completed') return fail(c, '该订单已完成退款');
+    return ok(c, { orderId: r.orderId, paymentUrl: r.paymentUrl,
+      amount: Number(o.amount), points: Number(o.points), resume: true });
   }
-
-  const amount = Number(o.amount);
-  const points = Number(o.points);
-  const rid = orderId('NLR');
-  const ts = now();
-  const money = cfg.protocol === 'epay' ? (amount / cfg.energyPerMoney).toFixed(2) : '';
-  await c.env.DB.prepare(
-    `INSERT INTO nodeloc_energy_orders
-     (order_id, user_id, kind, amount, points, status, protocol, money, refund_of, created_at, updated_at)
-     VALUES (?,?,?,?,?,'pending',?,?,?,?,?)`
-  ).bind(rid, u.id, 'refund', amount, points, cfg.protocol, money, id, ts, ts).run();
-
-  const desc = `Noxc 兑换退款 · 退回 ${amount} 能量`;
-  const r = cfg.protocol === 'epay'
-    ? await createEpayOrder(cfg, amount, rid, desc)
-    : await createOrder(cfg, amount, rid, desc);
-  const hasUrl = !!r.data?.payment_url;
-  const hasTxn = cfg.protocol === 'epay' || !!r.data?.transaction_id;
-  if (!r.ok || !hasUrl || !hasTxn) {
-    await c.env.DB.prepare(
-      "UPDATE nodeloc_energy_orders SET status = 'failed', detail = ?, updated_at = ? WHERE order_id = ?"
-    ).bind((r.message || '创建退款单失败').slice(0, 300), now(), rid).run();
-    return fail(c, r.message || '创建退款单失败，请稍后重试', 502);
-  }
-  await c.env.DB.prepare(
-    'UPDATE nodeloc_energy_orders SET transaction_id = ?, payment_url = ?, updated_at = ? WHERE order_id = ?'
-  ).bind(String(r.data.transaction_id), String(r.data.payment_url), now(), rid).run();
-  await audit(c, u.id, 'energy.refund.request', rid,
-    `原单 ${id} 申请退款：需付回 ${amount} 能量，确认后返还 ${points} 积分`);
+  if (!r.created) return fail(c, r.reason || '创建退款单失败', 502);
   return ok(c, {
-    orderId: rid, paymentUrl: String(r.data.payment_url),
-    amount, points, money, expiresIn: 1800, resume: false,
+    orderId: r.orderId, paymentUrl: r.paymentUrl,
+    amount: r.amount, points: r.points, money: r.money, expiresIn: 1800, resume: false,
   });
 });
 
@@ -524,6 +544,17 @@ app.post('/withdraw', async (c) => {
     "SELECT COUNT(*) AS n FROM nodeloc_energy_orders WHERE user_id = ? AND kind = 'out' AND created_at >= ?"
   ).bind(u.id, todayStart.getTime()).first();
   if (Number(cnt?.n || 0) >= 5) return fail(c, '今天兑换次数已达上限（5 次），明天再来');
+  // 全站每日能量上限：多账号轮着刷也能被一次拦住（0 = 不限）
+  if (cfg.outDailyCap > 0) {
+    const used: any = await c.env.DB.prepare(
+      `SELECT COALESCE(SUM(amount), 0) AS n FROM nodeloc_energy_orders
+       WHERE kind = 'out' AND status IN ('pending','completed','disputed') AND created_at >= ?`
+    ).bind(todayStart.getTime()).first();
+    const usedN = Number(used?.n || 0);
+    if (usedN + amount > cfg.outDailyCap) {
+      return fail(c, `全站今日能量兑换额度已用满（${usedN}/${cfg.outDailyCap}），请明天再来或联系站长`);
+    }
+  }
 
   await c.env.DB.prepare(
     `INSERT INTO nodeloc_energy_orders
@@ -610,6 +641,8 @@ admin.get('/config', async (c) => {
       : ['epayPid', 'epayKey', 'platformPublicKey', 'epayEndpoint', 'signType'],
     missingCredentials,
     credentialHint,
+    emergencyStop: cfg.emergencyStop,
+    outDailyCap: cfg.outDailyCap,
     // 四个凭据的「填了/没填」状态，前端主区四个框直接用
     fourCredentials: {
       epayPid: !!cfg.epayPid,
@@ -705,6 +738,11 @@ admin.post('/config', async (c) => {
   };
   if (b.enabled !== undefined) await set('nl_pay_enabled', b.enabled ? '1' : '0');
   if (b.outEnabled !== undefined) await set('nl_pay_out_enabled', b.outEnabled ? '1' : '0');
+  // 站长明确重新启用转出 = 解除紧急熔断（一次点击即可恢复，不用碰数据库）
+  if (b.outEnabled === true) await set('nl_pay_emergency_stop', '0');
+  if (b.emergencyStop !== undefined) await set('nl_pay_emergency_stop', b.emergencyStop ? '1' : '0');
+  if (b.outDailyCap !== undefined) await set('nl_pay_out_daily_cap', String(
+    Math.max(0, Math.min(10000000, Math.floor(Number(b.outDailyCap) || 0)))));
   if (b.protocol !== undefined) await set('nl_pay_protocol',
     b.protocol === 'epay' ? 'epay' : b.protocol === 'native' ? 'native' : 'auto');
   if (b.signType !== undefined) await set('nl_pay_sign_type', b.signType === 'RSA' ? 'RSA' : 'MD5');
@@ -782,6 +820,138 @@ admin.post('/orders/:id/check', async (c) => {
 });
 
 /** 全额退款：官方只支持全额；已入账积分做负向调整（余额不足时归零）。 */
+/** 一键止血：把紧急熔断写回 1，转出立刻关闭，且不删原有开关值。 */
+async function emergencyStopOut(env: any) {
+  await env.DB.prepare(
+    "INSERT INTO settings(key, value) VALUES ('nl_pay_emergency_stop', '1') " +
+    "ON CONFLICT(key) DO UPDATE SET value = '1'"
+  ).run();
+  invalidateSettings();
+}
+
+/**
+ * 「我要全部退回」：管理员批量处理已把能量转出去的订单。
+ *
+ * 硬限制（必须在返回里说清）：NodeLoc 原生接口只有「应用主余额 → 用户」的
+ * transfer 和「收款订单全额退款」，**没有从用户账户反向扣回能量的接口**。
+ * 已经转入对方账户的能量，本站无法单方面收回；只能
+ *   · payback：给每笔生成「付回等量能量」的收银台订单，对方付回后
+ *     服务端查单确认 → 能量回应用余额 + 积分原额返还用户；
+ *   · dispute：标记争议冻结积分，导出清单让站长去 NodeLoc 交涉追回。
+ *
+ * 两种模式都先止血（关闭转出），避免边退边被继续拿走。
+ */
+admin.post('/orders/batch-refund', async (c) => {
+  const b: any = await c.req.json().catch(() => ({}));
+  const mode = ['pause', 'payback', 'dispute'].includes(String(b.mode)) ? String(b.mode) : 'pause';
+  const reason = String(b.reason || '').trim().slice(0, 200) || '管理员一键全部退回';
+  const limit = Math.max(1, Math.min(200, Math.floor(Number(b.limit) || 200)));
+  await ensureTable(c.env);
+  await emergencyStopOut(c.env);
+
+  const { results } = await c.env.DB.prepare(
+    `SELECT * FROM nodeloc_energy_orders
+     WHERE kind = 'out' AND status IN ('completed','disputed')
+     ORDER BY created_at DESC LIMIT ?`
+  ).bind(limit).all();
+  const rows: any[] = results || [];
+  const out = {
+    mode, closedOut: true, scanned: rows.length,
+    paybackCreated: 0, paybackExisting: 0, paybackFailed: 0,
+    disputed: 0, totalEnergy: 0, totalPoints: 0,
+    items: [] as any[],
+    note: '',
+  };
+  for (const o of rows) { out.totalEnergy += Number(o.amount); out.totalPoints += Number(o.points); }
+
+  if (mode === 'dispute') {
+    for (const o of rows) {
+      if (o.status === 'disputed') continue;
+      const upd = await c.env.DB.prepare(
+        `UPDATE nodeloc_energy_orders SET status = 'disputed', detail = ?, updated_at = ?
+         WHERE order_id = ? AND status = 'completed'`
+      ).bind(`争议冻结（${reason}）：积分暂不返还，能量待站长向 NodeLoc 追回`, now(), o.order_id).run();
+      if (Number(upd.meta?.changes ?? 1) > 0) out.disputed++;
+      out.items.push({
+        orderId: String(o.order_id), userId: Number(o.user_id),
+        amount: Number(o.amount), points: Number(o.points),
+        transactionId: String(o.transaction_id || ''), toUsername: String(o.to_username || ''),
+        createdAt: Number(o.created_at),
+      });
+    }
+    out.note = '已标记争议并冻结积分（不返还）。能量已转入对方 NodeLoc 账户，本站无法单方面扣回，请拿此清单向 NodeLoc 交涉；追回后在订单行点「确认已追回」即可返还积分。';
+  } else if (mode === 'payback') {
+    const cfg = await nlPayConfig(c.env, c.req.url);
+    if (!payReady(cfg)) {
+      return fail(c, '能量收银台未配置好，无法生成付回订单；已先关闭转出止血', 400);
+    }
+    // 顺序调用（官方 60 次/分限流），单笔失败不中断其余订单
+    for (const o of rows) {
+      const r = await createPaybackOrder(c, o, cfg, Number(userOf(c)?.id || 0), `管理员批量退回 · ${reason}`);
+      if (r.created) out.paybackCreated++;
+      else if (r.reason === 'exists') out.paybackExisting++;
+      else out.paybackFailed++;
+      out.items.push({ orderId: String(o.order_id), userId: Number(o.user_id),
+        amount: Number(o.amount), points: Number(o.points),
+        paybackOrderId: r.orderId, paybackStatus: r.created ? 'pending' : r.reason });
+    }
+    out.note = `已生成 ${out.paybackCreated} 张「付回能量」收银台订单（${out.paybackExisting} 张已存在、${out.paybackFailed} 张失败可重试）。积分只在对方付回能量、服务端查单确认后才原额返还；对方不付回则积分不会退，能量也不会凭空变回来。`;
+  } else {
+    out.note = '已紧急关闭「积分 → 能量」转出，订单未改动。要恢复：在上方重新勾「启用积分 → NodeLoc 能量转出」并保存即可。';
+  }
+
+  await audit(c, Number(userOf(c)?.id || 0), `energy.batch.${mode}`, 'all',
+    `${reason}：扫描 ${out.scanned} 单 / ${out.totalEnergy} 能量，` +
+    `付回单 +${out.paybackCreated}、争议 ${out.disputed}、失败 ${out.paybackFailed}；转出已熔断`);
+  return ok(c, out);
+});
+
+/** 站长通过 NodeLoc 线下追回能量后，确认一笔争议单：返还积分、标记已退款。 */
+admin.post('/orders/:id/payback', async (c) => {
+  const id = c.req.param('id');
+  await ensureTable(c.env);
+  const o: any = await c.env.DB.prepare('SELECT * FROM nodeloc_energy_orders WHERE order_id = ?').bind(id).first();
+  if (!o) return fail(c, '订单不存在', 404);
+  if (o.kind !== 'out' || !['completed', 'disputed'].includes(String(o.status))) {
+    return fail(c, '只有已完成或争议中的转出订单可以代发退回');
+  }
+  const cfg = await nlPayConfig(c.env, c.req.url);
+  if (!payReady(cfg)) return fail(c, '能量收银台未配置好，无法生成付回订单', 400);
+  const r = await createPaybackOrder(c, o, cfg, Number(userOf(c)?.id || 0), '管理员代发');
+  if (!r.created && r.reason === 'exists') {
+    return ok(c, { orderId: r.orderId, paymentUrl: r.paymentUrl,
+      amount: Number(o.amount), points: Number(o.points), resume: true });
+  }
+  if (!r.created) return fail(c, r.reason || '创建退款单失败', 502);
+  return ok(c, { orderId: r.orderId, paymentUrl: r.paymentUrl,
+    amount: r.amount, points: r.points, resume: false });
+});
+
+admin.post('/orders/:id/force', async (c) => {
+  const id = c.req.param('id');
+  await ensureTable(c.env);
+  const o: any = await c.env.DB.prepare('SELECT * FROM nodeloc_energy_orders WHERE order_id = ?').bind(id).first();
+  if (!o) return fail(c, '订单不存在', 404);
+  if (o.kind !== 'out' || !['completed', 'disputed'].includes(String(o.status))) {
+    return fail(c, '只有已完成或争议中的转出订单可以确认追回');
+  }
+  // 若还挂着未完成的付回单，先关掉，避免之后查单又重复返还积分
+  await c.env.DB.prepare(
+    `UPDATE nodeloc_energy_orders SET status = 'failed', detail = ?, updated_at = ?
+     WHERE refund_of = ? AND kind = 'refund' AND status = 'pending'`
+  ).bind('站长已线下追回能量，付回单关闭', now(), id).run();
+  const upd = await c.env.DB.prepare(
+    `UPDATE nodeloc_energy_orders SET status = 'refunded', detail = ?, updated_at = ?
+     WHERE order_id = ? AND status IN ('completed','disputed')`
+  ).bind('站长确认能量已追回，积分原额返还', now(), id).run();
+  if (Number(upd.meta?.changes ?? 1) === 0) return fail(c, '订单状态已变化，请刷新后再试', 409);
+  const g = await applyPointsDelta(c.env.DB, Number(o.user_id), Number(o.points),
+    'nodeloc_energy_out_refund', `站长确认追回 ${Number(o.amount)} 能量 → +${Number(o.points)} 积分（${id}）`);
+  await audit(c, Number(userOf(c)?.id || 0), 'energy.force.refund', id,
+    `确认线下追回 ${Number(o.amount)} 能量，返还 ${Number(o.points)} 积分（余额 ${g.display}）`);
+  return ok(c, { orderId: id, restoredPoints: Number(o.points), balanceLabel: g.display });
+});
+
 admin.post('/orders/:id/refund', async (c) => {
   const id = c.req.param('id');
   await ensureTable(c.env);

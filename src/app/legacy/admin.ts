@@ -767,6 +767,20 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
                 <button class="btn sm ghost" id="btnEnergyRefresh" type="button">刷新订单</button>
               </div>
               <div class="hint" id="energyHint" style="margin-top:8px">载入中…</div>
+              <div id="sNlEmergencyBar" class="hint" style="margin:10px 0 8px;padding:8px 10px;border-radius:12px"></div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+                <button class="btn sm ghost" id="btnEnergyPause" type="button">紧急止血（关闭转出）</button>
+                <button class="btn sm" id="btnEnergyBatchRefund" type="button">全部退回（生成付回单）</button>
+                <button class="btn sm ghost" id="btnEnergyDispute" type="button">标记争议 / 导出清单</button>
+              </div>
+              <div class="hint" style="margin:0 0 8px">
+                <b>关于「退回能量」的硬限制</b>：能量已通过官方 <span class="mono">transfer</span>
+                真实转入对方 NodeLoc 账户，NodeLoc <b>没有从用户账户反向扣回能量</b>的接口，
+                本站也无法单方面收回。「全部退回」会给每笔生成「付回等量能量」的收银台订单，
+                对方付回、服务端查单确认后，能量才回应用余额、积分才原额返还；
+                「标记争议」则冻结积分并导出清单，方便你向 NodeLoc 交涉追回。
+                三个按钮都会先<b>关闭转出</b>止血，避免边退边被继续拿走。
+              </div>
 
               <details id="sNlAdvanced" style="margin:12px 0 10px;border:1px solid var(--zx-hair);border-radius:14px;padding:8px 12px">
                 <summary style="cursor:pointer;font-size:13px">高级设置（一般不用改 · 已配好默认值）</summary>
@@ -810,6 +824,7 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
                 <div class="grid2" style="margin-top:8px">
                   <div><span class="dim">1 个应用币种单位 = 多少能量（详情汇率）</span><input id="sNlPayEnergyPerMoney" type="number" min="1" placeholder="100"></div>
                   <div><span class="dim">平台公钥 PEM（RSA 验通知用）</span><input id="sNlPayPlatformPub" type="text" autocomplete="off" placeholder="-----BEGIN PUBLIC KEY-----"></div>
+                  <div><span class="dim">全站每日转出能量上限（0 = 不限，防刷）</span><input id="sNlPayOutDailyCap" type="number" min="0" placeholder="1000"></div>
                 </div>
                 <div id="sNlEpayExtra" style="margin-top:8px">
                   <div><span class="dim">异步通知 notify_url（易支付；留空 = 自动生成）</span><input id="sNlPayNotifyUrl" type="text" autocomplete="off" placeholder="https://.../api/energy/notify"></div>
@@ -1494,6 +1509,11 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
          刻意不塞进 /api/admin/settings 的大 payload：令牌只走
          /api/admin/energy/config，后台只回掩码，保存后服务端立即失效缓存。 */
       const $e = (id) => document.getElementById(id) as HTMLInputElement | null;
+      const statusText = (s: string) => ({
+        pending: '待支付 / 处理中', completed: '已完成', failed: '失败',
+        refunded: '已退款', cancelled: '已撤销', disputed: '争议冻结（待追回）',
+        expired: '已过期',
+      } as Record<string, string>)[s] || s;
       async function loadEnergyOrders() {
         const box = document.getElementById('energyOrderBox');
         if (!box) return;
@@ -1508,12 +1528,15 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
                 '<td>#' + esc(o.userId || '') + '</td>' +
                 '<td>' + (o.kind === 'in' ? '能量→积分' : o.kind === 'refund' ? '退回能量（退款）' : '积分→能量') + '</td>' +
                 '<td>' + esc(o.amount) + ' / ' + esc(o.points) + '</td>' +
-                '<td>' + esc(o.status) + '</td>' +
+                '<td>' + esc(statusText(o.status)) + '</td>' +
                 '<td class="nowrap" style="color:var(--muted)">' + esc(fmtTime(o.createdAt)) + '</td>' +
                 '<td>' + (o.status === 'pending' && (o.kind === 'in' || o.kind === 'refund')
                     ? '<button class="btn sm ghost" data-eact="check" data-eid="' + esc(o.orderId) + '">补查单</button> ' : '') +
                   (o.status === 'completed' && o.kind === 'in'
                     ? '<button class="btn sm ghost" data-eact="refund" data-eid="' + esc(o.orderId) + '">全额退款</button>' : '') +
+                  (o.kind === 'out' && (o.status === 'completed' || o.status === 'disputed')
+                    ? '<button class="btn sm ghost" data-eact="payback" data-eid="' + esc(o.orderId) + '">代发退回</button> ' +
+                      '<button class="btn sm ghost" data-eact="force" data-eid="' + esc(o.orderId) + '">确认已追回</button>' : '') +
                 '</td></tr>').join('') + '</tbody></table>';
             box.onclick = async (ev) => {
               const btn = (ev.target as HTMLElement)?.closest('[data-eact]') as HTMLElement | null;
@@ -1524,7 +1547,12 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
               btn.setAttribute('disabled', 'true');
               try {
                 const r = await api.post('/api/admin/energy/orders/' + encodeURIComponent(id) + '/' + act, {});
-                settingsFeedback(act === 'refund' ? '已全额退款，积分已回滚' : (r.message || '已补查单'));
+                settingsFeedback(
+                  act === 'refund' ? '已全额退款，积分已回滚'
+                    : act === 'payback' ? ('已代发付回单 ' + (r.orderId || '')
+                      + '：对方付回 ' + (r.amount || '') + ' 能量、服务端查单确认后才返还 ' + (r.points || '') + ' 积分')
+                    : act === 'force' ? ('已确认追回，返还 ' + (r.restoredPoints || 0) + ' 积分')
+                    : (r.message || '已补查单'));
                 await loadEnergyConfig();
               } catch (e) { settingsFeedback(e.message || '操作失败', 'err'); }
               finally { btn.removeAttribute('disabled'); }
@@ -1597,6 +1625,7 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
           if ($e('sNlPayEpayPid')) $e('sNlPayEpayPid').value = a.epayPid || '';
           if ($e('sNlPayPlatformPub')) $e('sNlPayPlatformPub').value = a.platformPublicKeySet ? (a.platformPublicKey || '') : '';
           if ($e('sNlPayEnergyPerMoney')) $e('sNlPayEnergyPerMoney').value = String(a.energyPerMoney || 100);
+          if ($e('sNlPayOutDailyCap')) $e('sNlPayOutDailyCap').value = String(a.outDailyCap ?? 1000);
           if ($e('sNlPayNotifyUrl')) $e('sNlPayNotifyUrl').value = a.notifyUrlExplicit ? (a.notifyUrl || '') : '';
           if ($e('sNlPayClearEpayKey')) $e('sNlPayClearEpayKey').checked = false;
           if ($e('sNlPayEpayKey')) {
@@ -1617,6 +1646,15 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
             $e('sNlPayToken').value = '';
             $e('sNlPayToken').placeholder = a.tokenSet ? (a.tokenMasked + '（留空不修改）') : 'tk_...（必填）';
           }
+          const ebar = document.getElementById('sNlEmergencyBar');
+          if (ebar) {
+            ebar.innerHTML = a.emergencyStop
+              ? '<span class="badge warn">紧急熔断已开启</span> 「积分 → 能量」转出<b>已关闭</b>，能量不会再被转走。'
+                + '要恢复：勾上面「启用积分 → NodeLoc 能量转出」并保存即可。'
+                + ' · 全站每日上限 <b class="mono">' + esc(a.outDailyCap) + '</b> 能量（0 = 不限）'
+              : '<span class="badge ok">转出正常</span> 全站每日上限 <b class="mono">'
+                + esc(a.outDailyCap) + '</b> 能量（0 = 不限）；被刷时点下方「紧急止血」。';
+          }
           const hint = document.getElementById('energyHint');
           if (hint) {
             hint.innerHTML = '<span class="badge ' + (a.ready ? 'ok' : 'warn') + '">' + (a.ready ? '收银台可用' : '未启用') + '</span> ' +
@@ -1628,6 +1666,51 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
               '共 ' + esc(a.stats?.total || 0) + ' 单，收入 ' + esc(a.stats?.energyIn || 0) + ' 能量 / ' +
               esc(a.stats?.pointsIn || 0) + ' 积分，转出 ' + esc(a.stats?.energyOut || 0) + ' 能量。';
           }
+          /** 争议清单导出：纯前端 CSV，不再打一次 D1。 */
+          const downloadDisputeCsv = (items: any[]) => {
+            const q = (v: any) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+            const head = ['订单号', '用户ID', '能量', '积分', 'NodeLoc交易号', '收款NodeLoc用户名', '时间'];
+            const lines = [head.map(q).join(',')].concat(items.map((i: any) => [
+              i.orderId, i.userId, i.amount, i.points, i.transactionId, i.toUsername,
+              i.createdAt ? new Date(i.createdAt).toLocaleString('zh-CN', { hour12: false }) : '',
+            ].map(q).join(',')));
+            const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+            const u = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = u; a.download = 'noxc-energy-dispute-' + new Date().toISOString().slice(0, 10) + '.csv';
+            document.body.appendChild(a); a.click(); a.remove();
+            setTimeout(() => URL.revokeObjectURL(u), 2000);
+          };
+          const batch = async (mode: string, confirmText: string) => {
+            if (!window.confirm(confirmText)) return;
+            const btn = document.getElementById(
+              mode === 'pause' ? 'btnEnergyPause' : mode === 'payback' ? 'btnEnergyBatchRefund' : 'btnEnergyDispute'
+            ) as HTMLButtonElement | null;
+            if (btn) btn.disabled = true;
+            try {
+              const r = await api.post('/api/admin/energy/orders/batch-refund', { mode, limit: 200 });
+              settingsFeedback(
+                `已关闭转出 · 扫描 ${r.scanned} 单 / ${r.totalEnergy} 能量；` +
+                (mode === 'payback' ? `生成付回单 ${r.paybackCreated}（已存在 ${r.paybackExisting}、失败 ${r.paybackFailed}）`
+                  : mode === 'dispute' ? `标记争议 ${r.disputed} 单，已导出清单` : '订单未改动') +
+                '。' + (r.note || ''), 'ok');
+              if (mode === 'dispute' && r.items?.length) downloadDisputeCsv(r.items);
+              await loadEnergyConfig();
+              await loadEnergyOrders();
+            } catch (e: any) {
+              settingsFeedback(e?.message || '操作失败', 'err');
+            } finally { if (btn) btn.disabled = false; }
+          };
+          const bp = document.getElementById('btnEnergyPause') as HTMLButtonElement | null;
+          if (bp) bp.onclick = () => void batch('pause',
+            '确定紧急止血？\n\n会立刻关闭「积分 → 能量」转出，订单不做任何改动。\n要恢复：勾「启用积分 → NodeLoc 能量转出」并保存。');
+          const br = document.getElementById('btnEnergyBatchRefund') as HTMLButtonElement | null;
+          if (br) br.onclick = () => void batch('payback',
+            '确定「全部退回」？\n\n1) 先关闭转出止血；\n2) 为所有已转出能量的订单生成「付回等量能量」的 NodeLoc 收银台订单；\n3) 积分只在对方付回、服务端查单确认后才原额返还。\n\n注意：能量已真实转入对方账户，本站无法单方面扣回；对方不付回则能量不会凭空变回来。');
+          const bd = document.getElementById('btnEnergyDispute') as HTMLButtonElement | null;
+          if (bd) bd.onclick = () => void batch('dispute',
+            '确定「标记争议 / 导出清单」？\n\n1) 先关闭转出止血；\n2) 已转出的订单标记为「争议」，积分冻结不返还；\n3) 下载 CSV 清单（订单号 / 用户 / 能量 / NodeLoc 交易号 / 时间）供你向 NodeLoc 交涉。\n\n追回能量后，在对应订单行点「确认已追回」即可返还积分。');
+
           const save = document.getElementById('btnEnergySave') as HTMLButtonElement | null;
           if (save) save.onclick = async () => {
             save.disabled = true;
@@ -1646,6 +1729,7 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
                 clearEpayKey: !!$e('sNlPayClearEpayKey')?.checked,
                 platformPublicKey: $e('sNlPayPlatformPub')?.value || '',
                 energyPerMoney: Number($e('sNlPayEnergyPerMoney')?.value || 100),
+                outDailyCap: Number($e('sNlPayOutDailyCap')?.value ?? 1000),
                 notifyUrl: $e('sNlPayNotifyUrl')?.value || '',
                 pointsPer100: Number($e('sNlPayPointsPer100')?.value || 100),
                 outPointsPerEnergy: Number($e('sNlPayOutPointsPerEnergy')?.value || 3),

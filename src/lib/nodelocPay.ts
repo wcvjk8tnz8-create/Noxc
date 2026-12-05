@@ -58,6 +58,8 @@ export const NL_PAY_DEFAULTS = {
   outPointsPerEnergy: 3,
   outMin: 10,
   outMax: 2000,
+  /** 全站每日「积分→能量」转出能量上限，0 = 不限；防刷的第一道闸门 */
+  outDailyCap: 1000,
   packages: [100, 500, 1000] as number[],
   energyPerMoney: 100,   // 1 个「应用所设币种单位」= 100 能量，在应用编辑页查看/更新汇率
 };
@@ -80,6 +82,7 @@ export type NlPayConfig = {
   epayEndpoint: NlEpayEndpoint;
   enabled: boolean;
   outEnabled: boolean;
+  emergencyStop: boolean;
   appId: string;
   token: string;
   /** 易支付商户号 pid */
@@ -94,6 +97,7 @@ export type NlPayConfig = {
   outPointsPerEnergy: number;
   outMin: number;
   outMax: number;
+  outDailyCap: number;
   packages: number[];
   callbackUrl: string;      // 浏览器 return_url
   notifyUrl: string;        // 服务端 notify_url
@@ -158,7 +162,10 @@ export async function nlPayConfig(env: any, requestUrl?: string): Promise<NlPayC
     signType,
     epayEndpoint,
     enabled: g('nl_pay_enabled') === '1',
-    outEnabled: g('nl_pay_out_enabled') === '1',
+    // 紧急熔断：部署时幂等种入，站长在后台重新勾「启用转出」才解除。
+    // 被刷能量时先止血，不用等站长找到开关。
+    emergencyStop: g('nl_pay_emergency_stop') === '1',
+    outEnabled: g('nl_pay_out_enabled') === '1' && g('nl_pay_emergency_stop') !== '1',
     appId,
     token,
     epayPid,
@@ -169,6 +176,7 @@ export async function nlPayConfig(env: any, requestUrl?: string): Promise<NlPayC
     outPointsPerEnergy: int(g('nl_pay_out_points_per_energy'), NL_PAY_DEFAULTS.outPointsPerEnergy, 1, 100000),
     outMin: int(g('nl_pay_out_min_energy'), NL_PAY_DEFAULTS.outMin, 1, 100000),
     outMax: int(g('nl_pay_out_max_energy'), NL_PAY_DEFAULTS.outMax, 1, 100000),
+    outDailyCap: int(g('nl_pay_out_daily_cap'), NL_PAY_DEFAULTS.outDailyCap, 0, 10000000),
     packages: pkg.length ? Array.from(new Set(pkg)).sort((a, b) => a - b) : NL_PAY_DEFAULTS.packages.slice(),
     callbackUrl: explicitCb || autoCb,
     notifyUrl: explicitNotify || autoNotify,

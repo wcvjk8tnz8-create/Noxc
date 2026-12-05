@@ -203,6 +203,12 @@ INSERT OR IGNORE INTO settings(key, value) VALUES ('domain_cost', '60');        
 INSERT OR IGNORE INTO settings(key, value) VALUES ('short_domain_cost', '300'); -- 单字域名消耗
 INSERT OR IGNORE INTO settings(key, value) VALUES ('short_domain_len', '1');    -- 长度 <= 该值视为单字域名
 INSERT OR IGNORE INTO settings(key, value) VALUES ('initial_points', '100');    -- 新用户初始积分
+-- 紧急止血（2026-12-05）：部署后立刻关闭「积分 → 能量」转出，防止能量被刷走。
+-- 不删 nl_pay_out_enabled 原值；站长在后台重新勾「启用转出」会把它写成 '0'，
+-- INSERT OR IGNORE 之后不会再覆盖，不会反复关掉。
+INSERT OR IGNORE INTO settings(key, value) VALUES ('nl_pay_emergency_stop', '1');
+-- 全站每日「积分 → 能量」转出能量上限（0 = 不限），防刷第一道闸门。
+INSERT OR IGNORE INTO settings(key, value) VALUES ('nl_pay_out_daily_cap', '1000');
 
 -- 老库升级：只把「仍是旧默认、且从未升级过」的库刷成新默认。
 -- 管理员后来手动改过的值（含故意设成 5 / 10 / 35）一律保留，不覆盖。

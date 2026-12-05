@@ -12,6 +12,7 @@
  *      回调伪造签名、查单未完成、金额不符、重复回调/重复查单都不得重复加分
  *   D. 积分→能量：绑定校验、积分不足、转账成功扣分、失败自动回滚
  *   E. 管理端：订单列表、补查单、全额退款回滚积分
+ *   M. 紧急止血 / 全站每日上限 / 管理员「全部退回」批量处理
  *   L. 管理员 ♾️ 真实余额（10^23）可兑换能量 + 用户自助退款闭环
  *   F. 静态断言与反向对照：挂载 / 页面 / 文档 / 归档 workflow
  *
@@ -1115,6 +1116,142 @@ let firstOrder = '';
   mock.queryStatus = 'pending'; mock.queryRef = null; mock.queryAmount = null;
   asUser({ id: 1, role: 'admin' });
   await j(await post('/api/admin/energy/config', { protocol: 'auto', enabled: true }));
+}
+
+/* ---------------- M. 「别人疯狂拿走我的能量，我要全部退回」 ---------------- */
+{
+  const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
+  const usedEnergy = () => Number((raw.prepare(
+    `SELECT COALESCE(SUM(amount),0) AS n FROM nodeloc_energy_orders
+     WHERE kind='out' AND status IN ('pending','completed','disputed') AND created_at >= ?`
+  ).get(todayStart.getTime()) as any)?.n || 0);
+  const mkOut = (id: string, uid: number, amount: number, points: number, status = 'completed') => {
+    raw.prepare(`INSERT OR REPLACE INTO nodeloc_energy_orders
+      (order_id,user_id,kind,amount,points,status,transaction_id,to_username,created_at,updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`).run(id, uid, 'out', amount, points, status,
+      'txn_' + id, 'tester', Date.now(), Date.now());
+  };
+
+  // ① schema 部署即止血（回归里 B 段已模拟站长解除，这里手动复原验证）
+  check(read('schema.sql').includes("INSERT OR IGNORE INTO settings(key, value) VALUES ('nl_pay_emergency_stop', '1')"),
+    'schema 部署时幂等种入紧急熔断（老库升级立刻停转出）');
+  setSetting('nl_pay_emergency_stop', '1');
+  setSetting('nl_pay_out_enabled', '1');
+  asUser({ id: 2, role: 'user' });
+  const stopped = await j(await req('/api/energy/config'));
+  check(stopped.emergencyStop === true && stopped.outEnabled === false,
+    '熔断开启时公开配置明确「转出已关闭」，但收款不受影响');
+  check(stopped.enabled === true, '熔断只关转出，不关能量→积分收银台');
+  const blocked = await j(await post('/api/energy/withdraw', { amount: 10 }));
+  check(blocked.success === false && /尚未启用/.test(String(blocked.message)),
+    '熔断期间转出请求直接被拒，能量不会再被拿走');
+  // 站长勾回「启用转出」即解除熔断
+  asUser({ id: 1, role: 'admin' });
+  await j(await post('/api/admin/energy/config', { outEnabled: true }));
+  check(getSetting('nl_pay_emergency_stop') === '0' && getSetting('nl_pay_out_enabled') === '1',
+    '站长重新勾「启用转出」自动解除熔断，原有开关值不删');
+  check((await j(await req('/api/energy/config'))).outEnabled === true, '解除后转出恢复可用');
+
+  // ② 全站每日能量上限（多账号轮着刷也拦得住）
+  const cap = usedEnergy() + 15;
+  await j(await post('/api/admin/energy/config', { outDailyCap: cap }));
+  mock.transferFail = false;
+  const capOk = await j(await post('/api/energy/withdraw', { amount: 10 }));
+  check(capOk.success === true, '每日上限内允许转出');
+  const capHit = await j(await post('/api/energy/withdraw', { amount: 10 }));
+  check(capHit.success === false && /额度已用满/.test(String(capHit.message)),
+    '累计超过全站每日上限时拒绝（不是按单个用户算）');
+  await j(await post('/api/admin/energy/config', { outDailyCap: 0 }));
+  check((await j(await req('/api/admin/energy/config'))).outDailyCap === 0,
+    '0 = 不限，站长可在高级设置里改');
+
+  // ③ 紧急止血（批量 pause）：只关开关，不动任何订单
+  mkOut('NLW-M-PAUSE-1', 2, 10, 30);
+  await j(await post('/api/admin/energy/config', { outEnabled: true }));
+  const pause = await j(await post('/api/admin/energy/orders/batch-refund', { mode: 'pause' }));
+  check(pause.success === true && pause.closedOut === true && pause.scanned >= 1 &&
+        /订单未改动/.test(String(pause.note)),
+    '一键止血：关闭转出、扫描订单但不改动');
+  check(getSetting('nl_pay_emergency_stop') === '1' &&
+        (await j(await req('/api/energy/config'))).outEnabled === false,
+    '批量操作一律先熔断止血，避免边退边被继续拿走');
+  check(orderOf('NLW-M-PAUSE-1')?.status === 'completed', 'pause 不改订单状态');
+
+  // ④ 标记争议 / 导出清单：冻结积分、返回 NodeLoc 交易号
+  mkOut('NLW-M-DISPUTE-1', 2, 20, 60);
+  mkOut('NLW-M-DISPUTE-2', 3, 30, 90);
+  setPoints(2, 100);
+  const dispute = await j(await post('/api/admin/energy/orders/batch-refund',
+    { mode: 'dispute', reason: '被刷能量' }));
+  check(dispute.success === true && dispute.disputed >= 2,
+    '标记争议：已转出的订单批量冻结');
+  check(orderOf('NLW-M-DISPUTE-1')?.status === 'disputed' &&
+        /争议冻结/.test(String(orderOf('NLW-M-DISPUTE-1')?.detail)),
+    '争议订单写明冻结原因');
+  check(dispute.items.some((i: any) => i.orderId === 'NLW-M-DISPUTE-1' && i.transactionId === 'txn_NLW-M-DISPUTE-1'),
+    '清单带 NodeLoc 交易号 / 用户 / 能量，可直接拿去交涉');
+  check(pointsOf(2) === 100, '争议冻结期间积分不返还（不会白送）');
+  check(/无法单方面|向 NodeLoc 交涉/.test(String(dispute.note)),
+    '如实说明能量已转入对方账户，本站无法单方面扣回');
+
+  // ⑤ 全部退回（批量 payback）：生成付回单，积分仍要等查单确认
+  mkOut('NLW-M-PAYBACK-1', 2, 40, 120);
+  const batch = await j(await post('/api/admin/energy/orders/batch-refund',
+    { mode: 'payback', reason: '全部退回' }));
+  check(batch.success === true && batch.paybackCreated >= 1 && batch.scanned >= 1,
+    '「全部退回」为每笔已转出订单生成付回能量收银台订单');
+  const payback: any = raw.prepare(
+    "SELECT * FROM nodeloc_energy_orders WHERE refund_of='NLW-M-PAYBACK-1' AND kind='refund'"
+  ).get();
+  check(payback && payback.status === 'pending' && !!payback.payment_url &&
+        Number(payback.amount) === 40 && Number(payback.points) === 120,
+    '付回单关联原单、金额/积分一致、状态 pending');
+  check(pointsOf(2) === 100, '仅生成付回单时积分绝不提前返还');
+  check(/对方付回|服务端查单确认/.test(String(batch.note)),
+    '返回口径明确：积分只在对方付回且服务端查单后才返还');
+  const batchAgain = await j(await post('/api/admin/energy/orders/batch-refund', { mode: 'payback' }));
+  check(batchAgain.success === true && batchAgain.paybackExisting >= 1 && batchAgain.paybackCreated === 0,
+    '重复点「全部退回」幂等，不重复建单');
+
+  // ⑥ 单条代发 + 站长确认线下追回
+  const one = await j(await post('/api/admin/energy/orders/NLW-M-DISPUTE-2/payback', {}));
+  check(one.success === true && one.resume === true, '已有付回单时「代发退回」返回同一张单');
+  const forced = await j(await post('/api/admin/energy/orders/NLW-M-DISPUTE-2/force', {}));
+  check(forced.success === true && forced.restoredPoints === 90 &&
+        orderOf('NLW-M-DISPUTE-2')?.status === 'refunded',
+    '站长确认已追回能量后，原单 refunded 并原额返还积分');
+  const forceTwice = await j(await post('/api/admin/energy/orders/NLW-M-DISPUTE-2/force', {}));
+  check(forceTwice.success === false, '重复确认被拒，绝不双退积分');
+  const pendingPayback: any = raw.prepare(
+    "SELECT status FROM nodeloc_energy_orders WHERE refund_of='NLW-M-DISPUTE-2' AND kind='refund'"
+  ).get();
+  check(pendingPayback && pendingPayback.status !== 'pending',
+    '确认追回时顺手关闭未完成的付回单，避免之后查单重复返还');
+
+  // ⑦ 静态断言
+  const uiM = read('src/app/legacy/admin.ts');
+  const routeM = read('src/routes/energy.ts');
+  const payM = read('src/lib/nodelocPay.ts');
+  check(/btnEnergyPause/.test(uiM) && /btnEnergyBatchRefund/.test(uiM) &&
+        /btnEnergyDispute/.test(uiM) && /downloadDisputeCsv/.test(uiM),
+    '后台三个紧急按钮：止血 / 全部退回 / 标记争议导出清单');
+  check(/window.confirm/.test(uiM) && /无法单方面扣回|没有从用户账户反向扣回能量/.test(uiM),
+    '二次确认写明硬限制，不让站长误以为能量能凭空变回来');
+  check(/batch-refund/.test(routeM) && /\/orders\/:id\/payback/.test(routeM) &&
+        /\/orders\/:id\/force/.test(routeM) && /emergencyStopOut/.test(routeM),
+    '批量 / 单条代发 / 确认追回 / 一键熔断接口齐全');
+  check(/outDailyCap/.test(payM) && /nl_pay_out_daily_cap/.test(payM) &&
+        /额度已用满/.test(routeM),
+    '全站每日能量上限从配置到拒绝提示闭环');
+  check(/紧急止血|全部退回/.test(read('docs-src/energy.md')) &&
+        /Emergency|batch refund|all back/i.test(read('docs-src/en/energy.md')),
+    '中英文档说明紧急止血与批量退回');
+  check(/紧急止血|全部退回/.test(read('README.md')), 'README Z 同步记录');
+
+  // 收尾：恢复常态，避免影响 F 段静态断言
+  await j(await post('/api/admin/energy/config', { outEnabled: true, outDailyCap: 0 }));
+  mock.transferFail = false;
+  asUser({ id: 1, role: 'admin' });
 }
 
 /* ---------------- F. 静态断言 / 反向对照 ---------------- */

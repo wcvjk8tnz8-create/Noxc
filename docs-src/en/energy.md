@@ -142,6 +142,32 @@ key; join participating fields sorted by key as `k=v` with `&`, keeping empty
 values and without URL encoding; the signature field itself is excluded.
 Callback verification uses the same rule over seven fixed fields.
 
+## Emergency stop and "refund everything"
+
+The main section of **Site Settings → NodeLoc Energy Exchange** has three buttons.
+All of them **close the points → energy direction first**:
+
+| Button | Effect |
+|---|---|
+| Emergency stop | Closes withdrawals only; orders untouched. Tick "Enable points → NodeLoc energy" and save to resume |
+| Refund everything / batch refund | Creates a "pay the same energy back" checkout order for every completed withdrawal; energy returns to the app and points are refunded only after the user pays back and the server verifies the order |
+| Mark disputed / export | Marks orders `disputed`, freezes points (no refund) and downloads a CSV (order / user / energy / NodeLoc transaction id / time) for escalation |
+
+**Hard limit**: energy was already transferred into the recipient's NodeLoc
+account via the official `transfer` API. NodeLoc offers "app balance → user" and
+"full refund of a payment order", but **no API to pull energy back from a user's
+account**; the site cannot unilaterally recover it. "Refund everything" asks the
+counterparty to pay it back — it does not conjure energy back. Each order row also
+has **Send payback** (admin issues a payback order on the user's behalf) and
+**Confirm recovered** (after the owner recovers energy offline, points are
+returned and any pending payback order is closed so nothing is refunded twice).
+
+Two more anti-abuse gates: a **site-wide daily energy cap** (Advanced settings,
+default 1000, `0` = unlimited, summed across all accounts, not per user) and a
+per-user limit of 5 withdrawals/day. On upgrade, `schema.sql` idempotently seeds
+an emergency-stop marker so withdrawals stop immediately **without deleting the
+existing toggle value**.
+
 ## Admin ♾️ points
 
 Admin points show **only ♾️** on every page, in the admin panel, in orders and in

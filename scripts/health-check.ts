@@ -2506,6 +2506,22 @@ check(/申请退款/.test(read('src/app/pages/Energy.tsx')) &&
 check(/自助退款/.test(read('docs-src/energy.md')) && /user-operated/i.test(read('docs-src/en/energy.md')) &&
       /用户自助退款/.test(read('README.md')),
   '中英文档与 README 说明用户自助退款闭环');
+check(/nl_pay_emergency_stop/.test(read('schema.sql')) &&
+      /emergencyStop/.test(read('src/lib/nodelocPay.ts')) &&
+      /emergencyStopOut/.test(read('src/routes/energy.ts')),
+  '部署即止血：schema 幂等种熔断、配置层生效、批量操作可再熔断');
+check(/outDailyCap/.test(read('src/lib/nodelocPay.ts')) &&
+      /额度已用满/.test(read('src/routes/energy.ts')) &&
+      /sNlPayOutDailyCap/.test(read('src/app/legacy/admin.ts')),
+  '全站每日转出能量上限：配置 / 拦截 / 后台可调三处同源');
+check(/orders\/batch-refund/.test(read('src/routes/energy.ts')) &&
+      /btnEnergyBatchRefund/.test(read('src/app/legacy/admin.ts')) &&
+      /downloadDisputeCsv/.test(read('src/app/legacy/admin.ts')),
+  '「全部退回」批量接口 + 三个后台按钮 + 争议清单导出');
+check(/紧急止血与「全部退回」/.test(read('docs-src/energy.md')) &&
+      /Emergency stop/.test(read('docs-src/en/energy.md')) &&
+      /紧急止血 \/ 全部退回/.test(read('README.md')),
+  '中英文档与 README 记录紧急止血与批量退回及硬限制');
 check(/launchUrl\(/.test(read('flutter/lib/pages_account.dart'))
   && /appTokenExchange/.test(read('flutter/lib/pages_account.dart'))
   && /url_launcher/.test(flPub),

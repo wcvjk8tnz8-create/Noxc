@@ -18,7 +18,7 @@ type Config = {
   protocol: string; signType: string; energyPerMoney: number;
   pointsPer100: number; outPointsPerEnergy: number; outMin: number; outMax: number;
   callbackUrl: string; appId: string; origin: string; loggedIn: boolean;
-  balanceLabel: string;
+  balanceLabel: string; emergencyStop: boolean; outDailyCap: number;
   bound: { userId: string; username: string } | null;
 };
 
@@ -145,6 +145,7 @@ export function EnergyCard() {
             {cfg?.enabled ? '能量收银台已启用' : '尚未启用'}
           </span>
           {cfg?.outEnabled && <span className="badge inf" data-en="Withdraw enabled">积分转能量已启用</span>}
+          {cfg?.emergencyStop && <span className="badge warn" data-en="Withdraw paused">转出已紧急暂停</span>}
           {cfg?.protocol === 'epay' && <span className="badge inf">易支付 {cfg?.signType}</span>}
         </div>
       </div>
@@ -182,6 +183,8 @@ export function EnergyCard() {
         <p className="hint" style={{ margin: '6px 0 10px' }}
           data-en="Requires a bound NodeLoc account (user ID and username must both match). Points are deducted first; if the official transfer API fails, they are rolled back automatically. The transfer fee is paid by the payment app owner, not from your points.">
           需要已绑定 NodeLoc 账号（用户 ID 与用户名须同时匹配）。先扣积分，官方转账接口失败自动原额回滚；转账手续费由支付应用申请人承担，不从你的积分里扣。
+          {cfg?.emergencyStop && <b> 转出已紧急暂停，请联系站长。</b>}
+          {!!cfg?.outDailyCap && <span className="dim"> 全站每日上限 {cfg.outDailyCap} 能量。</span>}
         </p>
         {cfg?.loggedIn && <div className="hint" style={{ marginBottom: 8 }}
           data-en="Current points balance">当前积分：<b className="mono">{cfg.balanceLabel || '—'}</b>
