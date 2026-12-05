@@ -97,7 +97,7 @@ async function main() {
     'HTML 壳与 CSS 里不再有过渡角色 / 遮罩样式');
   /* 「纯白不闷」的 hover 微动效放在形态层，但绝不等于恢复切页延后：
      它只用 transform / opacity，不引入任何导航等待或整屏就绪门。 */
-  const fxCss = read('src/app/styles/nodeloc-skin.css');
+  const fxCss = read('src/app/styles/freedns-skin.css');
   check(!/pageTransition|tdTransition|miku-pop|data-ready/.test(fxCss)
     && /8 · 效果层/.test(fxCss),
     '形态层只有 hover / 呼吸微动效，没有切页过渡与整屏就绪门');

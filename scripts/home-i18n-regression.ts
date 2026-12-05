@@ -77,12 +77,14 @@ check(/el\.querySelectorAll<Element>\('\[data-en\]'\)\.forEach\(applyDataEn\)/.t
   '<pre><code> 内的 data-en 注释也能被翻译');
 check(/t\.parentElement\?\.closest\?\.\('\[data-en\]'\)/.test(i18n),
   'MutationObserver 跳过 data-en 节点，切回中文可精确还原');
-check((home.match(/data-en=/g) || []).length >= 4 &&
-  /data-en="SUFFIX"/.test(home) && /data-en="DOMAINS"/.test(home) && /data-en="USERS"/.test(home),
-  'Home.tsx 的 data-en 覆盖主标题 / 后缀段 / 代码注释 / 展开表头');
-check(/data-en="Your own subdomain\."/.test(home), '主标题英文整句不含残留「专属」');
-check(/data-en="# Check subdomain status \(public API\)"/.test(home) &&
-      /data-en="# Example response"/.test(home), '代码块注释有英文整句');
+check((home.match(/data-en=/g) || []).length >= 20 &&
+  /data-en="ZONE"/.test(home) && /data-en="REQUESTS"/.test(home) &&
+  /data-en="ACTIVE"/.test(home) && /data-en="USERS"/.test(home),
+  'Home.tsx 的 data-en 覆盖 freedns 分节标题与四列后缀表');
+check(/data-en="How to request a name"/.test(home) &&
+      /data-en="Current status"/.test(home), '主分节都有英文整句，不靠短词拼贴');
+check(/id="apiHost"/.test(home) && /data-en="Free within quota"/.test(home),
+  '公开 API 示例与状态表文案也挂了英文整句');
 
 /* ── 4. 词典文件本身 ───────────────────────────────────────────── */
 check(dict.includes("'不限': 'Unlimited'"), '控制台「∞ 不限」也补了词条');

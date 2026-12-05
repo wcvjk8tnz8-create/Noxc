@@ -67,13 +67,13 @@ for (const p of srcFiles) {
       颜色全部令牌化；渐变、毛玻璃、阴影在源头删除，不再靠 !important 层层压盖。 */
 const main = read('src/app/main.tsx');
 const imports = [...main.matchAll(/import\s+['"]\.\/styles\/([^'"]+)['"]/g)].map((m) => m[1]);
-const ORDER = ['shell.css', 'captcha.css', 'oauth.css', 'design-system.css', 'nodeloc-skin.css'];
+const ORDER = ['shell.css', 'captcha.css', 'oauth.css', 'design-system.css', 'freedns-skin.css'];
 check(imports.length === 5, `样式入口恰好 5 层（实际 ${imports.length}：${imports.join(', ')})`);
 check(imports.slice(0, 4).join(',') === ORDER.slice(0, 4).join(','),
   '4 层加载顺序固定：结构 → 独立组件 → 设计系统（形态层另算）');
-check(imports.at(-1) === 'nodeloc-skin.css'
-  && imports.indexOf('design-system.css') < imports.indexOf('nodeloc-skin.css'),
-  'design-system.css 仍是颜色权威层；形态层 nodeloc-skin.css 最后加载且不改颜色');
+check(imports.at(-1) === 'freedns-skin.css'
+  && imports.indexOf('design-system.css') < imports.indexOf('freedns-skin.css'),
+  'design-system.css 仍是颜色权威层；形态层 freedns-skin.css 最后加载且不改颜色');
 check(
   imports.indexOf('captcha.css') < imports.indexOf('design-system.css') &&
   imports.indexOf('oauth.css') < imports.indexOf('design-system.css'),
@@ -166,7 +166,7 @@ const spaSharedEarly = read('src/lib/spaRoutes.ts');
 check(/'login'/.test(spaSharedEarly)
   && /out\.push\('\/' \+ name, '\/' \+ name \+ '\.html'\)/.test(spaSharedEarly),
   'SPA 回落清单由唯一来源生成，自动包含 /login.html');
-check(/zx-nav-cta"\s+href="\/register"/.test(read('src/app/pages/Home.tsx')), '主页 CTA 指向注册页');
+check(/fd-filled"\s+href="\/register"/.test(read('src/app/pages/Home.tsx')), '主页 CTA 指向注册页');
 check(!/href="\/">登录/.test(runtime) && !/location\.href\s*=\s*'\/\?login=1'/.test(runtime), '不再有把根路径当登录页的入口');
 check(/\/login\?q=/.test(read('src/app/legacy/whois.ts')) && /href="\/login"/.test(read('src/app/legacy/report.ts')), 'WHOIS / 举报的登录链接指向 /login');
 
@@ -291,7 +291,7 @@ check(/bl-petals/.test(bloom) && /prefers-reduced-motion/.test(bloom), '花瓣�
 check(/\.bgswitch button/.test(bloom), '壁纸切换器为圆形缩略点');
 check(/min-width:\s*620px/.test(bloom), '窄屏表格不再竖排断字');
 check(imports.includes('shell.css') && imports.indexOf('design-system.css') === 3
-  && imports.at(-1) === 'nodeloc-skin.css',
+  && imports.at(-1) === 'freedns-skin.css',
   'design-system.css 为颜色权威层，结构 / 组件层在其之前，形态层在其之后');
 
 /* 12. 首屏一次性就绪：不再「一阶段 / 二阶段 / 三阶段慢慢加载出来」 */
@@ -431,21 +431,21 @@ check(/@keyframes rvDots/.test(rv), 'Uiverse 三点 loader 用于查询中');
 check(/rvUnderline/.test(rv), 'Aceternity Hero Highlight 克制版细线扫光');
 check(/:not\(\.side-toggle\)/.test(shellCss), '汉堡按钮仍被排除，桌面顶栏不出现空灰块');
 
-/* 首页结构：Reverie 骨架 + Yunamo 两栏查询卡 + legacy 契约一个不能少 */
-for (const cls of ['rv-head', 'rv-hero', 'rv-ask', 'rv-sec', 'rv-quote', 'rv-cta', 'rv-foot']) {
-  check(rvHome.includes(cls), `首页含 ${cls} 结构`);
+/* 首页结构：freedns 2.0 文档式分节 + 查询卡 legacy 契约一个不能少 */
+for (const cls of ['fd-top', 'fd-wrap', 'fd-hero', 'fd-h1', 'fd-h2', 'fd-table', 'fd-steps', 'fd-foot', 'fd-msg', 'fd-notice']) {
+  check(rvHome.includes(cls), `首页含 freedns 结构 ${cls}`);
 }
-for (const cls of ['yn-hero-grid', 'yn-hero-copy', 'yn-hero-panel', 'yn-panel', 'yn-sample', 'yn-rule', 'yn-panel-label', 'yn-try', 'yn-motion-float']) {
-  check(rvHome.includes(cls), `首页含 Yunamo 结构 ${cls}`);
+for (const cls of ['rv-ask', 'yn-panel', 'yn-sample', 'yn-rule', 'yn-panel-label', 'yn-try', 'yn-motion-float']) {
+  check(rvHome.includes(cls), `首页保留查询卡契约 ${cls}`);
 }
 check(!/rv-landscape|rv-frame/.test(rvHome), '旧的单列横跨查询区已收进右侧卡片');
-check(/yn-sample[\s\S]{0,400}yn-rule[\s\S]{0,300}yn-panel-label[\s\S]{0,500}id="searchForm"[\s\S]{0,900}yn-try/.test(rvHome),
+check(/yn-sample[\s\S]{0,600}yn-rule[\s\S]{0,400}yn-panel-label[\s\S]{0,1400}yn-try/.test(rvHome),
   '查询卡内顺序：示例域名 → 分隔线 → 查询可用性 → 输入表单 → Try 示例');
 for (const id of ['searchForm', 'qName', 'qRoot', 'results', 'suffixGrid', 'rtTags', 'rtMore', 'apiHost', 'yr', 'toast']) {
   check(new RegExp(`id="${id}"`).test(rvHome), `首页保留 legacy id #${id}`);
 }
 check(/data-logo-img/.test(rvHome) && /data-site-name/.test(rvHome) && /data-icp-slot/.test(rvHome), '品牌注入 / 页脚备案插槽未丢');
-check(/zx-nav-cta"\s+href="\/register"/.test(rvHome), 'Reverie 版 CTA 仍指向注册页');
+check(/fd-filled"\s+href="\/register"/.test(rvHome), 'freedns 顶栏 CTA 仍指向注册页');
 
 /* 图标：统一细线 currentColor、静态页与动态渲染共用一份 */
 check(/stroke="currentColor"/.test(rvIcons) && /stroke-width="1\.5"/.test(rvIcons), '全站图标为细线 currentColor（零外链）');
@@ -562,9 +562,9 @@ check(/p!=='\/login'/.test(agShell) && /location\.replace\('\/dashboard'\)/.test
 check(/export function authProbe/.test(agRuntime) && /w\.__tdAuthProbe/.test(agRuntime), 'runtime 复用首屏探测，SPA 切页可补发');
 check(/authProbe\(\)/.test(agLoginCtrl) && /location\.replace\('\/dashboard'\)/.test(agLoginCtrl), '登录页 SPA 切页兜底：已登录不再停在登录页');
 check(/authProbe\(\)/.test(agHome) && /readUserCache\(\)/.test(agHome), '首页读缓存首帧切换，再以共享探测校正');
-check(/authed\s*\?/.test(agHome) && /href="\/dashboard">→ 去往控制台/.test(agHome), '首页已登录显示「→ 去往控制台」');
-check(/href="\/dashboard">→ 控制台/.test(agHome), '手机端 CTA 同步切到控制台');
-check(/href="\/login">登录/.test(agHome), '未登录仍保留登录入口');
+check(/authed\s*\?/.test(agHome) && /href="\/dashboard" data-en="Console"/.test(agHome), '首页已登录切到「控制台」导航');
+check(/href="\/dashboard" data-en="Console"/.test(agHome), '手机端导航与桌面共用同一份链接');
+check(/href="\/login" data-en="Sign in"/.test(agHome), '未登录仍保留登录入口');
 check(agDict.includes("'→ 去往控制台'") && agDict.includes("'→ 控制台'"), '英文词典含两个整句词条，不夹生');
 
 /* 系统保留域名（ai / dash / nic 官方预留 + 后台可追加） */
@@ -686,7 +686,7 @@ const stHome = read('src/app/pages/Home.tsx');
 const stLegacy = read('src/app/legacy/home.ts');
 const stCss = shellCss;
 const stLib = read('src/lib/publicStats.ts');
-check(/data-stat-users/.test(stHome) && /data-stat-domains/.test(stHome) && /rv-stats/.test(stHome), '首页有注册人数 / 域名数展示位');
+check(/data-stat-users/.test(stHome) && /data-stat-domains/.test(stHome) && /id="siteStats"/.test(stHome) && /className="fd-table"/.test(stHome), '首页状态表有注册人数 / 域名数展示位');
 check(
   /publicStats: stats/.test(cpIndex) && /publicStats\(c\.env\),/.test(cpIndex)
   && /app\.get\('\/api\/stats'/.test(cpIndex),
@@ -779,14 +779,16 @@ check(/function applyDataEn/.test(hiI18n) &&
       /querySelectorAll<Element>\('\[data-en\]'\)/.test(hiI18n) &&
       /closest\?\.\('\[data-en\]'\)/.test(hiI18n),
   '首页 i18n：运行时支持 data-en 整段替换、代码块注释、切回中文还原');
-check((hiHome.match(/data-en=/g) || []).length >= 4 &&
-  /data-en="SUFFIX"/.test(hiHome) && /data-en="DOMAINS"/.test(hiHome) &&
-  /data-en="USERS"/.test(hiHome),
-  '首页 i18n：主标题 / 后缀段 / 代码注释 / 展开表头均挂 data-en');
-check(/免费注册子域名，通过 NS 委托掌控解析/.test(hiDict) &&
-      /免费额度、自动配置、NS 委托和独立控制台/.test(hiDict) &&
-      /'服务概览': 'At a glance'/.test(hiDict),
-  '首页 i18n：两条最长说明与「服务概览」都有整句词条，不靠短词拼贴');
+check((hiHome.match(/data-en=/g) || []).length >= 20 &&
+  /data-en="ZONE"/.test(hiHome) && /data-en="REQUESTS"/.test(hiHome) &&
+  /data-en="ACTIVE"/.test(hiHome) && /data-en="USERS"/.test(hiHome) &&
+  /data-en="How to request a name"/.test(hiHome),
+  '首页 i18n：freedns 分节标题 / 四列后缀表 / 状态表均挂 data-en');
+check(/data-en="Noxc is a free second-level domain registry/.test(hiHome) &&
+      /data-en="Registrations are open/.test(hiHome) &&
+      /'接入文档': 'Integration docs'/.test(hiDict) &&
+      /'位注册用户': 'registered users'/.test(hiDict),
+  '首页 i18n：freedns 新增长句由 data-en 整段替换、短语有精确词条');
 check(hiReg.length > 1000 && /零中文残留/.test(hiReg),
   '首页 i18n：有逐条抽取 Home.tsx 中文的回归脚本');
 check(/home-i18n-regression\.ts/.test(read('.github/workflows/deploy.yml')),
@@ -927,12 +929,13 @@ check(/color:\s*var\(--zx-blue-soft\)/.test(dkShell),
 
 
 const zxHome = read('src/app/pages/Home.tsx');
-check(/zx-facts/.test(zxHome) && /zx-fact-v/.test(zxHome) &&
-      (zxHome.match(/className="zx-fact"/g) || []).length === 4,
-  '首页含真图同款四张特性卡（免费额度 / 开通时效 / 解析方式 / 有效期）');
-check(/免费额度/.test(zxHome) && /开通时效/.test(zxHome) && /NS 委托/.test(zxHome) && /有效期/.test(zxHome)
-   && /id="factValidDays"/.test(zxHome) && !/长期有效/.test(zxHome),
-  '四张卡文案与实拍一致，且「有效期」随站点设置动态填充（不再写长期有效）');
+check(/className="fd-zone-table" id="statBreakdown"/.test(zxHome) &&
+      /className="fd-table"/.test(zxHome) &&
+      (zxHome.match(/data-en="(?:ZONE|REQUESTS|ACTIVE|USERS)"/g) || []).length === 4,
+  '首页含 freedns 四列后缀表 + 当前状态表');
+check(/data-default-quota/.test(zxHome) && /data-stat-domains/.test(zxHome)
+   && /data-en="Current status"/.test(zxHome) && !/长期有效/.test(zxHome),
+  '状态表文案随站点设置变，免费额度 / 已开通数仍由 /api/config 填充');
 check(/font-weight:\s*900\s*!important/.test(designCss) && /letter-spacing:\s*-\.045em/.test(designCss),
   '标题为无衬线超粗黑体（900 / -.045em），不再是衬线');
 check(!/#1667f2|#5b93ff|#0b47c4|#8ab4ff|#e8f0ff|#16233c/.test(designCss),
@@ -1422,8 +1425,9 @@ check(/expiry,/.test(read('src/index.ts')) && /expiryRules\(c\.env\),/.test(read
 check(/expiryTipText\(rules\)/.test(expHome) && /cfg\.expiry/.test(expHome)
    && !/单次注册 365 天/.test(expHome),
   '首页后缀卡文案随站点设置变，不再写死 365 / 180');
-check(/factValidDays/.test(expHome) && /id="factValidDays"/.test(zxHome),
-  '首页四张特性卡的「有效期」也随站点设置变');
+check(/expiryTipText\(rules\)/.test(expHome) && /cfg\.expiry/.test(expHome)
+   && /fd-suffix-chips/.test(zxHome),
+  '首页后缀 chips 的有效期提示仍随站点设置变');
 check(/faqExpiry/.test(expRegTsx) && /faqExpiry/.test(expReg)
    && /expiryTipText\(cfg\.expiry\)/.test(expReg)
    && !/单次注册 \d+ 天/.test(expRegTsx) && !/有效期 365 天/.test(expRegTsx),
@@ -2139,7 +2143,7 @@ check(/backup-regression\.ts/.test(read('.github/workflows/deploy.yml'))
 
 
 /* ── NodeLoc 3.0 形态层防回流（颜色保持现在的） ── */
-const ynSkin = read('src/app/styles/nodeloc-skin.css');
+const ynSkin = read('src/app/styles/freedns-skin.css');
 const ynMain = read('src/app/main.tsx');
 const ynHome = read('src/app/pages/Home.tsx');
 const ynCode = ynSkin.replace(/\/\*[\s\S]*?\*\//g, '');
@@ -2148,7 +2152,7 @@ check(!/#[0-9a-fA-F]{3,8}\b/.test(ynCode) && !/\brgba?\(/.test(ynCode) && !/\bhs
 check(!/--zx-(paper|ink|blue|body|muted|hair|danger|warn)\s*:/.test(ynCode),
   '形态层不重定义 --zx-* 颜色令牌');
 const ynImports = [...ynMain.matchAll(/import '([^']+\.css)'/g)].map((m) => m[1]);
-check(ynImports.at(-1) === './styles/nodeloc-skin.css', '形态层最后加载，删掉即可回滚');
+check(ynImports.at(-1) === './styles/freedns-skin.css', '形态层最后加载，删掉即可回滚');
 check(/--nl-r-pill|var\(--nl-r-lg\)/.test(ynSkin) && /--zx-mono:\s*ui-monospace/.test(ynSkin)
   && /rv-ask[\s\S]{0,400}display: grid !important/.test(ynSkin),
   'NodeLoc 3.0 圆角收口 / 等宽字 / 两段式查询都在形态层');
@@ -2168,7 +2172,7 @@ check(/id="ynMotion"/.test(ynHome) && /noxc-motion-paused/.test(ynHome)
   && /id="how"/.test(ynHome) && /data-yn-try=/.test(ynHome),
   '暂停动效 / How it works / Try 示例都在首页');
 check(/不发任何查询请求/.test(ynHome), 'Try 示例零接口请求，不增加 D1 读取');
-check(/nodeloc-skin-regression\.ts/.test(read('.github/workflows/deploy.yml')),
+check(/freedns-skin-regression\.ts/.test(read('.github/workflows/deploy.yml')),
   'NodeLoc 3.0 皮肤专项回归进 CI');
 check(/### 15\. 界面风格/.test(read('README.md'))
   && /### Z\.7 界面风格与形态层的常见错误/.test(read('README.md')),
@@ -2322,7 +2326,7 @@ check(/### 根域名管理：拉取域名/.test(read('README.md'))
 
 /* ── 移动端适配防回流（NodeLoc 社区反馈「手机适配垃圾」） ── */
 const mobShell = read('src/app/styles/shell.css');
-const mobSkin = read('src/app/styles/nodeloc-skin.css');
+const mobSkin = read('src/app/styles/freedns-skin.css');
 const btnNotLine = mobShell.split('\n').find((l) => l.includes('button:not(') && l.includes('.zx-search-btn') === false && l.includes(':not(')) || '';
 check(/:not\(\.top-search\)/.test(btnNotLine) && /:not\(\.tb-stow\)/.test(btnNotLine),
   '全局 button inline-flex 已排除 top-search / tb-stow，手机顶栏 display:none 能生效');

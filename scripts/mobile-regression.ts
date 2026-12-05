@@ -24,7 +24,7 @@ const check = (v: any, m: string) => (v ? ok.push(m) : bad.push(m));
 const read = (p: string) => fs.readFileSync(path.resolve(p), 'utf8');
 
 const shell = read('src/app/styles/shell.css');
-const skin = read('src/app/styles/nodeloc-skin.css');
+const skin = read('src/app/styles/freedns-skin.css');
 const design = read('src/app/styles/design-system.css');
 const main = read('src/app/main.tsx');
 const renderPy = read('scripts/mobile-render.py');
@@ -101,7 +101,7 @@ check(/html body \.modal-card, html body \.modal \.box[\s\S]{0,260}calc\(100vw -
 
 /* ── 8. 架构与颜色不变 ── */
 const imports = [...main.matchAll(/import '([^']+\.css)'/g)].map((m) => m[1]);
-check(imports.length === 5 && imports.at(-1) === './styles/nodeloc-skin.css'
+check(imports.length === 5 && imports.at(-1) === './styles/freedns-skin.css'
   && imports.indexOf('./styles/design-system.css') === 3,
   'CSS 仍是 5 层，形态层最后加载，可整段删除回滚');
 const skinCode = skin.replace(/\/\*[\s\S]*?\*\//g, '');

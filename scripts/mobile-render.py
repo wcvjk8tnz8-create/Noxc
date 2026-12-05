@@ -27,7 +27,7 @@ import json
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 ROOT=Path('/data/workspace/subdomain-hub')
-ORDER=['src/app/styles/shell.css','src/app/styles/captcha.css','src/app/styles/oauth.css','src/app/styles/design-system.css','src/app/styles/nodeloc-skin.css']
+ORDER=['src/app/styles/shell.css','src/app/styles/captcha.css','src/app/styles/oauth.css','src/app/styles/design-system.css','src/app/styles/freedns-skin.css']
 CSS='\n\n'.join('/* %s */\n%s'%(f,(ROOT/f).read_text(encoding='utf-8')) for f in ORDER)
 
 HOME='''<div class="page-root rv-page"><div id="bg" aria-hidden="true"></div>

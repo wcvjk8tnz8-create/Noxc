@@ -87,8 +87,11 @@ export async function mountHome(_root: HTMLElement | null): Promise<void> {
       const d = String(r.domain || '').trim().toLowerCase();
       const hot = HOTTEST && d === HOTTEST;
       const paused = isApplyPausedFor(d);
-      return `<div class="rv-bd-row${paused ? ' is-paused' : ''}">
+      /* freedns 首页后缀表四列：后缀 / 申请 / 已开通 / 注册人数。
+         暂停申请的后缀仍列出（含灰色小标），只是不能新注册。 */
+      return `<div class="rv-bd-row fd-zone-row${paused ? ' is-paused' : ''}">
         <span class="rv-bd-name mono">.${esc(d)}${hot ? '<em class="rv-bd-hot">HOT</em>' : ''}${paused ? '<em class="rv-bd-paused" data-en="PAUSED">暂停申请</em>' : ''}</span>
+        <span class="fd-zone-open">${paused ? '<span class="rv-bd-paused" data-en="PAUSED">暂停申请</span>' : '<span class="ok" data-en="OPEN">开放</span>'}</span>
         <span class="rv-bd-num">${fmt(r.domains)}</span>
         <span class="rv-bd-num">${fmt(r.users)}</span>
       </div>`;

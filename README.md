@@ -454,63 +454,53 @@ SQL 参数化，仅管理员可操作。导出是一次性全表读取，属低�
 专项回归 `scripts/backup-regression.ts` 覆盖导出 → 清空 → 汇入的完整 round-trip。
 **注意事项与常见错误**统一见文末「Z.6」。
 
-### 15. 界面风格 · NodeLoc 3.0 全圆角形态层
+### 15. 界面风格 · freedns 2.0 结构层（形态层）
 
-全站形态**全面改版为 NodeLoc 3.0 风格**（参照其深色论坛实拍截图），但**颜色保持
-Noxc 现行色板不变**：明/暗主题的 `--zx-*` 颜色令牌仍由
-`src/app/styles/design-system.css` 独占定义，形态层
-`src/app/styles/nodeloc-skin.css` **不定义任何色值**，`background` / `color` /
-`border-color` 一律引用既有令牌。想回到旧外观，删掉 `src/app/main.tsx` 最后一行
-`import './styles/nodeloc-skin.css'` 即可。
+**当前目标**：按用户提供的仓库 [github.com/freedns-my/freedns](https://github.com/freedns-my/freedns)
+把全站与首页改成 **freedns 2.0** 的结构与组件语言。源码是 PHP，实读依据：
 
-圆角阶梯定义在唯一视觉源 `design-system.css`，全站所有层共用同一组：
+| 源文件 | 借鉴的结构 |
+|---|---|
+| `index.php` | 首页分节：hero → h1 → 提示框 → 公告 / 后缀表 / 状态表 / 5 步有序列表 / 文档 / 联系 → `hr` + `small` 页脚 |
+| `inc/views-ui2.php` | `ui2_topbar`（全宽 sticky 顶栏 + 汉堡）、`ui2_hero`（节点解析 SVG + 两个 CTA）、`ui2_console_rail` |
+| `assets/theme-modern2.css` | 58rem 居中 wrap（28px 圆角 + 1px 描边）、12px 表格、20px 胶囊按钮、56px/4px 输入框、下划线链接、h1 32px/400、h2 22px/400 |
+| `inc/theme.php` | 现代浏览器默认自动进入「界面 2.0」，所以以 2.0 为准（classic 纯文本界面不是默认） |
 
-| 令牌 | 值 | 用在哪 |
-|---|---|---|
-| `--nl-r-sm` | 14px | 小控件 / 源头直角替换 |
-| `--nl-r` | 18px | 卡片 / 输入框 / 表格 / 弹窗 / 下拉 |
-| `--nl-r-lg` | 24px | 面板 / 侧栏分组 / 公告横幅 / 页面骨架 |
-| `--nl-r-pill` | 999px | 按钮 / 标签 / 徽章 / 导航项 / chips |
-| `--nl-r-round` | 50% | 圆形图标按钮 |
+落地方式：**形态层 `src/app/styles/freedns-skin.css` 最后一段「10 · freedns 2.0 结构层」**
+覆盖几何与排版，旧的全圆角收口 / 效果层 / 动效暂停 / 移动端收口四段保留在前面。
+删掉这一段即整体回滚，CSS 仍是 5 层，不新增第 6 层。站点根字号是 13px
+（`shell.css` 历史设定），freedns 原版的 rem 尺寸已统一换算成等价 px
+（58rem→928px、80rem→1280px、2rem→32px、1.375rem→22px、1rem→16px）。
 
-对照截图改了什么（**抄形态不抄配色**）：
+- **首页**：sticky 顶栏（品牌 / 胶囊导航 / 手机汉堡）→ 28px 圆角内容卡 →
+  hero 节点 SVG（静态、无动画）+ 两个 CTA + 查询卡 → 文档式 h2 分节 →
+  四列后缀表（后缀 / 申请 / 已开通 / 注册人数，暂停后缀仍列出并灰显）→
+  当前状态表 → 5 步有序列表 → `hr` + `small` 页脚。
+  查询卡全部 `id` 契约（`searchForm` / `qName` / `qRoot` / `results` / `ynMotion` …）
+  原样保留，示例域名动态同步、零请求交互不变。
+- **控制台**：sticky 顶栏 + 左侧 rail（48px 胶囊项）+ 28px 圆角内容卡；
+  表格表头浅底、行 hover；按钮 20px 胶囊、输入框 4px 小圆角、`code` 4px 底色。
+- **抄结构不抄配色**：颜色保持 Noxc 现行色板不变。明/暗主题的 `--zx-*`
+  仍由 `src/app/styles/design-system.css` 独占定义，形态层**不定义任何色值**，
+  `background` / `color` / `border-color` / SVG `fill` 一律引用既有令牌。
+  专项回归扫描到任何 `#hex` / `rgb()` / `hsl()` 字面量或重定义 `--zx-*`
+  颜色变量即判失败。想回到旧外观，删掉 `src/app/main.tsx` 最后一行
+  `import './styles/freedns-skin.css'` 即可。
+- **动效仍默认关闭**：freedns 的流动线 / 滚动进度条 / 入场动画**没有移植**，
+  新结构段零 `transition` / 零 `animation`；沿用入口 `data-motion="paused"`
+  与 `prefers-reduced-motion` 两条既有链路。
 
-| 部位 | 旧（Yunamo / Zerexa 骨架） | 现在（NodeLoc 3.0） |
-|---|---|---|
-| 圆角 | 14px / 20px 两档，仍有拼接直角 | **全站统一收口**：组件 100% 非直角，`shell.css` / `design-system.css` 源头 15 处 `border-radius: 0 !important` 全部清掉 |
-| 按钮 / 标签 | 14px 圆角矩形 | **胶囊**；侧栏图标、菜单开关改**圆形** |
-| 顶栏 / 侧栏 | 贴边直角骨架 | 骨架本身四角圆角；侧栏分组是圆角卡片、导航项是胶囊、选中态有独立底色 |
-| 公告横幅 | 贴边纯文本条 | **大圆角卡片** + 圆点 + 发丝线 |
-| 查询条 | 输入与后缀拼接成直角边 | 合成一条**完整胶囊**，按钮独立胶囊 |
-| 首页结构 | 左右分栏 + 右侧查询卡 | **保留**（上一轮成果，功能契约与卡内顺序不变） |
-| 材质 | 发丝线、零阴影 | 零阴影 / 零毛玻璃；新增极淡柔光与点阵（只用令牌的渐变） |
+**历史（仍保留在形态层前半段）**：NodeLoc 3.0 全圆角收口（圆角阶梯
+`--nl-r-sm 14px / --nl-r 18px / --nl-r-lg 24px / --nl-r-pill 999px / --nl-r-round 50%`）、
+极淡柔光与点阵效果层、动效暂停兜底、手机适配收口。它们负责「所有组件非直角」
+与「默认零动效」，freedns 段只在其上覆盖尺寸与排版。
 
-**效果层（纯白不闷）**：用户反馈「简单的纯白有点闷」。`yunamo.com` 是 Vue 3 + Vite
-的 SPA，抓取只返回标题、拿不到打包后的 CSS；公开 README 确认前端为
-**Vue 3 + Vite + Tailwind CSS + DaisyUI**，DaisyUI 靠 `base-100/200/300` 三层底色、
-1px 边框、`depth` 与 `noise` 做层次而不靠彩色。据此落地一版克制效果：
+专项回归 `scripts/freedns-skin-regression.ts`（静态 + 反向对照）逐项锁住：
+形态层零颜色字面量、加载顺序、freedns 结构标志、首页分节与全部 legacy id、
+四列后缀表、汉堡零请求、默认零动效；浏览器逐元素实拍由
+`scripts/mobile-render.py` 覆盖（CI 无 Chromium 时自动跳过）。
 
-| 效果 | 实现 | 守护 |
-|---|---|---|
-| 纸面层次 | 两处柔光 + 26px 超淡点阵 | 只引用 `--zx-blue-a8` / `--zx-hair-2`，零颜色字面量 |
-| 查询卡 | 右上角柔光晕 9s 呼吸 | `@keyframes nl-glow`，被卡片圆角裁住 |
-| 墨点 | eyebrow / 公告圆点 3.8s pulse | `@keyframes nl-dot` |
-| 交互 | 卡片上浮 2px、边框加深；按钮 / 导航 / 统计行 hover 底色 | 只走 `transform` / `opacity`，零投影、零 JS、零请求 |
-
-常驻循环动画**恰好两条**；`html[data-motion="paused"]`、`prefers-reduced-motion`
-两条既有链路会把动画与 hover 位移一并停掉。**没有恢复**毛玻璃，也**没有恢复**
-上一轮删掉的切页过渡（hover 微动效 ≠ 200~1400ms 导航延后）。
-
-**动效默认关闭**：社区反馈「网站太卡、动画效果太多」后，入口 `main.tsx` 把
-`documentElement` 统一标成 `data-motion="paused"`，花瓣 / 猫爪 / 柔光呼吸 / 圆点
-pulse、几十条 hover 过渡与 JS 数字滚动全部停掉；用户点首页「恢复动效」才放开，
-选择记在 `localStorage` 跨页保留。暂停态下入场元素仍强制可见，不会停在 `opacity:0`。
-
-颜色口径沿用上一轮：明色是纯白 + 墨黑 + 灰，暗色由 `design-system.css` 独占定义，
-形态层扫描到任何 `#hex` / `rgb()` / `hsl()` 字面量或重定义 `--zx-*` 颜色变量即判失败。
-专项回归 `scripts/nodeloc-skin-regression.ts`（静态 + 浏览器计算样式）逐项比对
-10 个核心色值、逐元素扫描全站圆角（明/暗 × 首页/控制台等效 DOM），
-`scripts/nodeloc-skin-render.py` 生成改造前后对照图。**注意事项与常见错误**
+**注意事项与常见错误**
 统一见文末「Z.7 / Z.9」。
 
 ### 16. 奖励中心：组合任务与 DC 积分码
@@ -1832,10 +1822,10 @@ Token 是否 `mbt_` 开头且含 `dns:read` / `dns:write` 权限，别把 AnyNS 
 
 - **颜色被改了 / 明暗主题不对**：形态层按约定**不定义任何色值**，颜色只来自
   `design-system.css` 的 `--zx-*`。若发现色值异常，先查有没有别的 CSS 重定义了
-  `--zx-paper` / `--zx-blue` 等令牌；`scripts/nodeloc-skin-regression.ts` 会扫描形态层，
+  `--zx-paper` / `--zx-blue` 等令牌；`scripts/freedns-skin-regression.ts` 会扫描形态层，
   出现 `#hex` / `rgb()` / `hsl()` 字面量或重定义颜色令牌即判失败。
 - **想回到旧版胶囊按钮 / 超粗标题**：删掉 `src/app/main.tsx` 最后一行
-  `import './styles/nodeloc-skin.css'`，重新构建即可；历史层样式一行未删。
+  `import './styles/freedns-skin.css'`，重新构建即可；历史层样式一行未删。
   **注意**：首屏的左右分栏与查询卡是 `Home.tsx` 的 DOM 结构，不是纯 CSS 皮肤；
   要完全回到旧的单列查询条，需要同时还原该文件的 Hero 区块。
 - **为什么没有深色星空 / 青绿强调色**：用户明确要求「颜色保持现在的」。
@@ -1866,7 +1856,7 @@ Token 是否 `mbt_` 开头且含 `dns:read` / `dns:write` 权限，别把 AnyNS 
   本版四角统一 `var(--nl-r-lg)`，浏览器回归逐元素读 `borderTopLeftRadius`。
 - **误改颜色**：形态层铁律是不定义任何色值。若为了「像截图」直接写 `#1c1c1e` 之类的
   深色，明/暗主题会双双跑偏，且皮肤回归立即失败。要调层次只能引用既有 `--zx-*` 令牌。
-- **A/B 对照图不更新**：`scripts/nodeloc-skin-render.py` 会输出 5 张对照图到
+- **A/B 对照图不更新**：`scripts/freedns-skin-render.py` 会输出 5 张对照图到
   `/data/workspace/_preview/`，改形态后记得重跑，别拿旧图当验收依据。
 
 ### Z.9 效果层与参考站抓取的常见错误
@@ -1884,7 +1874,7 @@ Token 是否 `mbt_` 开头且含 `dns:read` / `dns:write` 权限，别把 AnyNS 
   `@keyframes nl-` 的数量（必须恰好 2）；再加会与「暂停动效」和响应速度口径冲突。
 - **壁纸盖住点阵**：`#bg` 壁纸层 z-index 为负且在 body 背景之上，所以点阵同时
   叠在 `.rv-hero` / `.main-in` 内容层上；只改 body 背景在首页是看不见的。
-- **对照图**：改效果后重跑 `scripts/nodeloc-skin-render.py`，看
+- **对照图**：改效果后重跑 `scripts/freedns-skin-render.py`，看
   `/data/workspace/_preview/nodeloc_skin_after_*.png`，别用旧图验收。
 
 ### Z.9 编辑兑换码的常见错误
@@ -2009,7 +1999,7 @@ Token 是否 `mbt_` 开头且含 `dns:read` / `dns:write` 权限，别把 AnyNS 
 
 NodeLoc 社区反馈「手机适配垃圾」后，在 320 / 360 / 375 / 390 / 414 / 430 /
 768 及手机横屏上做了逐元素实拍，定位到四类根因，全部收在
-`src/app/styles/nodeloc-skin.css` 的「9 · 移动端收口」段（删掉即可回滚）：
+`src/app/styles/freedns-skin.css` 的「9 · 移动端收口」段（删掉即可回滚）：
 
 - **顶栏右溢出、面包屑被挤成 0 宽**：历史层
   `button:not(...) { display:inline-flex !important }` 特异性 `(0,4,1)`，
