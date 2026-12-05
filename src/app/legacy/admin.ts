@@ -202,7 +202,7 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
           <td>${u.status === 'banned' ? `<span class="badge danger">已封禁</span><div class="hint">${esc(u.ban_reason || '')}</div>` : '<span class="badge ok">正常</span>'}</td>
           <td>${u.quotaUnlimited ? '<span class="badge inf">∞ 不限</span>' : u.quota}</td>
           <td>${u.sub_count}</td>
-          <td class="mono">${u.points === -1 ? '<span class="badge inf">∞</span>' : (u.points === null ? '<span style="color:var(--muted)">—</span>' : u.points)}</td>
+          <td class="mono">${u.points === -1 ? '<span class="badge inf">♾️</span>' : (u.points === null ? '<span style="color:var(--muted)">—</span>' : u.points)}</td>
           <td class="right nowrap">
             <button class="btn sm" data-points="${u.id}" data-email="${esc(u.email)}" data-p="${u.points ?? ''}" data-role="${u.role}">积分</button>
             <button class="btn sm" data-quota="${u.id}" data-email="${esc(u.email)}" data-q="${u.quota}" data-role="${u.role}">配额/角色</button>
@@ -1506,11 +1506,11 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
               items.map((o) => '<tr>' +
                 '<td class="mono">' + esc(o.orderId) + '</td>' +
                 '<td>#' + esc(o.userId || '') + '</td>' +
-                '<td>' + (o.kind === 'in' ? '能量→积分' : '积分→能量') + '</td>' +
+                '<td>' + (o.kind === 'in' ? '能量→积分' : o.kind === 'refund' ? '退回能量（退款）' : '积分→能量') + '</td>' +
                 '<td>' + esc(o.amount) + ' / ' + esc(o.points) + '</td>' +
                 '<td>' + esc(o.status) + '</td>' +
                 '<td class="nowrap" style="color:var(--muted)">' + esc(fmtTime(o.createdAt)) + '</td>' +
-                '<td>' + (o.status === 'pending' && o.kind === 'in'
+                '<td>' + (o.status === 'pending' && (o.kind === 'in' || o.kind === 'refund')
                     ? '<button class="btn sm ghost" data-eact="check" data-eid="' + esc(o.orderId) + '">补查单</button> ' : '') +
                   (o.status === 'completed' && o.kind === 'in'
                     ? '<button class="btn sm ghost" data-eact="refund" data-eid="' + esc(o.orderId) + '">全额退款</button>' : '') +

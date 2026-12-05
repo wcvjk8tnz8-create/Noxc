@@ -18,18 +18,20 @@ type Config = {
   protocol: string; signType: string; energyPerMoney: number;
   pointsPer100: number; outPointsPerEnergy: number; outMin: number; outMax: number;
   callbackUrl: string; appId: string; origin: string; loggedIn: boolean;
+  balanceLabel: string;
   bound: { userId: string; username: string } | null;
 };
 
 type Order = {
   orderId: string; kind: string; amount: number; points: number; status: string;
   toUsername: string; fee: number | null; totalDeduction: number | null;
-  detail: string; createdAt: number; paidAt: number | null;
+  detail: string; createdAt: number; paidAt: number | null; refundOf: string;
 };
 
 const fmt = (t: number | null) => t ? new Date(t).toLocaleString('zh-CN', { hour12: false }) : '—';
 const statusLabel: Record<string, string> = {
   pending: '待支付 / 处理中', completed: '已完成', failed: '失败', refunded: '已退款',
+  cancelled: '已撤销',
 };
 
 export function EnergyCard() {
@@ -96,11 +98,36 @@ export function EnergyCard() {
     setBusy(true); setMsg(null);
     try {
       const d = await api.post('/api/energy/withdraw', { amount });
-      setMsg({ text: `已向 ${d.toUsername} 转出 ${d.amount} 能量，扣除 ${d.points} 积分；余额 ${d.balance}`, err: false });
+      setMsg({ text: `已向 ${d.toUsername} 转出 ${d.amount} 能量，扣除 ${d.points} 积分；余额 ${d.balanceLabel || d.balance}`, err: false });
       setOutAmount('');
       await load();
     } catch (e: any) {
       setMsg({ text: e?.message || '兑换失败', err: true });
+    } finally { setBusy(false); }
+  };
+
+  /** 已完成的「积分 → 能量」订单：用户自己发起退款 —— 在 NodeLoc 收银台把等量
+   *  能量付回应用，服务端查单确认后才原额返还积分（官方没有反向扣能量接口）。 */
+  const refundOut = async (id: string) => {
+    setBusy(true); setMsg(null);
+    try {
+      const d = await api.post(`/api/energy/orders/${encodeURIComponent(id)}/refund`, {});
+      setMsg({ text: `退款单 ${d.orderId} 已创建，请在 NodeLoc 收银台付回 ${d.amount} 能量；确认后返还 ${d.points} 积分…`, err: false });
+      if (d.paymentUrl) { window.location.href = d.paymentUrl; return; }
+    } catch (e: any) {
+      setMsg({ text: e?.message || '退款申请失败', err: true });
+    } finally { setBusy(false); }
+  };
+
+  /** 卡在 pending 的转出订单：撤销并安全退回积分（已回滚过的不会重复退）。 */
+  const cancelOut = async (id: string) => {
+    setBusy(true); setMsg(null);
+    try {
+      const d = await api.post(`/api/energy/orders/${encodeURIComponent(id)}/cancel`, {});
+      setMsg({ text: `订单已撤销${d.restoredPoints ? `，已退回 ${d.restoredPoints} 积分` : '（积分此前已回滚）'}`, err: false });
+      await load();
+    } catch (e: any) {
+      setMsg({ text: e?.message || '撤销失败', err: true });
     } finally { setBusy(false); }
   };
 
@@ -156,6 +183,10 @@ export function EnergyCard() {
           data-en="Requires a bound NodeLoc account (user ID and username must both match). Points are deducted first; if the official transfer API fails, they are rolled back automatically. The transfer fee is paid by the payment app owner, not from your points.">
           需要已绑定 NodeLoc 账号（用户 ID 与用户名须同时匹配）。先扣积分，官方转账接口失败自动原额回滚；转账手续费由支付应用申请人承担，不从你的积分里扣。
         </p>
+        {cfg?.loggedIn && <div className="hint" style={{ marginBottom: 8 }}
+          data-en="Current points balance">当前积分：<b className="mono">{cfg.balanceLabel || '—'}</b>
+          {cfg.balanceLabel === '♾️' && <span className="dim"> · 管理员积分可用于兑换能量，始终显示为 ♾️</span>}
+        </div>}
         {cfg?.bound ? (
           <div className="hint" style={{ marginBottom: 8 }}>
             <span className="badge ok" data-en="NodeLoc bound">已绑定</span>{' '}
@@ -184,6 +215,10 @@ export function EnergyCard() {
 
       {/* 订单 */}
       <section style={{ marginTop: 18, borderTop: '1px solid var(--zx-hair, #e6e6e6)', paddingTop: 14 }}>
+        <div className="hint" style={{ marginTop: 6 }}
+          data-en="Completed points → energy orders can be refunded: pay the same energy back at the NodeLoc checkout, and points are returned only after the server verifies the order.">
+          已完成的「积分 → 能量」订单可点「申请退款」：在 NodeLoc 收银台把等量能量付回，<b>服务端查单确认后</b>积分才原额返还；卡在待处理的订单可点「撤销」。
+        </div>
         <div className="head-row">
           <b style={{ fontSize: 13 }} data-en="My orders">我的兑换订单</b>
           <button className="btn sm ghost" onClick={() => void load()} data-en="Refresh">刷新</button>
@@ -198,13 +233,22 @@ export function EnergyCard() {
               </tr></thead>
               <tbody>{orders.map((o) => <tr key={o.orderId}>
                 <td className="mono" style={{ fontSize: 11 }}>{o.orderId}</td>
-                <td>{o.kind === 'in' ? '能量 → 积分' : '积分 → 能量'}</td>
+                <td>{o.kind === 'in' ? '能量 → 积分' : o.kind === 'refund' ? '退回能量（退款）' : '积分 → 能量'}</td>
                 <td>{o.amount} / {o.points}</td>
                 <td><span className={o.status === 'completed' ? 'badge ok' : (o.status === 'failed' ? 'badge warn' : 'badge')}>
                   {statusLabel[o.status] || o.status}</span></td>
                 <td className="nowrap dim" style={{ fontSize: 11 }}>{fmt(o.createdAt)}</td>
-                <td>{o.kind === 'in' && o.status === 'pending' &&
-                  <button className="btn sm ghost" onClick={() => void check(o.orderId)} data-en="Recheck">检查支付</button>}</td>
+                <td>
+                  {(o.kind === 'in' || o.kind === 'refund') && o.status === 'pending' &&
+                    <button className="btn sm ghost" onClick={() => void check(o.orderId)} data-en="Recheck">检查支付</button>}
+                  {o.kind === 'out' && o.status === 'completed' &&
+                    <button className="btn sm ghost" disabled={busy} onClick={() => void refundOut(o.orderId)}
+                      data-en="Refund">申请退款</button>}
+                  {o.kind === 'out' && o.status === 'pending' &&
+                    <button className="btn sm ghost" disabled={busy} onClick={() => void cancelOut(o.orderId)}
+                      data-en="Cancel">撤销</button>}
+                  {o.refundOf && <div className="dim" style={{ fontSize: 11 }} data-en="Refund for">对应原单 {o.refundOf}</div>}
+                </td>
               </tr>)}</tbody>
             </table></div>}
       </section>
@@ -332,8 +376,8 @@ export default function EnergyPage() {
               <p data-en="Each order has a unique number, energy amount, point amount and status: pending, completed, failed or refunded. Only the server-side query can move an order from pending to completed.">
                 每笔订单都有唯一订单号、能量数、积分数与状态（待支付 / 已完成 / 失败 / 已退款）。只有服务端查单能把订单从待支付推进到已完成。
               </p>
-              <p data-en="A full refund returns all energy to the payer and rolls back the credited points. The site owner can also force a re-check or refund from Site Settings.">
-                全额退款会把能量原路退回付款人，并回滚已入账积分；站长也可在站点设置里强制补查单或退款。
+              <p data-en="Energy → points orders can be fully refunded by the site owner (energy returns to the payer, credited points are rolled back). Points → energy orders are refunded by the user: pay the same energy back at the NodeLoc checkout, and points return only after the server verifies the order. Admin points always display as ♾️ but have a real balance usable for energy exchange.">
+                能量 → 积分订单由站长全额退款（能量原路退回、回滚积分）。<b>积分 → 能量订单由用户自己申请退款</b>：在 NodeLoc 收银台把等量能量付回，服务端查单确认后积分原额返还；官方没有从用户账户反向扣能量的接口，所以这一步必须由用户本人完成。管理员积分对外恒显示 ♾️，内部有真实余额，可正常兑换成能量。
               </p>
             </section>
 

@@ -142,6 +142,40 @@ key; join participating fields sorted by key as `k=v` with `&`, keeping empty
 values and without URL encoding; the signature field itself is excluded.
 Callback verification uses the same rule over seven fixed fields.
 
+## Admin ♾️ points
+
+Admin points show **only ♾️** on every page, in the admin panel, in orders and in
+logs — never a number. The real balance is `100000000000000000000000` points
+(10^23), stored as TEXT + BigInt in `admin_points` (SQLite INTEGER is 64-bit and
+JS Number has 2^53 precision; neither can hold it). `user_points.points` keeps
+the `-1` sentinel so existing "no cost / no grant" checks stay unchanged.
+
+This balance **can actually be exchanged for NodeLoc energy**: withdrawals debit
+it precisely with BigInt, failed official transfers roll it back, and refunds /
+cancellations credit it through the same helper. No API ever returns the raw
+10^23 value; logs record only the delta and start with ♾️.
+
+## Refunding a points → energy exchange (user-operated)
+
+For a completed **points → energy** order, the user taps **"Refund"** in the order
+list on `/energy`. The site creates a NodeLoc checkout order in which the user
+pays the **same amount of energy back** to the app → after the user confirms at
+the official checkout → **the server verifies the signature and queries the order
+status** → the original order becomes `refunded` and the points originally
+debited are returned in full. Browser redirects and callbacks never ship value,
+exactly as for the payment direction.
+
+> Why the energy must be paid back: NodeLoc's native API offers "transfer energy
+> from the app balance to a user" (`transfer`) and "full refund of a payment
+> order" (`refund`), but **no API to pull energy back from a user's account**.
+> The refund loop is therefore completed by the user themselves, not by the site
+> owner editing a database.
+
+- Only one live refund order per original order; tapping again returns the same checkout URL
+- Refund orders expire after 30 minutes; tap "Recheck" after closing the checkout
+- Fees are borne by the payment-app owner; the **original point amount** is returned, never recomputed at a later rate
+- An `out` order stuck at `pending` can be **cancelled**: points are restored only when they were debited and never rolled back, so double refunds are impossible
+
 ## Points → energy
 
 1. Bind your NodeLoc account in Profile (OAuth; the site never sees your password).

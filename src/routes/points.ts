@@ -13,6 +13,7 @@ import {
   recordCheckin,
   domainCost,
   parseRootCosts,
+  ADMIN_POINTS_LABEL, getAdminPoints,
 } from '../lib/points.js';
 
 const app = new Hono();
@@ -61,6 +62,9 @@ export async function pointsSnapshot(c) {
         `组合任务奖励 +${combo}（NodeLoc 绑定 + Star 项目）`);
     } catch { /* 降级：积分照常返回 */ }
   }
+  // 管理员明面恒为 ♾️；真实余额在 admin_points（10^23，BigInt）里，只在本行
+  // 幂等初始化，绝不通过任何接口回传裸数。
+  if (isAdmin) await getAdminPoints(c.env.DB, u.id);
   const points = isAdmin ? UNLIMITED_POINTS : await ensurePoints(c.env.DB, u.id, rules);
   const day = todayStr();
   const checked = await hasCheckedIn(c.env.DB, u.id, day);
@@ -73,6 +77,7 @@ export async function pointsSnapshot(c) {
 
   return {
     points,
+    pointsLabel: isAdmin ? ADMIN_POINTS_LABEL : String(points),
     unlimited: isAdmin,
     rules,
     today: day,

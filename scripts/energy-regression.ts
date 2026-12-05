@@ -12,6 +12,7 @@
  *      回调伪造签名、查单未完成、金额不符、重复回调/重复查单都不得重复加分
  *   D. 积分→能量：绑定校验、积分不足、转账成功扣分、失败自动回滚
  *   E. 管理端：订单列表、补查单、全额退款回滚积分
+ *   L. 管理员 ♾️ 真实余额（10^23）可兑换能量 + 用户自助退款闭环
  *   F. 静态断言与反向对照：挂载 / 页面 / 文档 / 归档 workflow
  *
  * 运行：npx tsx scripts/energy-regression.ts  （需要 Node ≥ 22.5 的 node:sqlite）
@@ -966,6 +967,154 @@ let firstOrder = '';
     protocol: 'auto', appId: APP_ID, token: TOKEN, epayPid: EPAY_PID,
     clearEpayKey: true, enabled: true,
   }));
+}
+
+/* ---------------- L. 管理员 ♾️ 余额 & 用户自助退款 ---------------- */
+{
+  const BIG = '100000000000000000000000';
+  const adminBal = () => BigInt(String((raw.prepare('SELECT balance FROM admin_points WHERE user_id=1').get() as any)?.balance || BIG));
+  const adminConfig = {
+    protocol: 'native', appId: APP_ID, token: TOKEN, enabled: true, outEnabled: true,
+    outMin: 10, outMax: 2000, outPointsPerEnergy: 3, clearEpayKey: true, epayPid: '',
+  };
+  asUser({ id: 1, role: 'admin' });
+  await j(await post('/api/admin/energy/config', adminConfig));
+  raw.prepare('INSERT OR REPLACE INTO oauth_bindings(provider,sub,user_id,username,created_at) VALUES (?,?,?,?,?)')
+    .run('nodeloc', '9001', 1, 'admin_nl', Date.now());
+
+  // ① 明面恒为 ♾️，底层是 10^23，接口绝不回传裸数
+  const cfgAdmin = await j(await req('/api/energy/config'));
+  check(cfgAdmin.balanceLabel === '♾️' && !JSON.stringify(cfgAdmin).includes(BIG),
+    '管理员公开配置只给 ♾️，不含 10^23 裸数');
+  check(adminBal() === BigInt(BIG), '首次读取幂等初始化真实余额 = 10^23');
+  check((raw.prepare('SELECT points FROM user_points WHERE user_id=1').get() as any) === undefined ||
+        Number((raw.prepare('SELECT points FROM user_points WHERE user_id=1').get() as any)?.points ?? -1) === -1,
+    'user_points 里管理员仍是 -1 哨兵，既有「不消耗」判定不变');
+
+  // ② ♾️ 可以真的兑换成 NodeLoc 能量，并按 BigInt 精确扣减
+  mock.transferFail = false;
+  const before = adminBal();
+  const outAdmin = await j(await post('/api/energy/withdraw', { amount: 100 }));
+  check(outAdmin.success === true && outAdmin.points === 300 && outAdmin.balanceLabel === '♾️' &&
+        outAdmin.balance === '♾️',
+    '管理员可用 ♾️ 积分兑换 100 能量，返回值仍只显示 ♾️');
+  check(!JSON.stringify(outAdmin).includes(BIG), '转出接口不泄漏真实余额');
+  check(adminBal() === before - 300n, '真实余额按 BigInt 精确扣掉 300 分（不是抽象无限）');
+  const transferAdmin: any = mock.calls.filter((c) => c.path.includes('/transfer')).pop();
+  check(transferAdmin?.sigOk === true && transferAdmin?.body.to_user_id === '9001' &&
+        transferAdmin?.body.to_username === 'admin_nl',
+    '管理员转能量走官方 transfer，用户 ID / 用户名同时匹配');
+  check(orderOf(outAdmin.orderId)?.status === 'completed', '管理员转出订单落库 completed');
+  const pl: any = raw.prepare("SELECT * FROM point_logs WHERE user_id=1 AND reason='nodeloc_energy_out' ORDER BY id DESC LIMIT 1").get();
+  check(pl && String(pl.detail).startsWith('♾️') && !String(pl.detail).includes(BIG) &&
+        Number(pl.balance) === -1,
+    '积分流水只记变动量并以 ♾️ 开头，balance 保持 -1 哨兵');
+
+  // ③ 转账失败按 BigInt 原额回滚
+  const balBeforeFail = adminBal();
+  mock.transferFail = true;
+  const failAdmin = await j(await post('/api/energy/withdraw', { amount: 100 }));
+  check(failAdmin.success === false && adminBal() === balBeforeFail,
+    '管理员转账失败时 10^23 余额原额回滚');
+  mock.transferFail = false;
+
+  // ④ 用户积分→能量订单：本人可申请退款（生成「付回能量」收银台订单）
+  asUser({ id: 2, role: 'user' });
+  setPoints(2, 100);
+  mock.transferFail = false;
+  const outUser = await j(await post('/api/energy/withdraw', { amount: 10 }));
+  check(outUser.success === true && pointsOf(2) === 70, '用户转出 10 能量扣 30 积分');
+  const refundReq = await j(await post(`/api/energy/orders/${outUser.orderId}/refund`, {}));
+  check(refundReq.success === true && refundReq.paymentUrl.includes('/payment/pay/') &&
+        refundReq.amount === 10 && refundReq.points === 30,
+    '已完成的转出订单：用户点退款 → 生成付回 10 能量的收银台订单');
+  const rOrder = orderOf(refundReq.orderId);
+  check(rOrder?.kind === 'refund' && rOrder?.refund_of === outUser.orderId && rOrder?.status === 'pending',
+    '退款单关联原订单号，状态 pending（浏览器跳转不发货）');
+  check(pointsOf(2) === 70, '仅创建退款单时积分不返还');
+
+  // ⑤ 重复点返回同一张单；越权 / 非转出单被拒
+  const again = await j(await post(`/api/energy/orders/${outUser.orderId}/refund`, {}));
+  check(again.success === true && again.resume === true && again.orderId === refundReq.orderId,
+    '重复点退款返回同一张单（幂等，不重复建单）');
+  asUser({ id: 1, role: 'admin' });
+  const notMine = await j(await post(`/api/energy/orders/${outUser.orderId}/refund`, {}));
+  check(notMine.success === false && /无权/.test(String(notMine.message)), '不能替别人申请退款');
+  asUser({ id: 2, role: 'user' });
+  const wrongKind = await j(await post(`/api/energy/orders/${refundReq.orderId}/refund`, {}));
+  check(wrongKind.success === false, '退款单本身不能再次被退款');
+  const notCompleted = await j(await post(`/api/energy/orders/${refundReq.orderId}/cancel`, {}));
+  check(notCompleted.success === false, '退款单不能走「撤销」通道');
+
+  // ⑥ 服务端查单确认后：原单 refunded + 积分原额返还，且幂等
+  mock.queryStatus = 'completed'; mock.queryRef = refundReq.orderId; mock.queryAmount = 10;
+  const checked = await j(await post(`/api/energy/orders/${refundReq.orderId}/check`, {}));
+  check(checked.status === 'completed' && /退款完成/.test(String(checked.message)),
+    '服务端查单确认后退款完成（不凭浏览器跳转）');
+  check(pointsOf(2) === 100 && orderOf(outUser.orderId)?.status === 'refunded',
+    '原单标记已退款，30 积分原额返还');
+  const dupRefund = await j(await post(`/api/energy/orders/${refundReq.orderId}/check`, {}));
+  check(dupRefund.status === 'completed' && pointsOf(2) === 100, '重复查单不重复返还积分');
+  const afterRefund = await j(await post(`/api/energy/orders/${outUser.orderId}/refund`, {}));
+  check(afterRefund.success === false, '已退款订单不能再次申请');
+  const refundLog: any = raw.prepare("SELECT COUNT(*) AS n FROM point_logs WHERE user_id=2 AND reason='nodeloc_energy_out_refund'").get();
+  check(refundLog.n === 1, '退款返还只写一条积分流水');
+
+  // ⑦ 卡在 pending 的转出订单：撤销补退积分，且已回滚过的不双退
+  const pendId = 'NLW-PENDING-TEST';
+  raw.prepare(`INSERT INTO nodeloc_energy_orders
+    (order_id,user_id,kind,amount,points,status,created_at,updated_at)
+    VALUES (?,?,?,?,?,'pending',?,?)`).run(pendId, 2, 'out', 10, 30, Date.now(), Date.now());
+  raw.prepare('INSERT INTO point_logs (user_id,delta,balance,reason,detail,created_at) VALUES (?,?,?,?,?,?)')
+    .run(2, -30, 70, 'nodeloc_energy_out', `积分兑换 10 能量（${pendId}，待 NodeLoc 确认）`, Date.now());
+  setPoints(2, 70);
+  const cancelled = await j(await post(`/api/energy/orders/${pendId}/cancel`, {}));
+  check(cancelled.success === true && cancelled.restoredPoints === 30 && pointsOf(2) === 100 &&
+        orderOf(pendId)?.status === 'cancelled',
+    'pending 转出订单可撤销并补退积分');
+  const pendId2 = 'NLW-PENDING-ROLLED';
+  raw.prepare(`INSERT INTO nodeloc_energy_orders
+    (order_id,user_id,kind,amount,points,status,created_at,updated_at)
+    VALUES (?,?,?,?,?,'pending',?,?)`).run(pendId2, 2, 'out', 10, 30, Date.now(), Date.now());
+  raw.prepare('INSERT INTO point_logs (user_id,delta,balance,reason,detail,created_at) VALUES (?,?,?,?,?,?)')
+    .run(2, 30, 100, 'nodeloc_energy_rollback', `NodeLoc 转账失败回滚（${pendId2}）`, Date.now());
+  const cancelled2 = await j(await post(`/api/energy/orders/${pendId2}/cancel`, {}));
+  check(cancelled2.success === true && cancelled2.restoredPoints === 0 && pointsOf(2) === 100,
+    '已回滚过的订单撤销时绝不双退积分');
+
+  // ⑧ 静态断言：♾️ 展示、退款按钮、文档口径
+  const uiL = read('src/app/pages/Energy.tsx');
+  const ptsLib = read('src/lib/points.ts');
+  const routeL = read('src/routes/energy.ts');
+  const dashL = read('src/app/legacy/dashboard.ts');
+  check(/ADMIN_POINTS_BALANCE = '100000000000000000000000'/.test(ptsLib) &&
+        /10n \*\* 23n/.test(ptsLib) && /admin_points/.test(ptsLib),
+    '真实余额 10^23 用 TEXT + BigInt 存储（SQLite INTEGER 装不下）');
+  check(/applyPointsDelta/.test(routeL) && /getAdminPoints/.test(routeL) &&
+        /ADMIN_POINTS_LABEL/.test(routeL) && !/管理员积分不计入兑换/.test(routeL),
+    '能量兑换统一走 applyPointsDelta，管理员不再被拒绝兑换');
+  check(/pointsLabel/.test(read('src/routes/points.ts')) &&
+        /♾️/.test(dashL) && /♾️/.test(read('src/app/legacy/checkin.ts')) &&
+        /♾️/.test(read('src/app/legacy/admin.ts')),
+    '积分快照与四个前端展示点统一 ♾️');
+  check(/orders\/\$\{encodeURIComponent\(id\)\}\/refund/.test(uiL) &&
+        /orders\/\$\{encodeURIComponent\(id\)\}\/cancel/.test(uiL) &&
+        /申请退款/.test(uiL) && /撤销/.test(uiL),
+    '用户订单表有「申请退款」和「撤销」按钮，自己就能操作');
+  check(/kind === 'refund'/.test(routeL) && /refund_of/.test(routeL),
+    '服务端查单支持退款单并关联原订单');
+  check(/自助退款/.test(read('docs-src/energy.md')) &&
+        /用户可在.*申请退款/.test(read('docs-src/energy.md')) &&
+        /user-operated/i.test(read('docs-src/en/energy.md')) &&
+        /the user taps/.test(read('docs-src/en/energy.md')),
+    '中英文档说明用户可自助退款（本人点「申请退款」）');
+  check(!JSON.stringify(cfgAdmin).includes(BIG) && !JSON.stringify(outAdmin).includes(BIG),
+    '反向对照：两个对外接口都不含裸余额');
+
+  // 清状态，避免影响 F 段
+  mock.queryStatus = 'pending'; mock.queryRef = null; mock.queryAmount = null;
+  asUser({ id: 1, role: 'admin' });
+  await j(await post('/api/admin/energy/config', { protocol: 'auto', enabled: true }));
 }
 
 /* ---------------- F. 静态断言 / 反向对照 ---------------- */

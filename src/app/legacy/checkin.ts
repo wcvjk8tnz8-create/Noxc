@@ -12,7 +12,7 @@ export async function mountCheckin(_root: HTMLElement | null): Promise<void> {
     try {
       const d = await api.get('/api/points/me');
       const unlimited = d.unlimited;
-      document.getElementById('ptsNum').textContent = unlimited ? '∞' : d.points;
+      document.getElementById('ptsNum').textContent = d.pointsLabel || (unlimited ? '♾️' : d.points);
       document.getElementById('ptsTip').textContent = unlimited
         ? '管理员不限积分'
         : (d.canCheckIn ? '今天还没有签到' : '今天已签到，明天再来');

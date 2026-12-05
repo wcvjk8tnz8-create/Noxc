@@ -2483,6 +2483,29 @@ check(/只填这四个/.test(read('docs-src/energy.md')) &&
       /Only four fields/.test(read('docs-src/en/energy.md')) &&
       /只填这四个/.test(read('README.md')),
   '中英文档与 README 同步「只填这四个」口径');
+check(/ADMIN_POINTS_BALANCE = '100000000000000000000000'/.test(read('src/lib/points.ts')) &&
+      /admin_points/.test(read('src/lib/points.ts')) && /10n \*\* 23n/.test(read('src/lib/points.ts')),
+  '管理员 ♾️ 底层是 10^23 真实余额，TEXT + BigInt 存储');
+check(/applyPointsDelta/.test(energyRoute) && /getAdminPoints/.test(energyRoute) &&
+      !/管理员积分不计入兑换/.test(energyRoute),
+  '能量兑换统一走 applyPointsDelta，管理员可真实兑换能量');
+check(/balanceLabel/.test(energyRoute) && !/ADMIN_POINTS_BALANCE/.test(energyRoute),
+  '对外只给 ♾️ 标签，能量接口不引用裸余额常量');
+check(/pointsLabel/.test(read('src/routes/points.ts')) &&
+      /♾️/.test(read('src/app/legacy/dashboard.ts')) &&
+      /♾️/.test(read('src/app/legacy/checkin.ts')) &&
+      /♾️/.test(read('src/app/legacy/admin.ts')) &&
+      /♾️/.test(read('src/app/pages/Energy.tsx')),
+  '积分快照与所有前端展示点统一 ♾️');
+check(/orders\/:id\/refund/.test(energyRoute) && /orders\/:id\/cancel/.test(energyRoute) &&
+      /kind === 'refund'/.test(energyRoute) && /refund_of/.test(energyRoute),
+  '用户自助退款单 + 撤销通道，服务端查单确认后才返还积分');
+check(/申请退款/.test(read('src/app/pages/Energy.tsx')) &&
+      /撤销/.test(read('src/app/pages/Energy.tsx')),
+  '订单表给用户「申请退款」与「撤销」按钮，可自己操作');
+check(/自助退款/.test(read('docs-src/energy.md')) && /user-operated/i.test(read('docs-src/en/energy.md')) &&
+      /用户自助退款/.test(read('README.md')),
+  '中英文档与 README 说明用户自助退款闭环');
 check(/launchUrl\(/.test(read('flutter/lib/pages_account.dart'))
   && /appTokenExchange/.test(read('flutter/lib/pages_account.dart'))
   && /url_launcher/.test(flPub),

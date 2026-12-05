@@ -15,7 +15,10 @@
  */
 import { Hono } from 'hono';
 import { ok, fail, now, audit } from '../lib/util.js';
-import { addPoints, getPoints, ensurePoints, UNLIMITED_POINTS } from '../lib/points.js';
+import {
+  addPoints, getPoints, ensurePoints, UNLIMITED_POINTS,
+  applyPointsDelta, getAdminPoints, ADMIN_POINTS_LABEL,
+} from '../lib/points.js';
 import { pointRules } from './points.js';
 import { invalidateSettings } from '../lib/settingsCache.js';
 import {
@@ -48,6 +51,7 @@ async function ensureTable(env: any) {
        detail TEXT,
        protocol TEXT,
        money TEXT,
+       refund_of TEXT,
        created_at INTEGER NOT NULL,
        updated_at INTEGER NOT NULL,
        paid_at INTEGER
@@ -60,6 +64,7 @@ async function ensureTable(env: any) {
   const names = new Set((cols.results || []).map((r: any) => String(r.name)));
   if (!names.has('money')) await env.DB.prepare('ALTER TABLE nodeloc_energy_orders ADD COLUMN money TEXT').run().catch(() => {});
   if (!names.has('protocol')) await env.DB.prepare('ALTER TABLE nodeloc_energy_orders ADD COLUMN protocol TEXT').run().catch(() => {});
+  if (!names.has('refund_of')) await env.DB.prepare('ALTER TABLE nodeloc_energy_orders ADD COLUMN refund_of TEXT').run().catch(() => {});
 }
 
 function randHex(n: number): string {
@@ -90,6 +95,7 @@ function publicShape(order: any) {
     totalDeduction: order.total_deduction ?? null,
     money: order.money || '',
     protocol: order.protocol || 'native',
+    refundOf: order.refund_of || '',
     detail: order.detail || '',
     createdAt: Number(order.created_at),
     paidAt: order.paid_at ? Number(order.paid_at) : null,
@@ -102,7 +108,10 @@ async function settle(c: any, id: string): Promise<{ ok: boolean; duplicate?: bo
   await ensureTable(env);
   const o: any = await env.DB.prepare('SELECT * FROM nodeloc_energy_orders WHERE order_id = ?').bind(id).first();
   if (!o) return { ok: false, message: '订单不存在' };
-  if (o.kind !== 'in') return { ok: false, message: '该订单不是能量兑换积分订单' };
+  // kind='in' 是能量→积分；kind='refund' 是用户把能量付回应用以撤销一笔转出，
+  // 两者都必须由服务端主动查单确认后才动积分。
+  const kind = String(o.kind);
+  if (kind !== 'in' && kind !== 'refund') return { ok: false, message: '该订单不是入账订单' };
   if (o.status === 'completed') return { ok: true, duplicate: true, message: '订单已入账', order: o };
   if (o.status !== 'pending') return { ok: false, message: '订单不是待支付状态' };
 
@@ -148,10 +157,31 @@ async function settle(c: any, id: string): Promise<{ ok: boolean; duplicate?: bo
   if (Number(upd.meta?.changes ?? 1) === 0) {
     return { ok: true, duplicate: true, message: '订单已入账', order: o };
   }
-  const after = await addPoints(env.DB, Number(o.user_id), Number(o.points),
+  if (kind === 'refund') {
+    // 退款单确认：把原「积分 → 能量」订单标记为已退款，并原额返还当初扣的积分。
+    const srcId = String(o.refund_of || '');
+    const src: any = srcId
+      ? await env.DB.prepare('SELECT * FROM nodeloc_energy_orders WHERE order_id = ?').bind(srcId).first()
+      : null;
+    if (!src) return { ok: false, message: '退款单找不到对应的原订单' };
+    const srcUpd = await env.DB.prepare(
+      `UPDATE nodeloc_energy_orders
+       SET status = 'refunded', detail = ?, updated_at = ?
+       WHERE order_id = ? AND status = 'completed'`
+    ).bind(`${Number(o.amount)} 能量已退回，${Number(o.points)} 积分已原额返还`, now(), srcId).run();
+    if (Number(srcUpd.meta?.changes ?? 1) > 0) {
+      const g = await applyPointsDelta(env.DB, Number(o.user_id), Number(o.points),
+        'nodeloc_energy_out_refund',
+        `兑换退款 ${Number(o.amount)} 能量已退回 → +${Number(o.points)} 积分（原单 ${srcId}，退款单 ${id}）`);
+      await audit(c, Number(o.user_id), 'energy.refund.completed', id,
+        `原单 ${srcId} 已退款，返还 ${Number(o.points)} 积分（余额 ${g.display}）`);
+    }
+    return { ok: true, message: `退款完成：${Number(o.amount)} 能量已退回，${Number(o.points)} 积分已返还`, order: o };
+  }
+  const g = await applyPointsDelta(env.DB, Number(o.user_id), Number(o.points),
     'nodeloc_energy', `NodeLoc 能量兑换 ${Number(o.amount)} 能量 → +${Number(o.points)} 积分（${id}）`);
   await audit(c, Number(o.user_id), 'energy.recharge', id,
-    `${Number(o.amount)} 能量 → +${Number(o.points)} 积分，余额 ${after}`);
+    `${Number(o.amount)} 能量 → +${Number(o.points)} 积分（余额 ${g.display}）`);
   return { ok: true, message: '兑换成功，积分已入账', order: o };
 }
 
@@ -184,6 +214,12 @@ app.get('/config', async (c) => {
     appId: cfg.appId || '',
     bound,
     loggedIn: !!u,
+    // 管理员对外只给 ♾️；普通用户给真实数字。任何接口都不输出 10^23 裸数。
+    balanceLabel: u
+      ? (u.role === 'admin'
+          ? (await getAdminPoints(c.env.DB, u.id), ADMIN_POINTS_LABEL)
+          : String(await ensurePoints(c.env.DB, u.id, await pointRules(c.env))))
+      : '',
     origin: 'https://www.nodeloc.com',
   });
 });
@@ -339,6 +375,106 @@ app.post('/orders/:id/check', async (c) => {
   return ok(c, { status: fresh?.status || o.status, checked: r.ok, message: r.message, order: publicShape(fresh || o) });
 });
 
+/**
+ * 用户自助退款：对已完成的「积分 → 能量」订单，创建一笔「把能量付回应用」的
+ * 收银台订单。官方没有「从用户账户收回能量」的接口，所以退款必须由用户本人
+ * 在 NodeLoc 收银台把等量能量付回来；服务端查单确认后才原额返还积分。
+ * 浏览器跳转/回调都不发货，依旧只认服务端主动查单。
+ */
+app.post('/orders/:id/refund', async (c) => {
+  const u = userOf(c);
+  if (!u) return loginFirst(c);
+  const id = c.req.param('id');
+  await ensureTable(c.env);
+  const o: any = await c.env.DB.prepare('SELECT * FROM nodeloc_energy_orders WHERE order_id = ?').bind(id).first();
+  if (!o) return fail(c, '订单不存在', 404);
+  if (Number(o.user_id) !== Number(u.id)) return fail(c, '无权操作该订单', 403);
+  if (o.kind !== 'out' || o.status !== 'completed') {
+    return fail(c, '只有已完成的「积分 → 能量」订单可以申请退款');
+  }
+  const cfg = await nlPayConfig(c.env, c.req.url);
+  if (!payReady(cfg)) return fail(c, '能量收银台尚未启用，暂时无法退款', 400);
+
+  // 同一原单只允许一笔有效退款单；重复点返回已有的收银页，不重复建单
+  const exist: any = await c.env.DB.prepare(
+    `SELECT * FROM nodeloc_energy_orders
+     WHERE refund_of = ? AND kind = 'refund' AND status IN ('pending','completed')
+     ORDER BY created_at DESC LIMIT 1`
+  ).bind(id).first();
+  if (exist) {
+    if (exist.status === 'completed') return fail(c, '该订单已完成退款');
+    return ok(c, {
+      orderId: exist.order_id, paymentUrl: String(exist.payment_url || ''),
+      amount: Number(exist.amount), points: Number(exist.points), resume: true,
+    });
+  }
+
+  const amount = Number(o.amount);
+  const points = Number(o.points);
+  const rid = orderId('NLR');
+  const ts = now();
+  const money = cfg.protocol === 'epay' ? (amount / cfg.energyPerMoney).toFixed(2) : '';
+  await c.env.DB.prepare(
+    `INSERT INTO nodeloc_energy_orders
+     (order_id, user_id, kind, amount, points, status, protocol, money, refund_of, created_at, updated_at)
+     VALUES (?,?,?,?,?,'pending',?,?,?,?,?)`
+  ).bind(rid, u.id, 'refund', amount, points, cfg.protocol, money, id, ts, ts).run();
+
+  const desc = `Noxc 兑换退款 · 退回 ${amount} 能量`;
+  const r = cfg.protocol === 'epay'
+    ? await createEpayOrder(cfg, amount, rid, desc)
+    : await createOrder(cfg, amount, rid, desc);
+  const hasUrl = !!r.data?.payment_url;
+  const hasTxn = cfg.protocol === 'epay' || !!r.data?.transaction_id;
+  if (!r.ok || !hasUrl || !hasTxn) {
+    await c.env.DB.prepare(
+      "UPDATE nodeloc_energy_orders SET status = 'failed', detail = ?, updated_at = ? WHERE order_id = ?"
+    ).bind((r.message || '创建退款单失败').slice(0, 300), now(), rid).run();
+    return fail(c, r.message || '创建退款单失败，请稍后重试', 502);
+  }
+  await c.env.DB.prepare(
+    'UPDATE nodeloc_energy_orders SET transaction_id = ?, payment_url = ?, updated_at = ? WHERE order_id = ?'
+  ).bind(String(r.data.transaction_id), String(r.data.payment_url), now(), rid).run();
+  await audit(c, u.id, 'energy.refund.request', rid,
+    `原单 ${id} 申请退款：需付回 ${amount} 能量，确认后返还 ${points} 积分`);
+  return ok(c, {
+    orderId: rid, paymentUrl: String(r.data.payment_url),
+    amount, points, money, expiresIn: 1800, resume: false,
+  });
+});
+
+/** 撤销仍卡在 pending 的转出订单：只在「扣过且没回滚过」时补退积分，绝不双退。 */
+app.post('/orders/:id/cancel', async (c) => {
+  const u = userOf(c);
+  if (!u) return loginFirst(c);
+  const id = c.req.param('id');
+  await ensureTable(c.env);
+  const o: any = await c.env.DB.prepare('SELECT * FROM nodeloc_energy_orders WHERE order_id = ?').bind(id).first();
+  if (!o) return fail(c, '订单不存在', 404);
+  if (Number(o.user_id) !== Number(u.id)) return fail(c, '无权操作该订单', 403);
+  if (o.kind !== 'out' || o.status !== 'pending') return fail(c, '该订单无法撤销');
+  const like = `%${id}%`;
+  const debited: any = await c.env.DB.prepare(
+    "SELECT 1 FROM point_logs WHERE user_id = ? AND reason = 'nodeloc_energy_out' AND detail LIKE ? LIMIT 1"
+  ).bind(u.id, like).first().catch(() => null);
+  const rolled: any = await c.env.DB.prepare(
+    "SELECT 1 FROM point_logs WHERE user_id = ? AND reason = 'nodeloc_energy_rollback' AND detail LIKE ? LIMIT 1"
+  ).bind(u.id, like).first().catch(() => null);
+  let restored = 0;
+  if (debited && !rolled) {
+    const g = await applyPointsDelta(c.env.DB, u.id, Number(o.points),
+      'nodeloc_energy_out_cancel', `撤销未完成的能量兑换（${id}），补退积分`);
+    restored = Number(o.points);
+    await audit(c, u.id, 'energy.withdraw.cancel.refund', id,
+      `补退 ${restored} 积分（余额 ${g.display}）`);
+  }
+  await c.env.DB.prepare(
+    "UPDATE nodeloc_energy_orders SET status = 'cancelled', detail = ?, updated_at = ? WHERE order_id = ? AND status = 'pending'"
+  ).bind(restored ? `已撤销并退回 ${restored} 积分` : '已撤销（积分此前已回滚）', now(), id).run();
+  await audit(c, u.id, 'energy.withdraw.cancel', id, '用户撤销待处理的转出订单');
+  return ok(c, { orderId: id, restoredPoints: restored, status: 'cancelled' });
+});
+
 app.get('/orders', async (c) => {
   const u = userOf(c);
   if (!u) return loginFirst(c);
@@ -355,7 +491,9 @@ app.post('/withdraw', async (c) => {
   if (!u) return loginFirst(c);
   const cfg = await nlPayConfig(c.env, c.req.url);
   if (!outReady(cfg)) return fail(c, '积分兑换能量尚未启用，请等待站长配置支付应用', 400);
-  if (u.role === 'admin') return fail(c, '管理员积分不计入兑换');
+  // 管理员积分对外是 ♾️，内部是 admin_points 里的 10^23 真实数额：
+  // 允许照常兑换成 NodeLoc 能量，扣减与回滚都走 BigInt，接口只回 ♾️。
+  const isAdmin = u.role === 'admin';
   const amount = Number((await c.req.json().catch(() => ({})))?.amount);
   if (!Number.isInteger(amount) || amount < cfg.outMin || amount > cfg.outMax) {
     return fail(c, `能量数量必须是 ${cfg.outMin}–${cfg.outMax} 的整数`);
@@ -368,10 +506,15 @@ app.post('/withdraw', async (c) => {
   if (!toId || !toName) return fail(c, '请先在「个人资料」绑定 NodeLoc 账号，转能量需要用户 ID 与用户名同时匹配');
 
   const points = amount * cfg.outPointsPerEnergy;
-  const rules = await pointRules(c.env);
-  const before = await ensurePoints(c.env.DB, u.id, rules);
-  if (before === UNLIMITED_POINTS) return fail(c, '无限积分账号不参与兑换');
-  if (before < points) return fail(c, `积分不足：需要 ${points}，当前 ${before}`);
+  if (isAdmin) {
+    const bal = await getAdminPoints(c.env.DB, u.id);
+    if (bal < BigInt(points)) return fail(c, '积分不足，无法兑换');
+  } else {
+    const rules = await pointRules(c.env);
+    const before = await ensurePoints(c.env.DB, u.id, rules);
+    if (before === UNLIMITED_POINTS) return fail(c, '无限积分账号不参与兑换');
+    if (before < points) return fail(c, `积分不足：需要 ${points}，当前 ${before}`);
+  }
 
   await ensureTable(c.env);
   const t = now();
@@ -387,17 +530,17 @@ app.post('/withdraw', async (c) => {
      (order_id, user_id, kind, amount, points, status, to_user_id, to_username, created_at, updated_at)
      VALUES (?,?,?,?,?,'pending',?,?,?,?)`
   ).bind(id, u.id, 'out', amount, points, toId, toName, t, t).run();
-  const afterDebit = await addPoints(c.env.DB, u.id, -points, 'nodeloc_energy_out',
+  const debit = await applyPointsDelta(c.env.DB, u.id, -points, 'nodeloc_energy_out',
     `积分兑换 ${amount} 能量（${id}，待 NodeLoc 确认）`);
 
   const r = await transferEnergy(cfg, toId, toName, amount, id);
   if (!r.ok) {
-    const back = await addPoints(c.env.DB, u.id, points, 'nodeloc_energy_rollback',
+    const back = await applyPointsDelta(c.env.DB, u.id, points, 'nodeloc_energy_rollback',
       `NodeLoc 转账失败回滚（${id}）：${r.message.slice(0, 160)}`);
     await c.env.DB.prepare(
       "UPDATE nodeloc_energy_orders SET status = 'failed', detail = ?, updated_at = ? WHERE order_id = ?"
     ).bind(r.message.slice(0, 300), now(), id).run();
-    await audit(c, u.id, 'energy.withdraw.failed', id, `${r.message.slice(0, 200)}；积分已回滚到 ${back}`);
+    await audit(c, u.id, 'energy.withdraw.failed', id, `${r.message.slice(0, 200)}；积分已回滚（${back.display}）`);
     return fail(c, `${r.message}（积分已原额退回）`, 502);
   }
   const d = r.data || {};
@@ -410,9 +553,12 @@ app.post('/withdraw', async (c) => {
     Number(d.total_deduction ?? 0) || 0, now(), now(), id,
   ).run();
   await audit(c, u.id, 'energy.withdraw', id,
-    `-${points} 积分 → ${amount} 能量给 ${toName}(${toId})，余额 ${afterDebit}`);
+    `-${points} 积分 → ${amount} 能量给 ${toName}(${toId})（余额 ${debit.display}）`);
   return ok(c, {
-    orderId: id, amount, points, balance: afterDebit,
+    orderId: id, amount, points,
+    // 管理员永不回传 10^23 裸数，只给 ♾️；普通用户仍是数字
+    balance: debit.unlimited ? ADMIN_POINTS_LABEL : Number(debit.display),
+    balanceLabel: debit.display,
     fee: Number(d.fee ?? 0) || 0,
     totalDeduction: Number(d.total_deduction ?? 0) || 0,
     toUsername: toName,

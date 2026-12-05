@@ -134,7 +134,7 @@ export async function mountDashboard(_root: HTMLElement | null): Promise<void> {
     set('stDomains', domains);
     set('stRecords', records);
     set('stPending', pending);
-    set('stPoints', snap.points ? (snap.points.unlimited ? '∞' : snap.points.points) : '—');
+    set('stPoints', snap.points ? (snap.points.pointsLabel || (snap.points.unlimited ? '♾️' : snap.points.points)) : '—');
 
     /* 积分卡与列表：和欢迎卡同一帧写完 */
     renderPoints(snap.points);
@@ -151,8 +151,8 @@ export async function mountDashboard(_root: HTMLElement | null): Promise<void> {
     if (card) card.style.display = '';
     const val = document.getElementById('ptVal');
     if (val) val.innerHTML = d.unlimited
-      ? '<span style="font-size:26px">∞ 不限</span>'
-      : String(d.points);
+      ? '<span style="font-size:26px">♾️</span>'
+      : String(d.pointsLabel ?? d.points);
     const ptRules = document.getElementById('ptRules');
     if (ptRules) ptRules.textContent = d.unlimited
       ? '管理员不限积分'

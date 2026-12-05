@@ -81,7 +81,7 @@ export async function mountRewards(_root: HTMLElement | null): Promise<void> {
       const r = await api.post('/api/redeem/redeem', body);
       toast(r.type === 'permanent' ? `已永久化 ${r.fqdn}`
         : r.type === 'points' ? (r.unlimited ? '当前账号积分不限，无需叠加' : `积分 +${r.added}，当前 ${r.after}`)
-        : `配额 +${r.added}，当前 ${r.after < 0 ? '∞' : r.after}`);
+        : `配额 +${r.added}，当前 ${r.after < 0 ? '♾️' : r.after}`);
       document.getElementById('code').value = '';
       document.getElementById('previewTip').textContent = '输入兑换码后点「识别」，可先确认它是什么类型。';
       document.getElementById('permRow').style.display = 'none';
