@@ -12,6 +12,7 @@
  *      回调伪造签名、查单未完成、金额不符、重复回调/重复查单都不得重复加分
  *   D. 积分→能量：绑定校验、积分不足、转账成功扣分、失败自动回滚
  *   E. 管理端：订单列表、补查单、全额退款回滚积分
+ *   N. 欠能量闸门：付回前所有功能 API 403，付回确认后自动解锁
  *   M. 紧急止血 / 全站每日上限 / 管理员「全部退回」批量处理
  *   L. 管理员 ♾️ 真实余额（10^23）可兑换能量 + 用户自助退款闭环
  *   F. 静态断言与反向对照：挂载 / 页面 / 文档 / 归档 workflow
@@ -28,6 +29,9 @@ import { energyRoutes, energyAdminRoutes } from '../src/routes/energy.js';
 import { sign, signPayload, CALLBACK_FIELDS,
          epayContent, epayMd5Sign, verifyEpay, epayPaidMatches } from '../src/lib/nodelocPay.js';
 import { md5Hex } from '../src/lib/md5.js';
+import { energyDebtGuard } from '../src/middleware/energyDebt.js';
+import { clearEnergyDebtCache, ENERGY_DEBT_CODE, ENERGY_DEBT_GATE_KEY } from '../src/lib/energyDebt.js';
+import { invalidateSettings } from '../src/lib/settingsCache.js';
 
 // Node 24 的 globalThis.crypto 是 WebCrypto；老版本兜底
 if (!globalThis.crypto?.subtle) (globalThis as any).crypto = webcrypto;
@@ -1251,6 +1255,165 @@ let firstOrder = '';
   // 收尾：恢复常态，避免影响 F 段静态断言
   await j(await post('/api/admin/energy/config', { outEnabled: true, outDailyCap: 0 }));
   mock.transferFail = false;
+  asUser({ id: 1, role: 'admin' });
+}
+
+/* ---------------- N. 「付回前无法使用任何功能」（服务端硬闸门） ---------------- */
+{
+  // 用一个独立 Hono 真跑 middleware/energyDebt.ts：功能接口、白名单、静态资源各一条
+  const gateApp = new Hono();
+  gateApp.use('*', async (c, next) => { c.set('user', currentUser); await next(); });
+  gateApp.use('*', energyDebtGuard);
+  const reached = (c: any) => c.json({ success: true, reached: true });
+  gateApp.get('/api/subdomains', reached);
+  gateApp.get('/api/points/me', reached);
+  gateApp.get('/api/energy/orders', reached);   // 白名单：付回流程必须可用
+  gateApp.get('/api/auth/me', reached);         // 白名单：否则前端拿不到登录态
+  gateApp.get('/api/config', reached);          // 公开探针
+  gateApp.get('/assets/app.js', reached);       // 静态资源整段跳过
+  gateApp.get('/dashboard', reached);           // HTML 页面不拦（前端遮挡层负责）
+  const gReq = async (p: string) => {
+    const r = await gateApp.request(p, {}, env);
+    return { status: r.status, body: await r.json().catch(() => ({})) as any };
+  };
+  const clearOut = () => {
+    raw.prepare("UPDATE nodeloc_energy_orders SET status='refunded' WHERE kind='out' AND user_id IN (2,3)").run();
+    raw.prepare("UPDATE nodeloc_energy_orders SET status='failed' WHERE kind='refund' AND user_id IN (2,3)").run();
+    clearEnergyDebtCache(); invalidateSettings();
+  };
+  const mkDebt = (id: string, uid: number, amount: number, points: number, status = 'completed') => {
+    raw.prepare(`INSERT OR REPLACE INTO nodeloc_energy_orders
+      (order_id,user_id,kind,amount,points,status,transaction_id,to_username,created_at,updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`).run(id, uid, 'out', amount, points, status,
+      'txn_' + id, 'tester', Date.now(), Date.now());
+    clearEnergyDebtCache();
+  };
+
+  // ① 无欠单 / 静态 / 白名单 / 管理员：完全不拦
+  clearOut();
+  asUser({ id: 2, role: 'user' });
+  check((await gReq('/api/subdomains')).status === 200 &&
+        (await gReq('/api/points/me')).status === 200,
+    '无欠单用户的所有功能接口正常');
+  check((await gReq('/assets/app.js')).status === 200 &&
+        (await gReq('/dashboard')).status === 200,
+    '静态资源与 HTML 页面不进闸门（前端遮挡层负责）');
+  check((await gReq('/api/config')).status === 200 &&
+        (await gReq('/api/auth/me')).status === 200 &&
+        (await gReq('/api/energy/orders')).status === 200,
+    '公开探针 / 登录态 / 能量接口在白名单，付回通道绝不被自己锁死');
+
+  // ② 有未付回转出单 → 所有功能 API 403，且带欠款明细
+  mkDebt('NLW-DEBT-1', 2, 40, 120);
+  const blocked = await gReq('/api/subdomains');
+  check(blocked.status === 403 && blocked.body.code === ENERGY_DEBT_CODE &&
+        blocked.body.debt?.blocked === true && blocked.body.debt?.totalEnergy === 40,
+    '欠能量账号访问任意功能 API 返回 403 + ENERGY_DEBT_REQUIRED + 欠款明细');
+  check((await gReq('/api/points/me')).status === 403, '积分接口同样被拦（不是只挡写操作）');
+  check((await gReq('/api/energy/orders')).status === 200 &&
+        (await gReq('/api/auth/me')).status === 200 &&
+        (await gReq('/api/config')).status === 200,
+    '被锁期间付回所需接口仍全部可用，不会死锁');
+  asUser({ id: 1, role: 'admin' });
+  check((await gReq('/api/subdomains')).status === 200, '管理员豁免，仍能进后台解除');
+  asUser({ id: 2, role: 'user' });
+
+  // ③ 站长可临时整体关闭闸门（「暂时性」）
+  asUser({ id: 1, role: 'admin' });
+  await j(await post('/api/admin/energy/config', { debtGate: false }));
+  clearEnergyDebtCache(); invalidateSettings();
+  check(getSetting(ENERGY_DEBT_GATE_KEY) === '0', '后台取消勾选即写入关闭标记');
+  asUser({ id: 2, role: 'user' });
+  check((await gReq('/api/subdomains')).status === 200, '闸门关闭后欠能量用户恢复使用');
+  asUser({ id: 1, role: 'admin' });
+  await j(await post('/api/admin/energy/config', { debtGate: true }));
+  clearEnergyDebtCache(); invalidateSettings();
+  asUser({ id: 2, role: 'user' });
+  check((await gReq('/api/subdomains')).status === 403, '重新勾选后立即生效，不用等缓存 TTL');
+  check((await j(await req('/api/admin/energy/config'))).debtGate === true,
+    '后台配置回显闸门开关');
+
+  // ④ 用户侧三个接口：看欠款 / 生成付回单 / 检查状态
+  const debtView = await j(await req('/api/energy/debt'));
+  check(debtView.blocked === true && debtView.totalEnergy === 40 &&
+        debtView.orders?.length === 1,
+    'GET /api/energy/debt 返回欠款总额与订单，供全屏遮挡层渲染');
+  const payback = await j(await post('/api/energy/debt/payback', {}));
+  check(payback.items?.length === 1 && !!payback.items[0].paymentUrl &&
+        payback.items[0].amount === 40,
+    '一键付回：生成收银台链接，不需要用户自己找订单号');
+  const debtAfter = await j(await req('/api/energy/debt'));
+  check(debtAfter.orders[0].paybackUrl === payback.items[0].paymentUrl,
+    '欠款视图带上付回单链接，刷新页面可「继续付回」');
+  const paybackAgain = await j(await post('/api/energy/debt/payback', {}));
+  check(paybackAgain.items[0].resume === true &&
+        paybackAgain.items[0].paymentUrl === payback.items[0].paymentUrl,
+    '重复点付回幂等，返回同一张收银台');
+  check((await gReq('/api/subdomains')).status === 403,
+    '只生成付回单（未付款）绝不提前解锁');
+
+  // ⑤ 服务端查单确认付回 → 自动解锁 + 积分原额返还
+  setPoints(2, 100);
+  mock.queryStatus = 'completed';
+  mock.queryRef = payback.items[0].paybackOrderId;
+  mock.queryAmount = 40;
+  const checked = await j(await post('/api/energy/debt/check', {}));
+  check(checked.unlocked === true && checked.debt?.blocked === false,
+    '付回后点「检查状态」：服务端查单确认，闸门自动解除');
+  check(pointsOf(2) === 220 && orderOf('NLW-DEBT-1')?.status === 'refunded',
+    '解锁同时积分原额返还、原单标记已退款');
+  check((await gReq('/api/subdomains')).status === 200 &&
+        (await gReq('/api/points/me')).status === 200,
+    '解锁后所有功能立即恢复（暂时性限制，不是封号）');
+
+  // ⑥ 撤销 pending 转出单也能解锁（不双退积分）
+  clearOut();
+  mkDebt('NLW-DEBT-2', 2, 10, 30, 'pending');
+  raw.prepare('INSERT INTO point_logs (user_id,delta,balance,reason,detail,created_at) VALUES (?,?,?,?,?,?)')
+    .run(2, -30, 70, 'nodeloc_energy_out', '积分兑换 10 能量（NLW-DEBT-2，待 NodeLoc 确认）', Date.now());
+  setPoints(2, 70);
+  check((await gReq('/api/subdomains')).status === 403, 'pending 转出单也计入欠款（能量可能已转出）');
+  const cancelled = await j(await post('/api/energy/orders/NLW-DEBT-2/cancel', {}));
+  check(cancelled.success === true && (await gReq('/api/subdomains')).status === 200,
+    '撤销未完成的转出单后闸门自动解除');
+  check(pointsOf(2) === 100, '撤销补退积分，不双退');
+
+  // ⑦ 站长确认线下追回 → 同样解锁
+  clearOut();
+  mkDebt('NLW-DEBT-3', 2, 20, 60, 'disputed');
+  check((await gReq('/api/subdomains')).status === 403, '争议冻结单同样保持锁定');
+  asUser({ id: 1, role: 'admin' });
+  const forced = await j(await post('/api/admin/energy/orders/NLW-DEBT-3/force', {}));
+  check(forced.success === true && forced.restoredPoints === 60, '站长确认追回后返还积分');
+  asUser({ id: 2, role: 'user' });
+  check((await gReq('/api/subdomains')).status === 200, '确认追回后闸门解除');
+
+  // ⑧ 静态断言：服务端 / 前端 / 配置 / 文档四处同源
+  const gateLib = read('src/middleware/energyDebt.ts');
+  const idx = read('src/index.ts');
+  const uiN = read('src/app/lib/runtime.ts');
+  const mainN = read('src/app/main.tsx');
+  const admN = read('src/app/legacy/admin.ts');
+  check(/app\.use\('\*', energyDebtGuard\)/.test(idx) && /bootstrap/.test(idx),
+    '闸门挂在唯一 bootstrap 之后，登录态已就绪');
+  check(/ENERGY_DEBT_CODE/.test(gateLib) && /isStaticAsset/.test(gateLib) &&
+        /ALLOW_PREFIX/.test(gateLib) && /isEnergyDebtAllowed/.test(gateLib) &&
+        /role\) === 'admin'/.test(gateLib),
+    '服务端硬闸门：静态跳过、能量白名单、管理员豁免');
+  check(/mountEnergyDebtGate/.test(uiN) && /noxcDebtOverlay/.test(uiN) &&
+        /z-index:2147483647/.test(uiN) && /ENERGY_DEBT_REQUIRED/.test(uiN),
+    '前端全屏遮挡层 + api 403 联动，删 DOM 也绕不过服务端');
+  check(/mountEnergyDebtGate\(\)/.test(mainN), '入口 main.tsx 全局挂载，任何页面都生效');
+  check(/sNlDebtGate/.test(admN) && /nl_energy_debt_gate/.test(read('schema.sql')),
+    '后台开关 + schema 默认开启（暂时性、可整体关闭）');
+  check(/欠能量|付回前暂时无法使用/.test(read('docs-src/energy.md')) &&
+        /debt gate|must pay back/i.test(read('docs-src/en/energy.md')) &&
+        /付回前.*任何功能/.test(read('README.md')),
+    '中英文档与 README 说明付回前不可使用任何功能');
+
+  // 收尾
+  clearOut();
+  mock.queryStatus = 'pending'; mock.queryRef = null; mock.queryAmount = null;
   asUser({ id: 1, role: 'admin' });
 }
 

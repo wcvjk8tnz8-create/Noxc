@@ -761,6 +761,12 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
               <div style="margin:10px 0">
                 <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px"><input id="sNlPayEnabled" type="checkbox"> 启用「能量 → 本站积分」收银台</label>
                 <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;margin-left:16px"><input id="sNlPayOutEnabled" type="checkbox"> 启用「积分 → NodeLoc 能量」转出</label>
+                <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;margin-left:16px"><input id="sNlDebtGate" type="checkbox"> 欠能量用户功能闸门（付回即解除）</label>
+              </div>
+              <div class="hint" style="margin:0 0 8px">
+                <b>功能闸门</b>：用积分兑换过能量、还没付回的账号，登录后会看到全屏提示，
+                <b>除「付回能量」外所有功能接口一律 403</b>；付回并服务端查单确认后自动解锁。
+                这是<b>暂时性</b>限制，不是封号；取消勾选可整体关闭。管理员豁免。
               </div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
                 <button class="btn primary" id="btnEnergySave" type="button">保存</button>
@@ -1626,6 +1632,7 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
           if ($e('sNlPayPlatformPub')) $e('sNlPayPlatformPub').value = a.platformPublicKeySet ? (a.platformPublicKey || '') : '';
           if ($e('sNlPayEnergyPerMoney')) $e('sNlPayEnergyPerMoney').value = String(a.energyPerMoney || 100);
           if ($e('sNlPayOutDailyCap')) $e('sNlPayOutDailyCap').value = String(a.outDailyCap ?? 1000);
+          if ($e('sNlDebtGate')) ($e('sNlDebtGate') as HTMLInputElement).checked = a.debtGate !== false;
           if ($e('sNlPayNotifyUrl')) $e('sNlPayNotifyUrl').value = a.notifyUrlExplicit ? (a.notifyUrl || '') : '';
           if ($e('sNlPayClearEpayKey')) $e('sNlPayClearEpayKey').checked = false;
           if ($e('sNlPayEpayKey')) {
@@ -1730,6 +1737,7 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
                 platformPublicKey: $e('sNlPayPlatformPub')?.value || '',
                 energyPerMoney: Number($e('sNlPayEnergyPerMoney')?.value || 100),
                 outDailyCap: Number($e('sNlPayOutDailyCap')?.value ?? 1000),
+                debtGate: !!($e('sNlDebtGate') as HTMLInputElement | null)?.checked,
                 notifyUrl: $e('sNlPayNotifyUrl')?.value || '',
                 pointsPer100: Number($e('sNlPayPointsPer100')?.value || 100),
                 outPointsPerEnergy: Number($e('sNlPayOutPointsPerEnergy')?.value || 3),

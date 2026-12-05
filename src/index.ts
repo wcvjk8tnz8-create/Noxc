@@ -23,6 +23,7 @@ import { spaFallbackPaths } from './lib/spaRoutes.js';
 import { Hono } from 'hono';
 import { requireAuth, requireAdmin } from './middleware/auth.js';
 import { bootstrap } from './middleware/bootstrap.js';
+import { energyDebtGuard } from './middleware/energyDebt.js';
 import { ok, fail, defaultQuotaOf } from './lib/util.js';
 import { RECORD_TYPES, TTL_CHOICES, VERIFY_PRESETS, HOSTING_NS_PRESETS, TYPE_NAMES } from './lib/records.js';
 import authRoutes from './routes/auth.js';
@@ -134,6 +135,11 @@ app.use('*', async (c, next) => {
    合并动态根域名、跨 isolate 幂等补列。详见 middleware/bootstrap.ts。
    放在 whois 重定向之后 —— 被 302 提前返回的请求一次库都不用查。 */
 app.use('*', bootstrap);
+
+/* 欠能量闸门：用积分兑换过能量但没付回的账号，除「付回能量」所需接口外，
+   所有功能 API 一律 403。前端另有全屏遮挡层；这里是绕过前端也躲不掉的硬保证。
+   静态资源 / 公开探针 / 管理员整段跳过，债务状态带 30 秒 isolate 缓存。 */
+app.use('*', energyDebtGuard);
 
 /* 旧链接 /docs/dnshe 回到 VitePress 的 DNSHE 章节。
    不能直接 302 到 /docs/dnshe.html：ASSETS 会把 .html 规范化回 /docs/dnshe，

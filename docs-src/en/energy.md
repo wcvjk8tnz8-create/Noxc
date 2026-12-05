@@ -142,6 +142,29 @@ key; join participating fields sorted by key as `k=v` with `&`, keeping empty
 values and without URL encoding; the signature field itself is excluded.
 Callback verification uses the same rule over seven fixed fields.
 
+## Debt gate (must pay back before using anything)
+
+**A temporary limit, not a ban.** An account that exchanged points for NodeLoc
+energy and has not paid that energy back sees a **full-screen payback notice** on
+every page after login, and **every feature API returns 403** — including
+read-only ones such as listing domains, points and DNS records — except the
+endpoints required to pay the energy back. Calling the API directly without the
+frontend, or deleting the overlay from the DOM, does not bypass the server-side
+gate.
+
+An order counts as outstanding while its status is `pending`, `completed` or
+`disputed`. Creating a payback checkout is not enough: the server must verify
+the signature and query the order, and the original order becomes `refunded`
+before the gate lifts. Cancelling a `pending` withdrawal or the owner tapping
+**Confirm recovered** also unlocks the account. Nothing about the account, its
+domains or DNS records is changed.
+
+- The overlay lists each outstanding order with a "Pay back" / "Continue payment" button
+- After paying, tap **"I paid, check status"**; the server verifies the order, returns the original points in full and reloads into a working site
+- Admins are exempt; the owner can uncheck **"Energy debt gate"** in Site Settings to disable it globally, effective immediately
+- Only login, public probes and `/api/energy/*` are whitelisted, so a debtor can always see the debt and pay it back — no deadlock. Static assets and HTML pages are not blocked by the server; the frontend overlay covers them
+- Debt state has a 30-second isolate cache that is actively invalidated on writes, so **no extra D1 read per request**
+
 ## Emergency stop and "refund everything"
 
 The main section of **Site Settings → NodeLoc Energy Exchange** has three buttons.

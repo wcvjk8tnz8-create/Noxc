@@ -131,6 +131,127 @@ export function refreshRuntime() {
 }
 
 // 前端通用工具：接口封装、提示、渲染辅助、壁纸切换
+/* ── 欠能量闸门 · 全屏遮挡层 ────────────────────────────────────────────
+   用积分兑换过 NodeLoc 能量、还没付回的账号，进入任何页面都会被这一层盖住。
+   服务端 middleware/energyDebt.ts 同时把除「付回能量」外的所有功能 API
+   挡成 403 —— 前端这层只是体验，删掉 DOM 也绕不过服务端。
+   付回并查单确认后自动解除，是暂时性限制，不是封号。                    */
+
+type DebtView = {
+  blocked?: boolean;
+  totalEnergy?: number;
+  totalPoints?: number;
+  orders?: {
+    orderId: string; amount: number; points: number; status: string;
+    paybackUrl?: string; paybackOrderId?: string;
+  }[];
+};
+
+const DEBT_OVERLAY_ID = 'noxcDebtOverlay';
+
+function debtRequest(path: string, body?: any): Promise<any> {
+  return fetch(path, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    body: body === undefined ? undefined : JSON.stringify(body),
+  }).then((r) => r.json()).catch(() => ({ success: false }));
+}
+
+function debtEsc(v: any): string {
+  return String(v ?? '').replace(/[&<>"']/g, (ch) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  } as Record<string, string>)[ch]);
+}
+
+function removeDebtOverlay(): void {
+  const el = document.getElementById(DEBT_OVERLAY_ID);
+  if (el) el.remove();
+  document.body.style.overflow = '';
+}
+
+function renderDebtOverlay(d: DebtView): void {
+  const orders = d.orders || [];
+  let el = document.getElementById(DEBT_OVERLAY_ID);
+  if (!el) {
+    el = document.createElement('div');
+    el.id = DEBT_OVERLAY_ID;
+    el.style.cssText = 'position:fixed;inset:0;z-index:2147483647;display:flex;' +
+      'align-items:center;justify-content:center;padding:16px;overflow:auto;' +
+      'background:rgba(8,10,14,.94);backdrop-filter:blur(6px);';
+    document.body.appendChild(el);
+  }
+  document.body.style.overflow = 'hidden';
+  const rows = orders.map((o) => {
+    const label = o.paybackUrl ? '继续付回' : '去付回';
+    return '<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;' +
+      'padding:10px 12px;border:1px solid #2c3440;border-radius:14px;margin-top:8px">' +
+      '<div style="min-width:0"><div style="font-size:13px"><b>' + debtEsc(o.amount) +
+      ' 能量</b> <span style="color:#8b95a5">· 当时扣 ' + debtEsc(o.points) + ' 积分</span></div>' +
+      '<div class="mono" style="font-size:11px;color:#8b95a5;word-break:break-all">' +
+      debtEsc(o.orderId) + '</div></div>' +
+      '<button class="btn sm" data-debt-pay="' + debtEsc(o.orderId) + '" ' +
+      'style="flex:none;border-radius:999px;white-space:nowrap">' + label + ' →</button></div>';
+  }).join('');
+
+  el.innerHTML = '<div style="width:min(560px,100%);background:#161a20;color:#f3f5f8;' +
+    'border:1px solid #2c3440;border-radius:24px;padding:22px;' +
+    'box-shadow:0 24px 80px rgba(0,0,0,.5)">' +
+    '<div style="font-size:12px;letter-spacing:.08em;color:#8b95a5">NOXC · 暂时性限制</div>' +
+    '<h2 style="margin:8px 0 6px;font-size:21px">需要先付回能量</h2>' +
+    '<p style="margin:0 0 12px;font-size:13.5px;line-height:1.7;color:#c9d1dc">' +
+    '你用积分兑换了 <b>' + debtEsc(d.totalEnergy || 0) + ' 能量</b>（' + orders.length +
+    ' 笔），能量已转入你的 NodeLoc 账户但尚未付回。付回之前，<b>本站所有功能暂时不可用</b>。' +
+    '这是临时限制，付回并经服务端确认后会自动解除，不影响账号与域名。' +
+    '</p>' +
+    '<div id="noxcDebtMsg" style="font-size:12.5px;color:#f0b4b4;min-height:18px"></div>' +
+    '<div style="margin-top:10px;max-height:44vh;overflow:auto">' + (rows ||
+      '<div style="font-size:13px;color:#8b95a5">正在整理订单…</div>') + '</div>' +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px">' +
+    '<button class="btn primary" id="noxcDebtPayAll" style="border-radius:999px">立即付回 →</button>' +
+    '<button class="btn ghost" id="noxcDebtCheck" style="border-radius:999px">我已付回，检查状态</button>' +
+    '</div>' +
+    '<p style="margin:14px 0 0;font-size:12px;line-height:1.6;color:#8b95a5">' +
+    '每笔订单对应一张 NodeLoc 收银台，请逐笔付回。付回后点「检查状态」，服务端会' +
+    '主动查单确认并把积分原额返还；只跳转不会自动解锁。有疑问请联系站长。' +
+    '</p></div>';
+
+  // 重绘遮挡层后旧 msg 节点会被替换，所以每次按 id 重新取，不缓存引用
+  const setMsg = (s: string) => {
+    const m = document.getElementById('noxcDebtMsg');
+    if (m) m.textContent = s;
+  };
+  const goPay = async (orderId?: string) => {
+    setMsg('正在生成付回单…');
+    const r = await debtRequest('/api/energy/debt/payback', {});
+    if (!r.success) { setMsg(r.message || '生成失败，请稍后重试'); return; }
+    const list: any[] = r.items || [];
+    const item = orderId ? list.find((i) => i.orderId === orderId) : list.find((i) => i.paymentUrl);
+    const url = item?.paymentUrl || list.find((i) => i.paymentUrl)?.paymentUrl;
+    if (!url) { setMsg(item?.error || '暂时无法创建收银台，请联系站长'); return; }
+    location.href = url;
+  };
+  el.querySelectorAll('[data-debt-pay]').forEach((b) => {
+    (b as HTMLElement).onclick = () => void goPay((b as HTMLElement).getAttribute('data-debt-pay') || undefined);
+  });
+  (el.querySelector('#noxcDebtPayAll') as HTMLElement | null)!.onclick = () => void goPay();
+  (el.querySelector('#noxcDebtCheck') as HTMLElement | null)!.onclick = async () => {
+    setMsg('正在向 NodeLoc 查单…');
+    const r = await debtRequest('/api/energy/debt/check', {});
+    if (!r.success) { setMsg(r.message || '检查失败，请稍后重试'); return; }
+    if (r.unlocked) { removeDebtOverlay(); location.reload(); return; }
+    setMsg('还有未确认的付回单，请确认已在 NodeLoc 收银台完成付款。');
+    if (r.debt) renderDebtOverlay(r.debt);
+  };
+}
+
+/** 每次进入页面都查一次；未登录 / 管理员 / 闸门关闭时不会遮挡。 */
+export async function mountEnergyDebtGate(): Promise<void> {
+  const r = await debtRequest('/api/energy/debt');
+  if (r.success && r.blocked) renderDebtOverlay(r);
+  else removeDebtOverlay();
+}
+
 export const api = {
   async req(method, path, body = undefined) {
     // 带上界面语言：后端统一响应出口据此把 message / 通知 / 条款等
@@ -155,6 +276,10 @@ export const api = {
       // 根路径现在是主页，登录页独立在 /login；登录页自身的 401 也不能再跳，避免循环
       const p = location.pathname.replace(/\/+$/, '') || '/';
       if (!['/', '/index', '/index.html', '/login', '/login.html', '/home', '/home.html'].includes(p)) location.href = '/login';
+    }
+    // 服务端硬闸门：绕过前端直接打功能 API 也会收到 403，这里立刻补上遮挡层
+    if (res.status === 403 && data.code === 'ENERGY_DEBT_REQUIRED') {
+      void mountEnergyDebtGate();
     }
     if (!data.success) {
       // 保留 extra（如 captchaRequired），调用方可据此重新领图；

@@ -209,6 +209,9 @@ INSERT OR IGNORE INTO settings(key, value) VALUES ('initial_points', '100');    
 INSERT OR IGNORE INTO settings(key, value) VALUES ('nl_pay_emergency_stop', '1');
 -- 全站每日「积分 → 能量」转出能量上限（0 = 不限），防刷第一道闸门。
 INSERT OR IGNORE INTO settings(key, value) VALUES ('nl_pay_out_daily_cap', '1000');
+-- 欠能量闸门：用积分兑换过能量但没付回的账号，付回前暂时不能使用任何功能。
+-- 默认开启；站长可在站点设置里临时关闭，付回确认后自动解除（不是永久封禁）。
+INSERT OR IGNORE INTO settings(key, value) VALUES ('nl_energy_debt_gate', '1');
 
 -- 老库升级：只把「仍是旧默认、且从未升级过」的库刷成新默认。
 -- 管理员后来手动改过的值（含故意设成 5 / 10 / 35）一律保留，不覆盖。

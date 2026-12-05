@@ -22,6 +22,10 @@ import {
 import { pointRules } from './points.js';
 import { invalidateSettings } from '../lib/settingsCache.js';
 import {
+  getEnergyDebt, invalidateEnergyDebt, clearEnergyDebtCache,
+  energyDebtGateEnabled, ENERGY_DEBT_GATE_KEY,
+} from '../lib/energyDebt.js';
+import {
   nlPayConfig, payReady, outReady, maskToken, verifyCallback, verifyEpay,
   createOrder, queryOrder, refundOrder, transferEnergy, paidMatches,
   createEpayOrder, queryEpayOrder, refundEpayOrder, epayPaidMatches,
@@ -175,12 +179,14 @@ async function settle(c: any, id: string): Promise<{ ok: boolean; duplicate?: bo
        WHERE order_id = ? AND status IN ('completed','disputed')`
     ).bind(`${Number(o.amount)} 能量已退回，${Number(o.points)} 积分已原额返还`, now(), srcId).run();
     if (Number(srcUpd.meta?.changes ?? 1) > 0) {
+      invalidateEnergyDebt(Number(o.user_id));
       const g = await applyPointsDelta(env.DB, Number(o.user_id), Number(o.points),
         'nodeloc_energy_out_refund',
         `兑换退款 ${Number(o.amount)} 能量已退回 → +${Number(o.points)} 积分（原单 ${srcId}，退款单 ${id}）`);
       await audit(c, Number(o.user_id), 'energy.refund.completed', id,
         `原单 ${srcId} 已退款，返还 ${Number(o.points)} 积分（余额 ${g.display}）`);
     }
+    invalidateEnergyDebt(Number(o.user_id));
     return { ok: true, message: `退款完成：${Number(o.amount)} 能量已退回，${Number(o.points)} 积分已返还`, order: o };
   }
   const g = await applyPointsDelta(env.DB, Number(o.user_id), Number(o.points),
@@ -432,6 +438,7 @@ async function createPaybackOrder(c: any, o: any, cfg: any, actorId: number, via
   ).bind(String(r.data.transaction_id), String(r.data.payment_url), now(), rid).run();
   await audit(c, actorId, 'energy.refund.request', rid,
     `原单 ${o.order_id} 申请退款（${via}）：需付回 ${amount} 能量，确认后返还 ${points} 积分`);
+  invalidateEnergyDebt(Number(o.user_id));
   return { created: true, reason: '', orderId: rid,
     paymentUrl: String(r.data.payment_url), amount, points, money, status: 'pending' };
 }
@@ -492,7 +499,76 @@ app.post('/orders/:id/cancel', async (c) => {
     "UPDATE nodeloc_energy_orders SET status = 'cancelled', detail = ?, updated_at = ? WHERE order_id = ? AND status = 'pending'"
   ).bind(restored ? `已撤销并退回 ${restored} 积分` : '已撤销（积分此前已回滚）', now(), id).run();
   await audit(c, u.id, 'energy.withdraw.cancel', id, '用户撤销待处理的转出订单');
+  invalidateEnergyDebt(u.id);
   return ok(c, { orderId: id, restoredPoints: restored, status: 'cancelled' });
+});
+
+/* ---------------- 欠能量闸门：用户唯一的「恢复使用」通道 ----------------
+   闸门开启且该账号还有未结清的转出订单时，除 /api/energy/* 外所有功能
+   API 都被 middleware/energyDebt.ts 挡成 403。这里三个接口是白名单，必须
+   保持可用，否则用户看不到欠款也付不回去。                              */
+
+/** 当前账号的欠款状态（前端全屏遮挡层每次进入页面都读它）。 */
+app.get('/debt', async (c) => {
+  const u = userOf(c);
+  if (!u) return loginFirst(c);
+  await ensureTable(c.env);
+  const debt = await getEnergyDebt(c.env, Number(u.id), String(u.role || ''));
+  return ok(c, debt);
+});
+
+/** 为所有欠单生成 / 复用「付回能量」收银台订单，逐单返回可点的链接。 */
+app.post('/debt/payback', async (c) => {
+  const u = userOf(c);
+  if (!u) return loginFirst(c);
+  await ensureTable(c.env);
+  const cfg = await nlPayConfig(c.env, c.req.url);
+  if (!payReady(cfg)) return fail(c, '能量收银台尚未启用，暂时无法付回，请联系站长', 400);
+  const debt = await getEnergyDebt(c.env, Number(u.id), String(u.role || ''));
+  const items: any[] = [];
+  for (const d of debt.orders) {
+    if (d.paybackUrl) {
+      items.push({ orderId: d.orderId, amount: d.amount, points: d.points,
+        paymentUrl: d.paybackUrl, paybackOrderId: d.paybackOrderId, resume: true });
+      continue;
+    }
+    const o: any = await c.env.DB.prepare(
+      'SELECT * FROM nodeloc_energy_orders WHERE order_id = ?'
+    ).bind(d.orderId).first();
+    if (!o) continue;
+    const r = await createPaybackOrder(c, o, cfg, Number(u.id), '欠能量闸门 · 自助付回');
+    items.push({
+      orderId: d.orderId, amount: d.amount, points: d.points,
+      paymentUrl: r.paymentUrl || '', paybackOrderId: r.orderId,
+      resume: !r.created && r.reason === 'exists',
+      error: r.created || r.reason === 'exists' ? '' : r.reason,
+    });
+  }
+  await audit(c, Number(u.id), 'energy.debt.payback', 'all',
+    `欠能量闸门：${debt.totalEnergy} 能量 / ${items.length} 笔，生成付回单 ${items.filter((i) => i.paymentUrl).length} 张`);
+  return ok(c, { items, totalEnergy: debt.totalEnergy, totalPoints: debt.totalPoints });
+});
+
+/** 用户付回后点「我已付回」：对所有挂着的付回单做服务端查单，返回最新闸门状态。 */
+app.post('/debt/check', async (c) => {
+  const u = userOf(c);
+  if (!u) return loginFirst(c);
+  await ensureTable(c.env);
+  invalidateEnergyDebt(Number(u.id));
+  const { results } = await c.env.DB.prepare(
+    `SELECT order_id FROM nodeloc_energy_orders
+     WHERE user_id = ? AND kind = 'refund' AND status = 'pending'
+     ORDER BY created_at DESC LIMIT 50`
+  ).bind(Number(u.id)).all();
+  const checked: any[] = [];
+  for (const r of (results || [])) {
+    const id = String((r as any).order_id);
+    const s = await settle(c, id);
+    checked.push({ orderId: id, ok: s.ok, message: s.message });
+  }
+  invalidateEnergyDebt(Number(u.id));
+  const debt = await getEnergyDebt(c.env, Number(u.id), String(u.role || ''));
+  return ok(c, { checked, debt, unlocked: !debt.blocked });
 });
 
 app.get('/orders', async (c) => {
@@ -561,11 +637,13 @@ app.post('/withdraw', async (c) => {
      (order_id, user_id, kind, amount, points, status, to_user_id, to_username, created_at, updated_at)
      VALUES (?,?,?,?,?,'pending',?,?,?,?)`
   ).bind(id, u.id, 'out', amount, points, toId, toName, t, t).run();
+  invalidateEnergyDebt(u.id);
   const debit = await applyPointsDelta(c.env.DB, u.id, -points, 'nodeloc_energy_out',
     `积分兑换 ${amount} 能量（${id}，待 NodeLoc 确认）`);
 
   const r = await transferEnergy(cfg, toId, toName, amount, id);
   if (!r.ok) {
+    invalidateEnergyDebt(u.id);
     const back = await applyPointsDelta(c.env.DB, u.id, points, 'nodeloc_energy_rollback',
       `NodeLoc 转账失败回滚（${id}）：${r.message.slice(0, 160)}`);
     await c.env.DB.prepare(
@@ -635,6 +713,9 @@ admin.get('/config', async (c) => {
     signType: cfg.signType,
     epayEndpoint: cfg.epayEndpoint,
     enabled: cfg.enabled,
+    emergencyStop: cfg.emergencyStop,
+    outDailyCap: cfg.outDailyCap,
+    debtGate: await energyDebtGateEnabled(c.env),
     activeCredentials: cfg.protocol === 'epay' ? ['epayPid', 'epayKey'] : ['appId', 'token'],
     ignoredCredentials: cfg.protocol === 'epay'
       ? ['appId', 'token（仅「积分→能量」转出使用）', 'epayEndpoint（转出不用）']
@@ -743,6 +824,7 @@ admin.post('/config', async (c) => {
   if (b.emergencyStop !== undefined) await set('nl_pay_emergency_stop', b.emergencyStop ? '1' : '0');
   if (b.outDailyCap !== undefined) await set('nl_pay_out_daily_cap', String(
     Math.max(0, Math.min(10000000, Math.floor(Number(b.outDailyCap) || 0)))));
+  if (b.debtGate !== undefined) await set(ENERGY_DEBT_GATE_KEY, b.debtGate ? '1' : '0');
   if (b.protocol !== undefined) await set('nl_pay_protocol',
     b.protocol === 'epay' ? 'epay' : b.protocol === 'native' ? 'native' : 'auto');
   if (b.signType !== undefined) await set('nl_pay_sign_type', b.signType === 'RSA' ? 'RSA' : 'MD5');
@@ -784,6 +866,7 @@ admin.post('/config', async (c) => {
   }
   // 写操作立刻失效配置缓存：保存即生效，不用等 30 秒、不用重新部署
   invalidateSettings();
+  clearEnergyDebtCache();
   const cfg = await nlPayConfig(c.env, c.req.url);
   await audit(c, u?.id, 'admin.energy.config', 'site',
     `protocol=${cfg.protocolMode}→${cfg.protocol}/${cfg.signType} enabled=${cfg.enabled ? 1 : 0} out=${cfg.outEnabled ? 1 : 0} ` +
@@ -862,7 +945,11 @@ admin.post('/orders/batch-refund', async (c) => {
     items: [] as any[],
     note: '',
   };
-  for (const o of rows) { out.totalEnergy += Number(o.amount); out.totalPoints += Number(o.points); }
+  for (const o of rows) {
+    out.totalEnergy += Number(o.amount);
+    out.totalPoints += Number(o.points);
+    invalidateEnergyDebt(Number(o.user_id));
+  }
 
   if (mode === 'dispute') {
     for (const o of rows) {
@@ -947,6 +1034,7 @@ admin.post('/orders/:id/force', async (c) => {
   if (Number(upd.meta?.changes ?? 1) === 0) return fail(c, '订单状态已变化，请刷新后再试', 409);
   const g = await applyPointsDelta(c.env.DB, Number(o.user_id), Number(o.points),
     'nodeloc_energy_out_refund', `站长确认追回 ${Number(o.amount)} 能量 → +${Number(o.points)} 积分（${id}）`);
+  invalidateEnergyDebt(Number(o.user_id));
   await audit(c, Number(userOf(c)?.id || 0), 'energy.force.refund', id,
     `确认线下追回 ${Number(o.amount)} 能量，返还 ${Number(o.points)} 积分（余额 ${g.display}）`);
   return ok(c, { orderId: id, restoredPoints: Number(o.points), balanceLabel: g.display });

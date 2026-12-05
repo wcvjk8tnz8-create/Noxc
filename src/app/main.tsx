@@ -1,6 +1,7 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
+import { mountEnergyDebtGate } from './lib/runtime';
 
 /* ── 样式架构：4 层 ──────────────────────────────────────────────────────
    shell.css          唯一结构层：原 8 个样式文件按既有加载顺序合并，
@@ -37,3 +38,7 @@ if (!host) throw new Error('#root 挂载点缺失');
 createRoot(host).render(
   <App />
 );
+
+/* 欠能量账号的全屏付回闸门：挂在 React 之外，任何页面（含独立页）都生效。
+   服务端同时拦功能 API，删掉这一层也绕不过去。 */
+void mountEnergyDebtGate();

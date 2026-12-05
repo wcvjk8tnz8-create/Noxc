@@ -2522,6 +2522,22 @@ check(/紧急止血与「全部退回」/.test(read('docs-src/energy.md')) &&
       /Emergency stop/.test(read('docs-src/en/energy.md')) &&
       /紧急止血 \/ 全部退回/.test(read('README.md')),
   '中英文档与 README 记录紧急止血与批量退回及硬限制');
+check(/nl_energy_debt_gate/.test(read('schema.sql')) &&
+      /energyDebtGuard/.test(read('src/index.ts')) &&
+      /ENERGY_DEBT_CODE/.test(read('src/middleware/energyDebt.ts')),
+  '欠能量闸门：schema 默认开启 + 服务端中间件挂载');
+check(/mountEnergyDebtGate/.test(read('src/app/lib/runtime.ts')) &&
+      /noxcDebtOverlay/.test(read('src/app/lib/runtime.ts')) &&
+      /mountEnergyDebtGate\(\)/.test(read('src/app/main.tsx')),
+  '前端全屏付回遮挡层挂在全局入口，任何页面都生效');
+check(/\/debt'/.test(energyRoute) && /\/debt\/payback/.test(energyRoute) &&
+      /\/debt\/check/.test(energyRoute) &&
+      /sNlDebtGate/.test(read('src/app/legacy/admin.ts')),
+  '欠能量三个用户接口 + 后台可整体关闭的开关');
+check(/欠能量闸门/.test(read('docs-src/energy.md')) &&
+      /Debt gate/.test(read('docs-src/en/energy.md')) &&
+      /付回前任何功能/.test(read('README.md')),
+  '中英文档与 README 说明付回前无法使用任何功能');
 check(/launchUrl\(/.test(read('flutter/lib/pages_account.dart'))
   && /appTokenExchange/.test(read('flutter/lib/pages_account.dart'))
   && /url_launcher/.test(flPub),
