@@ -286,7 +286,9 @@ export default function EnergyPage() {
                 站长那边如果能量星球首页显示<b>「还没有收款应用」</b>，要先点右上角<b>「新建应用」</b>，
                 提交后<b>等管理员审核</b>。获批后打开「详情」，
                 <b>两套凭据是同时给出的</b>（商户号 + 密钥 + 易支付地址 + 汇率，
-                以及 <span className="mono">pay_</span> 编号 + 原生令牌），按后台所选协议取用一组即可。
+                以及 <span className="mono">pay_</span> 编号 + 原生令牌），按后台所选协议取用一组即可：
+                <b>选原生时商户号和密钥完全不读，留空无妨</b>；密钥在详情里是掩码，
+                只有切到易支付才需要点「显示」复制明文填进后台。
                 官方表单只填<b>一个回调地址</b>：原生填 <span className="mono">/api/energy/callback</span>，
                 易支付建议 <span className="mono">/api/energy/notify</span>；
                 已登记成 <span className="mono">/api/energy/callback</span> 也不用改，两个端点都兼容。

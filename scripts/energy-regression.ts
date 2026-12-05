@@ -807,6 +807,76 @@ let firstOrder = '';
   mock.epayNoTradeNo = false; mock.epayStatus = 0; mock.epayRef = '';
 }
 
+/* ---------------- J. 「商户号和密钥呢」：按协议明确读哪一组 ---------------- */
+{
+  const energyAdminUi = read('src/app/legacy/admin.ts');
+  const energyRouteJ = read('src/routes/energy.ts');
+  // ① 原生 + 商户号 61 已填 + 密钥为空：必须 ready，且明确标注易支付组被忽略
+  asUser({ id: 1, role: 'admin' });
+  await j(await post('/api/admin/energy/config', {
+    protocol: 'native', enabled: true, appId: APP_ID, token: TOKEN,
+    epayPid: EPAY_PID, clearEpayKey: true,
+  }));
+  const jNative = await j(await req('/api/admin/energy/config'));
+  check(jNative.ready === true && jNative.epayPid === EPAY_PID &&
+        jNative.epayKeySet === false,
+    '原生模式：商户号 61 已填、密钥为空，仍然 ready');
+  check(jNative.activeCredentials.join(',') === 'appId,token' &&
+        jNative.ignoredCredentials.includes('epayPid') &&
+        jNative.ignoredCredentials.includes('epayKey') &&
+        jNative.missingCredentials.length === 0,
+    '后台明确：原生只读 appId/token，商户号与密钥被忽略');
+  check(/原生凭据齐全/.test(jNative.credentialHint),
+    'credentialHint 直说原生凭据齐全，不让用户以为还缺密钥');
+  check(!JSON.stringify(jNative).includes(EPAY_KEY) &&
+        !JSON.stringify(jNative).includes(TOKEN),
+    '配置回显仍不泄漏任何明文凭据');
+
+  // ② 切到易支付但没填密钥：missing 精确指向 epayKey，且不可用
+  const switched = await j(await post('/api/admin/energy/config', { protocol: 'epay' }));
+  const jEpay = await j(await req('/api/admin/energy/config'));
+  check(switched.ready === false && switched.missingCredentials.includes('epayKey') &&
+        switched.credentialReady === false,
+    '切到易支付但密钥没填：保存接口直接回 missing=epayKey / credentialReady=false');
+  check(jEpay.ready === false &&
+        jEpay.activeCredentials.join(',') === 'epayPid,epayKey' &&
+        jEpay.ignoredCredentials.some((s: string) => s.startsWith('appId')) &&
+        jEpay.missingCredentials.join(',') === 'epayKey',
+    '易支付模式：只读 pid/key，pay_/tk_ 收款时不读，缺密钥被点名');
+  check(/应用详情点「显示」/.test(jEpay.credentialHint),
+    'credentialHint 告诉用户去应用详情点「显示」复制明文');
+
+  // ③ 补上密钥后 ready，且原生令牌仍在（转出方向要用）
+  const fixed = await j(await post('/api/admin/energy/config', { epayKey: EPAY_KEY }));
+  const jReady = await j(await req('/api/admin/energy/config'));
+  check(fixed.ready === true && fixed.credentialReady === true &&
+        jReady.missingCredentials.length === 0 && jReady.tokenSet === true,
+    '补密钥后易支付可用；原生令牌保留给「积分→能量」转出');
+  check(/易支付凭据齐全/.test(jReady.credentialHint),
+    'credentialHint 变为易支付凭据齐全');
+
+  // ④ 静态断言：后台状态条与联动
+  check(/sNlPayModeHint/.test(energyAdminUi) && /syncNlPayMode/.test(energyAdminUi) &&
+        /sNlEpayGroup/.test(energyAdminUi) && /sNlNativeGroup/.test(energyAdminUi) &&
+        /data-nl-active/.test(energyAdminUi),
+    '后台卡片按协议高亮/灰显两组凭据，并在顶部状态条说明');
+  check(/填了也不会被读取/.test(energyAdminUi) &&
+        /只有切到易支付才需要点「显示」/.test(energyAdminUi),
+    '状态条直说：原生下商户号/密钥填了也不读，密钥只在易支付才需要');
+  check(/credentialHint/.test(energyAdminUi) && /activeCredentials/.test(energyRouteJ),
+    '前端消费服务端凭据状态，二者同源');
+  check(/商户号和密钥呢/.test(read('docs-src/energy.md')) &&
+        /Do I need the merchant id and key/.test(read('docs-src/en/energy.md')) &&
+        /商户号和密钥呢/.test(read('README.md')),
+    '中英文档与 README 都有「商户号和密钥呢」专条');
+  check(/不要贴进对话/.test(read('docs-src/energy.md')) &&
+        /never paste it into a chat/.test(read('docs-src/en/energy.md')),
+    '文档提醒密钥不要贴进对话/工单');
+
+  // ⑤ 恢复原生，避免影响 F 段
+  await j(await post('/api/admin/energy/config', { protocol: 'native', clearEpayKey: true }));
+}
+
 /* ---------------- F. 静态断言 / 反向对照 ---------------- */
 {
   const pay = read('src/lib/nodelocPay.ts');

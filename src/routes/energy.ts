@@ -431,11 +431,35 @@ admin.get('/config', async (c) => {
             SUM(CASE WHEN kind = 'out' AND status = 'completed' THEN amount ELSE 0 END) AS energyOut
      FROM nodeloc_energy_orders`
   ).first().catch(() => ({}));
+  // 应用详情里两套凭据同时给出，用户最容易困惑「商户号和密钥到底要不要填」。
+  // 这里直接按当前协议算出：哪些会读、哪些被忽略、还缺哪几项。
+  const missingCredentials: string[] = [];
+  if (cfg.protocol === 'epay') {
+    if (!cfg.epayPid) missingCredentials.push('epayPid');
+    if (!cfg.epayKey) missingCredentials.push('epayKey');
+  } else {
+    if (!cfg.appId) missingCredentials.push('appId');
+    if (!cfg.token) missingCredentials.push('token');
+  }
+  const credentialHint = cfg.protocol === 'epay'
+    ? (missingCredentials.length
+        ? `易支付还缺：${missingCredentials.map((k) => k === 'epayPid' ? '商户号 pid' : '密钥（去 NodeLoc 应用详情点「显示」或「复制」拿明文，粘到下面的密钥框）').join('、')}`
+        : '易支付凭据齐全（商户号 + 密钥都已保存）')
+    : (missingCredentials.length
+        ? `原生还缺：${missingCredentials.map((k) => k === 'appId' ? '应用编号 pay_' : '令牌 tk_').join('、')}`
+        : '原生凭据齐全（pay_ 编号 + tk_ 令牌都已保存）');
+
   return ok(c, {
     protocol: cfg.protocol,
     signType: cfg.signType,
     epayEndpoint: cfg.epayEndpoint,
     enabled: cfg.enabled,
+    activeCredentials: cfg.protocol === 'epay' ? ['epayPid', 'epayKey'] : ['appId', 'token'],
+    ignoredCredentials: cfg.protocol === 'epay'
+      ? ['appId', 'token（仅「积分→能量」转出使用）', 'epayEndpoint（转出不用）']
+      : ['epayPid', 'epayKey', 'platformPublicKey', 'epayEndpoint', 'signType'],
+    missingCredentials,
+    credentialHint,
     outEnabled: cfg.outEnabled,
     appId: cfg.appId,
     epayPid: cfg.epayPid,
@@ -556,7 +580,13 @@ admin.post('/config', async (c) => {
     `protocol=${cfg.protocol}/${cfg.signType} enabled=${cfg.enabled ? 1 : 0} out=${cfg.outEnabled ? 1 : 0} ` +
     `app=${cfg.appId || '(空)'} token=${cfg.token ? '已配置' : '未配置'} ` +
     `pid=${cfg.epayPid || '(空)'} key=${cfg.epayKey ? '已配置' : '未配置'}`);
-  return ok(c, { ready: payReady(cfg), outReady: outReady(cfg), tokenMasked: maskToken(cfg.token) });
+  const stillMissing = cfg.protocol === 'epay'
+    ? [!cfg.epayPid && 'epayPid', !cfg.epayKey && 'epayKey'].filter(Boolean)
+    : [!cfg.appId && 'appId', !cfg.token && 'token'].filter(Boolean);
+  return ok(c, {
+    ready: payReady(cfg), outReady: outReady(cfg), tokenMasked: maskToken(cfg.token),
+    missingCredentials: stillMissing, credentialReady: stillMissing.length === 0,
+  });
 });
 
 admin.get('/orders', async (c) => {

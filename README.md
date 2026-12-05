@@ -2363,6 +2363,12 @@ App 专用接口 `/api/app/v1/*` 与浏览器授权登录保留兼容，不删�
     兼容易支付异步通知，带 `trade_status` 的回纯文本 `success`，浏览器回跳 302。
     `return_url` 是下单时传的参数，不用预先登记。
     **最省事**：令牌已保存就直接选「原生接口」+ 勾启用，商户号/密钥/端点都不用填。
+    **商户号和密钥呢？** 选原生时**两者都不读**：商户号填了（如 `61`）不用删，
+    密钥框空着是对的（详情里本来就是掩码）。只有切到易支付才去点「显示」复制明文
+    粘进后台密钥框。密钥等同支付凭据，**不要贴进对话/工单**。后台卡片顶部现在按
+    当前协议直接标出「读哪一组、哪一组填了也不生效、还缺什么」，切换协议实时更新；
+    服务端 `/api/admin/energy/config` 同步返回 `activeCredentials` / `ignoredCredentials` /
+    `missingCredentials` / `credentialHint`。
 11. **两套协议别混填**：原生拿 `pay_` + `tk_`（HMAC-SHA256、
     `/payment/pay/{id}/process`、浏览器回跳，查单返回 `expired`）；
     易支付拿 `pid` + 对应密钥（MD5 旧版 / RSA V2、`/payment/api/pay/create`

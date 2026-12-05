@@ -2462,6 +2462,16 @@ check(/两套凭据是同时给出/.test(read('README.md')) &&
       /两套凭据是同时摆在那里/.test(read('docs-src/energy.md')) &&
       /both credential sets are shown at/.test(read('docs-src/en/energy.md')),
   '文档纠正：审核后详情同时给两套凭据，没有「选协议」步骤');
+check(/activeCredentials/.test(energyRoute) && /ignoredCredentials/.test(energyRoute) &&
+      /missingCredentials/.test(energyRoute) && /credentialHint/.test(energyRoute),
+  '后台配置按协议返回读哪组 / 忽略哪组 / 缺什么');
+check(/sNlPayModeHint/.test(energyAdminUi) && /syncNlPayMode/.test(energyAdminUi) &&
+      /填了也不会被读取/.test(energyAdminUi),
+  '后台状态条直说原生下商户号/密钥填了也不读，切换协议实时更新');
+check(/商户号和密钥呢/.test(read('docs-src/energy.md')) &&
+      /Do I need the merchant id and key/.test(read('docs-src/en/energy.md')) &&
+      /不要贴进对话/.test(read('docs-src/energy.md')),
+  '中英文档有「商户号和密钥呢」专条并提醒不要贴密钥');
 check(/launchUrl\(/.test(read('flutter/lib/pages_account.dart'))
   && /appTokenExchange/.test(read('flutter/lib/pages_account.dart'))
   && /url_launcher/.test(flPub),

@@ -151,6 +151,18 @@ never deducted from your site points.
 **Can the token leak?** No. It lives only in server-side settings, is excluded
 from the public config and masked in the admin API; clients never sign anything.
 
+**Do I need the merchant id and key?** With **Native**, neither is needed:
+both credential sets appear in the app details, but native payments only use the
+`pay_` app id + `tk_` token (HMAC-SHA256). The merchant id (e.g. `61`), masked
+key, gateway address, endpoint and sign type are **never read** — leaving them
+empty, or having already typed `61`, makes no difference. An empty key field is
+expected. They are needed only for **EPay-compatible**: click "Show" / "Copy" on
+the key row, paste the plaintext into the "EPAY key" field in Site Settings,
+fill the pid, and pick the endpoint matching the app details. The key is a
+payment credential — **never paste it into a chat, ticket or issue**. The top of
+the Site Settings card states which set is read, which is ignored, and what is
+still missing for the selected protocol.
+
 **"No payment apps yet" on Energy Planet?** Click **New App** first; no
 credentials exist before that, so the page keeps showing "Not enabled".
 
