@@ -2466,12 +2466,23 @@ check(/activeCredentials/.test(energyRoute) && /ignoredCredentials/.test(energyR
       /missingCredentials/.test(energyRoute) && /credentialHint/.test(energyRoute),
   '后台配置按协议返回读哪组 / 忽略哪组 / 缺什么');
 check(/sNlPayModeHint/.test(energyAdminUi) && /syncNlPayMode/.test(energyAdminUi) &&
-      /填了也不会被读取/.test(energyAdminUi),
+      /①② 填了也没关系/.test(energyAdminUi),
   '后台状态条直说原生下商户号/密钥填了也不读，切换协议实时更新');
 check(/商户号和密钥呢/.test(read('docs-src/energy.md')) &&
       /Do I need the merchant id and key/.test(read('docs-src/en/energy.md')) &&
       /不要贴进对话/.test(read('docs-src/energy.md')),
   '中英文档有「商户号和密钥呢」专条并提醒不要贴密钥');
+check(/protocolMode/.test(energyRoute) && /fourCredentials/.test(energyRoute) &&
+      /nativeReady \? 'native'/.test(energyPay),
+  '自动协议：按四个凭据里填了哪一组判定，无需管理员选协议');
+check(/sNlFourCredentials/.test(energyAdminUi) && /sNlAdvanced/.test(energyAdminUi) &&
+      /<details id="sNlAdvanced"/.test(energyAdminUi) &&
+      /value="auto">自动/.test(energyAdminUi),
+  '主区只留四个凭据框，其余收进默认折叠的高级设置，协议默认自动');
+check(/只填这四个/.test(read('docs-src/energy.md')) &&
+      /Only four fields/.test(read('docs-src/en/energy.md')) &&
+      /只填这四个/.test(read('README.md')),
+  '中英文档与 README 同步「只填这四个」口径');
 check(/launchUrl\(/.test(read('flutter/lib/pages_account.dart'))
   && /appTokenExchange/.test(read('flutter/lib/pages_account.dart'))
   && /url_launcher/.test(flPub),

@@ -63,13 +63,18 @@ export const NL_PAY_DEFAULTS = {
 };
 
 export type NlPayProtocol = 'native' | 'epay';
+/** 后台「接入协议」的可选值；auto 按四个凭据里实际填了哪一组自动判定。 */
+export type NlPayProtocolMode = 'auto' | 'native' | 'epay';
 export type NlSignType = 'MD5' | 'RSA';
 /** 应用详情里给的「易支付地址」可能是旧版 submit.php；V2 服务器下单是 pay/create。 */
 export type NlEpayEndpoint = 'create' | 'submit' | 'mapi';
 
 export type NlPayConfig = {
   /** 原生 = 知识库新集成推荐（pay_ + tk_）；易支付 = 页面「怎么接入」那套 */
+  /** 解析后的实际收款协议（订单锁定的就是这个值） */
   protocol: NlPayProtocol;
+  /** 后台选择：auto / 强制原生 / 强制易支付 */
+  protocolMode: NlPayProtocolMode;
   signType: NlSignType;
   /** 易支付下单端点：V2 服务器下单 / 应用详情给的浏览器跳转 / 旧版服务器下单 */
   epayEndpoint: NlEpayEndpoint;
@@ -109,7 +114,9 @@ export async function nlPayConfig(env: any, requestUrl?: string): Promise<NlPayC
   // 能量接口低频，一次全表 SELECT 不占 D1 读取额度的大头。
   const m = await allSettings(env, true);
   const g = (k: string) => m.get(k) ?? '';
-  const protocol: NlPayProtocol = g('nl_pay_protocol') === 'epay' ? 'epay' : 'native';
+  const rawMode = g('nl_pay_protocol');
+  const protocolMode: NlPayProtocolMode =
+    rawMode === 'epay' ? 'epay' : rawMode === 'native' ? 'native' : 'auto';
   const signType: NlSignType = g('nl_pay_sign_type') === 'RSA' ? 'RSA' : 'MD5';
   const epRaw = g('nl_pay_epay_endpoint');
   const epayEndpoint: NlEpayEndpoint =
@@ -118,6 +125,17 @@ export async function nlPayConfig(env: any, requestUrl?: string): Promise<NlPayC
   const token = g('nl_pay_token').trim();
   const epayPid = g('nl_pay_epay_pid').trim();
   const epayKey = g('nl_pay_epay_key').trim();
+  // 用户只想在站点设置里填 NodeLoc 应用详情的四个凭据，不想再选协议：
+  //   · pay_ + tk_ 齐了 → 原生（优先，因为「积分→能量」转出只有原生支持）
+  //   · 只有商户号 + 密钥 → 易支付
+  //   · 四个都填 → 仍按原生（另一组留着，随时切协议不用重填）
+  //   · 都没齐 → 默认原生，payReady=false，页面显示「尚未启用」但不报错
+  const nativeReady = !!appId && !!token;
+  const epayReady = !!epayPid && !!epayKey;
+  let protocol: NlPayProtocol;
+  if (protocolMode === 'epay') protocol = 'epay';
+  else if (protocolMode === 'native') protocol = 'native';
+  else protocol = nativeReady ? 'native' : (epayReady ? 'epay' : 'native');
   const platformPublicKey = g('nl_pay_platform_public_key').trim();
   const explicitCb = g('nl_pay_callback_url').trim();
   const explicitNotify = g('nl_pay_notify_url').trim();
@@ -136,6 +154,7 @@ export async function nlPayConfig(env: any, requestUrl?: string): Promise<NlPayC
     .filter((n) => Number.isInteger(n) && n > 0 && n <= 100000);
   return {
     protocol,
+    protocolMode,
     signType,
     epayEndpoint,
     enabled: g('nl_pay_enabled') === '1',
@@ -158,7 +177,7 @@ export async function nlPayConfig(env: any, requestUrl?: string): Promise<NlPayC
   };
 }
 
-/** 收款是否可用：按协议检查各自凭据。 */
+/** 收款是否可用：按解析后的协议检查各自凭据（自动模式下哪一组齐了用哪一组）。 */
 export function payReady(cfg: NlPayConfig): boolean {
   if (!cfg.enabled) return false;
   return cfg.protocol === 'epay'

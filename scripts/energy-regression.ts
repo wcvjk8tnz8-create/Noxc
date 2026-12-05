@@ -826,8 +826,8 @@ let firstOrder = '';
         jNative.ignoredCredentials.includes('epayKey') &&
         jNative.missingCredentials.length === 0,
     '后台明确：原生只读 appId/token，商户号与密钥被忽略');
-  check(/原生凭据齐全/.test(jNative.credentialHint),
-    'credentialHint 直说原生凭据齐全，不让用户以为还缺密钥');
+  check(/应用编号 \+ 令牌已齐/.test(jNative.credentialHint),
+    'credentialHint 直说应用编号 + 令牌已齐，不让用户以为还缺密钥');
   check(!JSON.stringify(jNative).includes(EPAY_KEY) &&
         !JSON.stringify(jNative).includes(TOKEN),
     '配置回显仍不泄漏任何明文凭据');
@@ -843,7 +843,7 @@ let firstOrder = '';
         jEpay.ignoredCredentials.some((s: string) => s.startsWith('appId')) &&
         jEpay.missingCredentials.join(',') === 'epayKey',
     '易支付模式：只读 pid/key，pay_/tk_ 收款时不读，缺密钥被点名');
-  check(/应用详情点「显示」/.test(jEpay.credentialHint),
+  check(/点「显示」|应用详情/.test(jEpay.credentialHint),
     'credentialHint 告诉用户去应用详情点「显示」复制明文');
 
   // ③ 补上密钥后 ready，且原生令牌仍在（转出方向要用）
@@ -852,18 +852,23 @@ let firstOrder = '';
   check(fixed.ready === true && fixed.credentialReady === true &&
         jReady.missingCredentials.length === 0 && jReady.tokenSet === true,
     '补密钥后易支付可用；原生令牌保留给「积分→能量」转出');
-  check(/易支付凭据齐全/.test(jReady.credentialHint),
-    'credentialHint 变为易支付凭据齐全');
+  check(/商户号 \+ 密钥已齐/.test(jReady.credentialHint),
+    'credentialHint 变为商户号 + 密钥已齐');
 
   // ④ 静态断言：后台状态条与联动
   check(/sNlPayModeHint/.test(energyAdminUi) && /syncNlPayMode/.test(energyAdminUi) &&
-        /sNlEpayGroup/.test(energyAdminUi) && /sNlNativeGroup/.test(energyAdminUi) &&
+        /sNlFourCredentials/.test(energyAdminUi) && /sNlAdvanced/.test(energyAdminUi) &&
         /data-nl-active/.test(energyAdminUi),
-    '后台卡片按协议高亮/灰显两组凭据，并在顶部状态条说明');
-  check(/填了也不会被读取/.test(energyAdminUi) &&
-        /只有切到易支付才需要点「显示」/.test(energyAdminUi),
-    '状态条直说：原生下商户号/密钥填了也不读，密钥只在易支付才需要');
-  check(/credentialHint/.test(energyAdminUi) && /activeCredentials/.test(energyRouteJ),
+    '后台主区只留四个凭据框，其余收进高级折叠；状态条按协议灰显高级项');
+  check(/①② 填了也没关系/.test(energyAdminUi) &&
+        /填齐哪一组就用哪一组/.test(energyAdminUi) &&
+        /显示 \/ 复制/.test(energyAdminUi),
+    '状态条直说：原生下商户号/密钥填了也不读，自动按填了哪组判定');
+  check(/四个框始终 active/.test(energyAdminUi) &&
+        /setGroup\('sNlFourCredentials'/.test(energyAdminUi) === false,
+    '四个凭据框永远可填、永不灰显');
+  check(/credentialHint/.test(energyAdminUi) && /activeCredentials/.test(energyRouteJ) &&
+        /fourCredentials/.test(energyRouteJ),
     '前端消费服务端凭据状态，二者同源');
   check(/商户号和密钥呢/.test(read('docs-src/energy.md')) &&
         /Do I need the merchant id and key/.test(read('docs-src/en/energy.md')) &&
@@ -875,6 +880,92 @@ let firstOrder = '';
 
   // ⑤ 恢复原生，避免影响 F 段
   await j(await post('/api/admin/energy/config', { protocol: 'native', clearEpayKey: true }));
+}
+
+/* ---------------- K. 「我只要这四个」：自动协议 + 主区四框 ---------------- */
+{
+  asUser({ id: 1, role: 'admin' });
+  // ① 空库默认就是 auto，不需要管理员选协议
+  await j(await post('/api/admin/energy/config', {
+    protocol: 'auto', clearToken: true, clearEpayKey: true,
+    appId: '', epayPid: '', enabled: false,
+  }));
+  const kEmpty = await j(await req('/api/admin/energy/config'));
+  check(kEmpty.protocolMode === 'auto' && kEmpty.ready === false &&
+        kEmpty.fourCredentials.token === false && kEmpty.fourCredentials.epayKey === false,
+    '默认自动模式：四个框全空时 ready=false，不报错');
+  check(/四个框至少填齐一组/.test(kEmpty.fourCredentialsHint),
+    '状态提示引导用户填四个框里的一组');
+
+  // ② 只填 ③④（pay_ + tk_）→ 自动原生，商户号和密钥空着也能用
+  await j(await post('/api/admin/energy/config', {
+    enabled: true, appId: APP_ID, token: TOKEN, clearEpayKey: true, epayPid: '',
+  }));
+  const kNative = await j(await req('/api/admin/energy/config'));
+  check(kNative.protocolMode === 'auto' && kNative.effectiveProtocol === 'native' &&
+        kNative.ready === true,
+    '只填应用编号 + 令牌 → 自动走原生，商户号/密钥空着不影响');
+  check(/自动使用原生接口/.test(kNative.fourCredentialsHint),
+    '状态直说自动使用原生接口');
+
+  // ③ 四个都填 → 仍按原生（另一组留着不冲突）
+  await j(await post('/api/admin/energy/config', { epayPid: EPAY_PID, epayKey: EPAY_KEY }));
+  const kBoth = await j(await req('/api/admin/energy/config'));
+  check(kBoth.protocolMode === 'auto' && kBoth.effectiveProtocol === 'native' &&
+        kBoth.ready === true && kBoth.outReady === true,
+    '四个都填不冲突：原生优先，且转出仍可用');
+  check(kBoth.activeCredentials.join(',') === 'appId,token' &&
+        kBoth.ignoredCredentials.includes('epayPid'),
+    '四个都填时后台明确哪组被读、哪组被忽略');
+
+  // ④ 清掉 ③④，只留 ①② → 自动切易支付
+  await j(await post('/api/admin/energy/config', { clearToken: true, appId: '' }));
+  const kEpay = await j(await req('/api/admin/energy/config'));
+  check(kEpay.protocolMode === 'auto' && kEpay.effectiveProtocol === 'epay' &&
+        kEpay.ready === true && kEpay.missingCredentials.length === 0,
+    '只留商户号 + 密钥 → 自动切易支付，不用手动改协议');
+  check(/自动使用易支付兼容/.test(kEpay.fourCredentialsHint),
+    '状态直说自动使用易支付兼容');
+  check(kEpay.outReady === false,
+    '转出只有原生支持：自动易支付模式下 outReady=false（如实说明）');
+
+  // ⑤ 强制手动仍能覆盖自动
+  await j(await post('/api/admin/energy/config', { protocol: 'native', appId: APP_ID, token: TOKEN }));
+  const kForced = await j(await req('/api/admin/energy/config'));
+  check(kForced.protocolMode === 'native' && kForced.effectiveProtocol === 'native' &&
+        /已手动固定为原生接口/.test(kForced.fourCredentialsHint),
+    '高级里手动固定协议仍可覆盖自动判定');
+
+  // ⑥ 主区四个框 + 高级折叠的静态断言
+  const uiK = read('src/app/legacy/admin.ts');
+  const fourIdx = uiK.indexOf('id="sNlFourCredentials"');
+  const advIdx = uiK.indexOf('id="sNlAdvanced"');
+  const hintIdx = uiK.indexOf('id="sNlPayModeHint"');
+  check(fourIdx > 0 && advIdx > fourIdx && hintIdx < fourIdx,
+    '主区顺序：状态条 → 四个凭据框 → 高级折叠');
+  const fourSeg = uiK.slice(fourIdx, advIdx);
+  check(['sNlPayEpayPid', 'sNlPayEpayKey', 'sNlPayAppId', 'sNlPayToken']
+    .every((id) => fourSeg.includes('id="' + id + '"')),
+    '主区恰好就是详情里圈出的四个凭据框（商户号/密钥/应用编号/令牌）');
+  check(/① 商户号/.test(fourSeg) && /② 密钥/.test(fourSeg) &&
+        /③ 应用编号/.test(fourSeg) && /④ 令牌/.test(fourSeg),
+    '四个框按详情顺序编号并标注来源，直接对应着粘');
+  check(/<details id="sNlAdvanced"/.test(uiK) &&
+        /<summary[^>]*>高级设置/.test(uiK) &&
+        uiK.slice(advIdx).includes('id="sNlPayProtocol"'),
+    '协议/端点/汇率/回调/套餐全部收进默认折叠的高级设置');
+  check(/value="auto">自动/.test(uiK) &&
+        /value="native"/.test(uiK) && /value="epay"/.test(uiK),
+    '高级里的协议下拉默认「自动」，仍保留两个手动选项');
+  check(/只填这四个/.test(read('docs-src/energy.md')) &&
+        /Only four fields|only four/i.test(read('docs-src/en/energy.md')),
+    '中英文档同步「只填四个」口径');
+
+  // 恢复：给 F 段一个干净的原生配置
+  await j(await post('/api/admin/energy/config', {
+    protocol: 'auto', appId: APP_ID, token: TOKEN, epayPid: EPAY_PID,
+    clearEpayKey: true, enabled: true,
+  }));
 }
 
 /* ---------------- F. 静态断言 / 反向对照 ---------------- */

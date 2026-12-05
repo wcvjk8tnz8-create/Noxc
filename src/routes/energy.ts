@@ -431,6 +431,8 @@ admin.get('/config', async (c) => {
             SUM(CASE WHEN kind = 'out' AND status = 'completed' THEN amount ELSE 0 END) AS energyOut
      FROM nodeloc_energy_orders`
   ).first().catch(() => ({}));
+  const nativeReadyHint = (c: any) => !!c.appId && !!c.token;
+  const epayPidHint = (c: any) => !!c.epayPid && !!c.epayKey;
   // 应用详情里两套凭据同时给出，用户最容易困惑「商户号和密钥到底要不要填」。
   // 这里直接按当前协议算出：哪些会读、哪些被忽略、还缺哪几项。
   const missingCredentials: string[] = [];
@@ -443,14 +445,16 @@ admin.get('/config', async (c) => {
   }
   const credentialHint = cfg.protocol === 'epay'
     ? (missingCredentials.length
-        ? `易支付还缺：${missingCredentials.map((k) => k === 'epayPid' ? '商户号 pid' : '密钥（去 NodeLoc 应用详情点「显示」或「复制」拿明文，粘到下面的密钥框）').join('、')}`
-        : '易支付凭据齐全（商户号 + 密钥都已保存）')
+        ? `易支付还缺：${missingCredentials.map((k) => k === 'epayPid' ? '商户号' : '密钥（应用详情点「显示」或「复制」拿明文）').join('、')}`
+        : '商户号 + 密钥已齐，勾「启用收银台」即可')
     : (missingCredentials.length
         ? `原生还缺：${missingCredentials.map((k) => k === 'appId' ? '应用编号 pay_' : '令牌 tk_').join('、')}`
-        : '原生凭据齐全（pay_ 编号 + tk_ 令牌都已保存）');
+        : '应用编号 + 令牌已齐，勾「启用收银台」即可');
 
   return ok(c, {
     protocol: cfg.protocol,
+    protocolMode: cfg.protocolMode,
+    effectiveProtocol: cfg.protocol,
     signType: cfg.signType,
     epayEndpoint: cfg.epayEndpoint,
     enabled: cfg.enabled,
@@ -460,6 +464,26 @@ admin.get('/config', async (c) => {
       : ['epayPid', 'epayKey', 'platformPublicKey', 'epayEndpoint', 'signType'],
     missingCredentials,
     credentialHint,
+    // 四个凭据的「填了/没填」状态，前端主区四个框直接用
+    fourCredentials: {
+      epayPid: !!cfg.epayPid,
+      epayKey: !!cfg.epayKey,
+      appId: !!cfg.appId,
+      token: !!cfg.token,
+    },
+    fourCredentialsHint: cfg.protocolMode === 'auto'
+      ? (nativeReadyHint(cfg)
+          ? '已填 pay_ 编号 + tk_ 令牌 → 自动使用原生接口（另一组填了也不用管）'
+          : (epayPidHint(cfg)
+              ? '已填商户号 + 密钥 → 自动使用易支付兼容'
+              : '四个框至少填齐一组凭据，其余参数已配好默认值'))
+      : `已手动固定为${cfg.protocol === 'epay' ? '易支付兼容' : '原生接口'}`,
+    advancedDefaults: {
+      epayEndpoint: cfg.epayEndpoint,
+      signType: cfg.signType,
+      energyPerMoney: cfg.energyPerMoney,
+      pointsPer100: cfg.pointsPer100,
+    },
     outEnabled: cfg.outEnabled,
     appId: cfg.appId,
     epayPid: cfg.epayPid,
@@ -535,7 +559,8 @@ admin.post('/config', async (c) => {
   };
   if (b.enabled !== undefined) await set('nl_pay_enabled', b.enabled ? '1' : '0');
   if (b.outEnabled !== undefined) await set('nl_pay_out_enabled', b.outEnabled ? '1' : '0');
-  if (b.protocol !== undefined) await set('nl_pay_protocol', b.protocol === 'epay' ? 'epay' : 'native');
+  if (b.protocol !== undefined) await set('nl_pay_protocol',
+    b.protocol === 'epay' ? 'epay' : b.protocol === 'native' ? 'native' : 'auto');
   if (b.signType !== undefined) await set('nl_pay_sign_type', b.signType === 'RSA' ? 'RSA' : 'MD5');
   if (b.epayEndpoint !== undefined) await set('nl_pay_epay_endpoint',
     ['create', 'submit', 'mapi'].includes(String(b.epayEndpoint)) ? String(b.epayEndpoint) : 'create');
@@ -577,7 +602,7 @@ admin.post('/config', async (c) => {
   invalidateSettings();
   const cfg = await nlPayConfig(c.env, c.req.url);
   await audit(c, u?.id, 'admin.energy.config', 'site',
-    `protocol=${cfg.protocol}/${cfg.signType} enabled=${cfg.enabled ? 1 : 0} out=${cfg.outEnabled ? 1 : 0} ` +
+    `protocol=${cfg.protocolMode}→${cfg.protocol}/${cfg.signType} enabled=${cfg.enabled ? 1 : 0} out=${cfg.outEnabled ? 1 : 0} ` +
     `app=${cfg.appId || '(空)'} token=${cfg.token ? '已配置' : '未配置'} ` +
     `pid=${cfg.epayPid || '(空)'} key=${cfg.epayKey ? '已配置' : '未配置'}`);
   const stillMissing = cfg.protocol === 'epay'

@@ -745,87 +745,90 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
                 <b>只在这里填，不用环境变量、不用 Worker Secret、保存即生效</b>；令牌只回掩码，绝不进公开配置。
               </div>
               <div id="sNlPayModeHint" class="hint" style="margin:0 0 8px;padding:8px 10px;border-radius:12px"></div>
-              <div class="grid2">
-                <div><span class="dim">接入协议</span><select id="sNlPayProtocol">
-                  <option value="native">原生接口（新建应用拿到 pay_ / tk_）</option>
-                  <option value="epay">易支付兼容（页面「怎么接入」那套）</option>
-                </select></div>
-                <div id="sNlSignTypeCell"><span class="dim">易支付签名方式</span><select id="sNlPaySignType">
-                  <option value="MD5">MD5（页面默认，参数排序后拼密钥）</option>
-                  <option value="RSA">RSA · SHA256WithRSA（V2）</option>
-                </select></div>
+              <div class="hint" style="margin:0 0 10px">
+                <b>只填这四个</b> —— 对应 NodeLoc「应用详情」里的
+                <b>商户号 / 密钥 / 应用编号 / 原生接口令牌</b>。
+                填齐 <span class="mono">pay_</span> + <span class="mono">tk_</span> 就自动走原生（推荐，支持积分→能量转出）；
+                只填商户号 + 密钥就自动走易支付；<b>四个都填也不会冲突</b>。
+                协议、端点、汇率、回调、套餐等都已配好默认值，收在下面「高级设置」里，一般不用动。
               </div>
-              <div id="sNlEpayEndpointRow" class="grid2" style="margin-top:8px">
-                <div><span class="dim">易支付下单端点（应用详情给了哪个就选哪个）</span><select id="sNlPayEpayEndpoint">
-                  <option value="create">V2 服务器下单 /payment/api/pay/create（code:0 · pay_info）</option>
-                  <option value="submit">应用详情「易支付地址」/payment/api/submit.php（浏览器跳转）</option>
-                  <option value="mapi">旧版服务器下单 /payment/api/mapi.php（code:1 · payurl）</option>
-                </select></div>
-                <div><span class="dim">查单接口</span><input type="text" value="/payment/api/pay/query（统一用 out_trade_no）" disabled></div>
+              <div class="grid2" id="sNlFourCredentials">
+                <div><span class="dim">① 商户号（详情「商户号」）</span><input id="sNlPayEpayPid" type="text" autocomplete="off" placeholder="例如 61"></div>
+                <div><span class="dim">② 密钥（详情点「显示 / 复制」）</span><input id="sNlPayEpayKey" type="password" autocomplete="new-password" placeholder="留空 = 不修改已保存的密钥"></div>
+                <div><span class="dim">③ 应用编号（详情「应用编号」pay_）</span><input id="sNlPayAppId" type="text" autocomplete="off" placeholder="pay_..."></div>
+                <div><span class="dim">④ 令牌（详情「原生接口令牌」tk_）</span><input id="sNlPayToken" type="password" autocomplete="new-password" placeholder="留空 = 不修改已保存的令牌"></div>
               </div>
-              <div class="hint" style="margin:8px 0">
-                <b>官方流程</b>：在能量星球点「新建应用」，填名称与<b>一个</b>回调地址，
-                提交后<b>等管理员审核通过</b>。应用<b>已通过</b>后打开「详情」，
-                <b>两套凭据是同时摆在那里的</b>（没有「选协议」这一步）：商户号 + 密钥 +
-                易支付地址 + 汇率，以及应用编号 <span class="mono">pay_</span> + 原生接口令牌。
-                按后台这里选的协议取用对应那一组即可，另一组留空不影响。
-                <br>详情里的那一个「回调地址」按协议建议填：
-                <b>原生</b> → <span class="mono" id="sNlSetupCbHint">/api/energy/callback</span>（浏览器回跳）；
-                <b>易支付</b> → <span class="mono">/api/energy/notify</span>（服务端异步通知）。
-                <b>已经登记成 /api/energy/callback 也不用回去改</b>：本站两个端点都兼容易支付异步通知，
-                带 <span class="mono">trade_status</span> 的会回纯文本 <span class="mono">success</span>，
-                浏览器回跳则 302 回页面。<span class="mono">return_url</span> 是下单时传的参数，不用预先登记。
-                <br><b>两套都能用，别混填</b>：原生用 <span class="mono">pay_</span> 编号 +
-                <span class="mono">tk_</span> 令牌（令牌只在生成时显示一次，别随手点「重新生成」，
-                换发后旧令牌立即失效，HMAC-SHA256）；易支付用<b>商户号 pid + 详情里那串密钥</b>
-                （MD5 旧版 / RSA V2）。汇率详情里直接写着，例如
-                <span class="mono">1 CNY = 100 能量</span> 就在下面填 100。
-                <br>易支付端点按详情给的选：详情「易支付地址」是
-                <span class="mono">submit.php</span> 就选浏览器跳转；「怎么接入」里的
-                <span class="mono">pay/create</span> 是 V2 服务器下单
-                （<span class="mono">code:0</span>、收银页在 <span class="mono">pay_info</span>）；
-                查单状态 <span class="mono">1 已付 / 2 已退款 / 0 其他</span>。
-                <br><b>money 是应用所设币种的金额</b>，不是固定「元」；汇率决定一个币种单位折多少能量，
-                在应用的<b>编辑页面</b>查看和更新，下面「1 个币种单位 = N 能量」要与之完全一致。
-                「积分 → 能量」转出只有原生接口支持，仍要填 pay_ / tk_。
-              </div>
-              <div id="sNlNativeGroup" class="grid2">
-                <div><span class="dim">支付应用编号 Payment ID</span><input id="sNlPayAppId" type="text" autocomplete="off" placeholder="pay_..."></div>
-                <div><span class="dim">原生接口令牌 Token（留空不修改）</span><input id="sNlPayToken" type="password" autocomplete="new-password" placeholder="tk_..."></div>
-              </div>
-              <div id="sNlEpayGroup" class="grid2" style="margin-top:8px">
-                <div><span class="dim">易支付商户号 pid</span><input id="sNlPayEpayPid" type="text" autocomplete="off" placeholder="应用卡片上的商户号"></div>
-                <div><span class="dim">易支付密钥 / RSA 私钥 PEM（留空不修改）</span><input id="sNlPayEpayKey" type="password" autocomplete="new-password" placeholder="MD5 密钥 或 PEM 私钥"></div>
-                <div><span class="dim">平台公钥 PEM（RSA 验通知用）</span><input id="sNlPayPlatformPub" type="text" autocomplete="off" placeholder="-----BEGIN PUBLIC KEY-----"></div>
-                <div><span class="dim">1 个应用币种单位 = 多少能量（应用编辑页汇率）</span><input id="sNlPayEnergyPerMoney" type="number" min="1" placeholder="100"></div>
-              </div>
-              <div id="sNlEpayExtra">
-              <div style="margin:8px 0">
-                <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px"><input id="sNlPayClearEpayKey" type="checkbox"> 清除已保存的易支付密钥</label>
-              </div>
-              <div class="grid2">
-                <div><span class="dim">异步通知 notify_url（易支付；留空 = 自动生成）</span><input id="sNlPayNotifyUrl" type="text" autocomplete="off" placeholder="https://.../api/energy/notify"></div>
-              </div>
-              </div><!-- /sNlEpayExtra -->
-              <div style="margin:8px 0">
+              <div style="margin:10px 0">
                 <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px"><input id="sNlPayEnabled" type="checkbox"> 启用「能量 → 本站积分」收银台</label>
                 <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;margin-left:16px"><input id="sNlPayOutEnabled" type="checkbox"> 启用「积分 → NodeLoc 能量」转出</label>
-                <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;margin-left:16px"><input id="sNlPayClearToken" type="checkbox"> 清除已保存令牌</label>
               </div>
-              <div class="grid2">
-                <div><span class="dim">每 100 能量兑换积分数</span><input id="sNlPayPointsPer100" type="number" min="1" placeholder="100"></div>
-                <div><span class="dim">每 1 能量消耗积分数</span><input id="sNlPayOutPointsPerEnergy" type="number" min="1" placeholder="3"></div>
-                <div><span class="dim">转出单次最小能量</span><input id="sNlPayOutMin" type="number" min="1" placeholder="10"></div>
-                <div><span class="dim">转出单次最大能量</span><input id="sNlPayOutMax" type="number" min="1" placeholder="2000"></div>
-                <div><span class="dim">能量套餐（逗号分隔）</span><input id="sNlPayPackages" type="text" autocomplete="off" placeholder="100,500,1000"></div>
-                <div><span class="dim">回调地址（留空 = 自动用当前站点）</span><input id="sNlPayCallbackUrl" type="text" autocomplete="off" placeholder="https://..."></div>
-              </div>
-              <div class="hint" style="margin:8px 0">回调地址必须 <b>https</b> 且公网可达；收款的平台手续费与转出的转账手续费都由支付应用申请人承担，不从用户积分里扣。订单 30 分钟过期，服务端验签 + 主动查单后才入账。</div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-                <button class="btn primary" id="btnEnergySave" type="button">保存能量兑换配置</button>
+                <button class="btn primary" id="btnEnergySave" type="button">保存</button>
                 <button class="btn sm ghost" id="btnEnergyRefresh" type="button">刷新订单</button>
               </div>
               <div class="hint" id="energyHint" style="margin-top:8px">载入中…</div>
+
+              <details id="sNlAdvanced" style="margin:12px 0 10px;border:1px solid var(--zx-hair);border-radius:14px;padding:8px 12px">
+                <summary style="cursor:pointer;font-size:13px">高级设置（一般不用改 · 已配好默认值）</summary>
+                <div class="hint" style="margin:8px 0">
+                  <b>官方流程</b>：能量星球点「新建应用」→ 填<b>一个回调地址</b> → <b>等管理员审核通过</b> →
+                  打开「详情」同时拿到上面四个凭据。令牌只在生成时显示一次，<b>别随手点「重新生成」</b>，
+                  换发后旧令牌立即失效。密钥在详情里是掩码，需点「显示 / 复制」拿明文；
+                  密钥等同支付凭据，<b>不要贴进对话、工单或聊天</b>，只在站点设置填一次。
+                  <br>详情里那一个「回调地址」按协议建议：原生 →
+                  <span class="mono" id="sNlSetupCbHint">/api/energy/callback</span>；易支付 →
+                  <span class="mono">/api/energy/notify</span>。
+                  <b>已登记成 /api/energy/callback 也不用回去改</b>：两个端点都兼容易支付异步通知，
+                  带 <span class="mono">trade_status</span> 的回纯文本 <span class="mono">success</span>，
+                  浏览器回跳 302 回页面。<span class="mono">return_url</span> 是下单时传的参数，不用预先登记。
+                  <br>易支付端点按详情给的选：「易支付地址」是 <span class="mono">submit.php</span> 就选浏览器跳转；
+                  <span class="mono">pay/create</span> 是 V2 服务器下单（<span class="mono">code:0</span>、
+                  收银页在 <span class="mono">pay_info</span>）；查单状态
+                  <span class="mono">1 已付 / 2 已退款 / 0 其他</span>。
+                  <b>money 是应用所设币种的金额</b>，汇率决定一个币种单位折多少能量，
+                  在应用<b>编辑页</b>查看更新。转出只有原生接口支持，始终要 pay_ / tk_。
+                </div>
+                <div class="grid2">
+                  <div><span class="dim">接入协议（默认自动，按四个凭据判定）</span><select id="sNlPayProtocol">
+                    <option value="auto">自动（推荐 · 填哪组用哪组）</option>
+                    <option value="native">强制原生接口</option>
+                    <option value="epay">强制易支付兼容</option>
+                  </select></div>
+                  <div id="sNlSignTypeCell"><span class="dim">易支付签名方式</span><select id="sNlPaySignType">
+                    <option value="MD5">MD5（页面默认，参数排序后拼密钥）</option>
+                    <option value="RSA">RSA · SHA256WithRSA（V2）</option>
+                  </select></div>
+                </div>
+                <div id="sNlEpayEndpointRow" class="grid2" style="margin-top:8px">
+                  <div><span class="dim">易支付下单端点（详情给的地址）</span><select id="sNlPayEpayEndpoint">
+                    <option value="create">V2 服务器下单 /payment/api/pay/create（code:0 · pay_info）</option>
+                    <option value="submit">应用详情「易支付地址」/payment/api/submit.php（浏览器跳转）</option>
+                    <option value="mapi">旧版服务器下单 /payment/api/mapi.php（code:1 · payurl）</option>
+                  </select></div>
+                  <div><span class="dim">查单接口</span><input type="text" value="/payment/api/pay/query（统一用 out_trade_no）" disabled></div>
+                </div>
+                <div class="grid2" style="margin-top:8px">
+                  <div><span class="dim">1 个应用币种单位 = 多少能量（详情汇率）</span><input id="sNlPayEnergyPerMoney" type="number" min="1" placeholder="100"></div>
+                  <div><span class="dim">平台公钥 PEM（RSA 验通知用）</span><input id="sNlPayPlatformPub" type="text" autocomplete="off" placeholder="-----BEGIN PUBLIC KEY-----"></div>
+                </div>
+                <div id="sNlEpayExtra" style="margin-top:8px">
+                  <div><span class="dim">异步通知 notify_url（易支付；留空 = 自动生成）</span><input id="sNlPayNotifyUrl" type="text" autocomplete="off" placeholder="https://.../api/energy/notify"></div>
+                </div>
+                <div class="grid2" style="margin-top:8px">
+                  <div><span class="dim">每 100 能量兑换积分数</span><input id="sNlPayPointsPer100" type="number" min="1" placeholder="100"></div>
+                  <div><span class="dim">每 1 能量消耗积分数</span><input id="sNlPayOutPointsPerEnergy" type="number" min="1" placeholder="3"></div>
+                  <div><span class="dim">转出单次最小能量</span><input id="sNlPayOutMin" type="number" min="1" placeholder="10"></div>
+                  <div><span class="dim">转出单次最大能量</span><input id="sNlPayOutMax" type="number" min="1" placeholder="2000"></div>
+                  <div><span class="dim">能量套餐（逗号分隔）</span><input id="sNlPayPackages" type="text" autocomplete="off" placeholder="100,500,1000"></div>
+                  <div><span class="dim">回调地址（留空 = 自动用当前站点）</span><input id="sNlPayCallbackUrl" type="text" autocomplete="off" placeholder="https://..."></div>
+                </div>
+                <div style="margin:8px 0">
+                  <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px"><input id="sNlPayClearEpayKey" type="checkbox"> 清除已保存的易支付密钥</label>
+                  <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;margin-left:16px"><input id="sNlPayClearToken" type="checkbox"> 清除已保存令牌</label>
+                </div>
+                <div class="hint">回调地址必须 <b>https</b> 且公网可达；收款的平台手续费与转出的转账手续费都由支付应用申请人承担，不从用户积分里扣。订单 30 分钟过期，服务端验签 + 主动查单后才入账。</div>
+              </details>
+
               <div class="hint" style="margin:10px 0 8px;border-top:1px solid var(--zx-hair);padding-top:10px">
                 <b>最近 100 笔能量订单</b>：待支付订单可强制补查单；已入账订单可全额退款（能量原路退回、积分回滚）。
               </div>
@@ -1530,44 +1533,54 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
         } catch (e) { box.innerHTML = '<div class="hint">' + esc(e.message || '订单载入失败') + '</div>'; }
       }
       let lastEnergyCfg: any = null;
-      /** 应用详情同时给两套凭据，这里把「当前协议读哪一组、哪一组填了也不生效、
-       *  还缺什么」直接摆在卡片顶部，切换协议时实时更新，不改动任何已填的值。 */
+      /** 主区只有四个凭据框：永远可填、永不灰显。状态条按「填了哪一组」直说会走哪套协议；
+       *  只有高级里的易支付专属参数才随协议灰显，避免用户以为四个框有哪个不能填。 */
       function syncNlPayMode() {
         const a = lastEnergyCfg;
-        const protocol = (document.getElementById('sNlPayProtocol') as HTMLSelectElement | null)?.value || 'native';
-        const epay = protocol === 'epay';
+        const mode = (document.getElementById('sNlPayProtocol') as HTMLSelectElement | null)?.value || 'auto';
         const hint = document.getElementById('sNlPayModeHint');
         if (hint && a) {
-          const missing: string[] = epay
-            ? [a.epayPid ? '' : '商户号 pid', a.epayKeySet ? '' : '密钥'].filter(Boolean) as string[]
-            : [a.appId ? '' : '应用编号 pay_', a.tokenSet ? '' : '令牌 tk_'].filter(Boolean) as string[];
-          const badge = missing.length ? 'warn' : 'ok';
-          const headline = epay
-            ? '<b>当前：易支付兼容</b> → 收款只读 <b>商户号 pid + 密钥</b>；'
-            : '<b>当前：原生接口</b> → 收款只读 <b>pay_ 编号 + tk_ 令牌</b>；';
-          const ignored = epay
-            ? '上面 <span class="mono">pay_</span> / <span class="mono">tk_</span> 收款时不读（但「积分→能量」转出仍要用），填了不影响。'
-            : '下面<b>商户号、密钥、易支付地址、端点、签名方式这一组填了也不会被读取</b>，'
-              + '留空或像截图那样已经填了 <span class="mono">61</span> 都没关系。'
-              + '密钥在 NodeLoc 详情里是掩码，<b>只有切到易支付才需要点「显示」或「复制」拿明文</b>粘进密钥框。';
+          const four = a.fourCredentials || {};
+          const nativeOk = !!four.appId && !!four.token;
+          const epayOk = !!four.epayPid && !!four.epayKey;
+          const effective = mode === 'epay' ? 'epay' : mode === 'native' ? 'native'
+            : (nativeOk ? 'native' : (epayOk ? 'epay' : 'native'));
+          const missing: string[] = effective === 'epay'
+            ? [four.epayPid ? '' : '商户号', four.epayKey ? '' : '密钥'].filter(Boolean) as string[]
+            : [four.appId ? '' : '应用编号 pay_', four.token ? '' : '令牌 tk_'].filter(Boolean) as string[];
+          const headline = mode === 'auto'
+            ? '<b>自动模式</b>：四个框里填齐哪一组就用哪一组 —— '
+            : '<b>手动固定</b>：' + (mode === 'epay' ? '易支付兼容' : '原生接口') + '，只读对应那一组 —— ';
+          const which = effective === 'epay'
+            ? '收款读 <b>① 商户号 + ② 密钥</b>；③④ 收款时不读（但积分→能量转出仍要用）。'
+            : '收款读 <b>③ 应用编号 + ④ 令牌</b>；①② 填了也没关系，不会被读取。';
           const tail = missing.length
-            ? '<br><span class="badge ' + badge + '">还缺</span> ' + esc(missing.join('、')) +
-              (epay && !a.epayKeySet ? ' —— 去 NodeLoc「应用详情」点「显示」，复制后粘到下面「易支付密钥」框，别勾「清除」。' : '')
-            : '<br><span class="badge ok">凭据齐全</span> 勾「启用 能量→本站积分」保存即可收款。';
-          hint.innerHTML = headline + ignored + tail;
+            ? '<br><span class="badge warn">还缺</span> ' + esc(missing.join('、')) +
+              (effective === 'epay' && !four.epayKey
+                ? ' —— 去 NodeLoc「应用详情」点密钥那行的「显示 / 复制」，粘到 ② 密钥框。'
+                : '') +
+              '<br>其余参数已配好默认值，不用动「高级设置」。'
+            : '<br><span class="badge ok">凭据齐全</span> 勾「启用收银台」→ 保存即可收款。' +
+              (nativeOk && epayOk ? ' 四个都填了，按原生优先。' : '');
+          hint.innerHTML = headline + which + tail +
+            '<br><span class="dim">' + esc(a.fourCredentialsHint || '') + '</span>';
         }
+        // 高级里只有易支付专属项随协议变化；主区四个框始终 active
+        const epayActive = (() => {
+          if (mode === 'epay') return true;
+          if (mode === 'native') return false;
+          const four = a?.fourCredentials || {};
+          return !(four.appId && four.token) && !!(four.epayPid && four.epayKey);
+        })();
         const setGroup = (id: string, active: boolean) => {
           const el = document.getElementById(id);
           if (!el) return;
           el.style.opacity = active ? '1' : '0.42';
           el.setAttribute('data-nl-active', active ? '1' : '0');
         };
-        // 原生组永远可填：「积分→能量」转出只有原生接口支持，与收款选哪套无关
-        setGroup('sNlNativeGroup', true);
-        setGroup('sNlEpayGroup', epay);
-        setGroup('sNlEpayExtra', epay);
-        setGroup('sNlEpayEndpointRow', epay);
-        setGroup('sNlSignTypeCell', epay);
+        setGroup('sNlEpayEndpointRow', epayActive);
+        setGroup('sNlSignTypeCell', epayActive);
+        setGroup('sNlEpayExtra', epayActive);
       }
 
       async function loadEnergyConfig() {
@@ -1575,7 +1588,7 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
           const a = await api.get('/api/admin/energy/config');
           lastEnergyCfg = a;
           const $sel = (id) => document.getElementById(id) as HTMLSelectElement | null;
-          if ($sel('sNlPayProtocol')) $sel('sNlPayProtocol').value = a.protocol || 'native';
+          if ($sel('sNlPayProtocol')) $sel('sNlPayProtocol').value = a.protocolMode || 'auto';
           if ($sel('sNlPaySignType')) $sel('sNlPaySignType').value = a.signType || 'MD5';
           if ($sel('sNlPayEpayEndpoint')) $sel('sNlPayEpayEndpoint').value = a.epayEndpoint || 'create';
           if ($sel('sNlPayProtocol')) $sel('sNlPayProtocol').onchange = syncNlPayMode;

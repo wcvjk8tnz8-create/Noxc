@@ -18,6 +18,28 @@ The owner configures the Payment ID and token once in **Site Settings → NodeLo
 Energy Exchange**. No environment variables, no Worker Secrets, effective on save.
 The site never asks for your NodeLoc password or personal token.
 
+## Only four fields
+
+The main section of **Site Settings → NodeLoc Energy Exchange** has **only four
+inputs**, matching the four items shown in the app details:
+
+| Main field | App details | How |
+|---|---|---|
+| ① Merchant id | Merchant id `61` | Copy directly |
+| ② Key | Key (masked) | Click "Show / Copy" for the plaintext; **never paste it into a chat or ticket** |
+| ③ App id | App id `pay_…` | Use the copy icon |
+| ④ Token | Native token `tk_` | Shown only once at generation; do not click "Regenerate" |
+
+**No protocol selection needed**: filling ③④ selects Native automatically
+(recommended — it is the only protocol that supports points → energy); filling
+only ①② selects EPay-compatible; **filling all four is fine** and Native wins.
+Protocol, sign type, order endpoint, exchange rate, callback URLs, packages and
+ratios all have working defaults and live behind the collapsed "Advanced
+settings" section. Leaving an input blank keeps the already-saved value; the
+panel only ever returns a mask.
+
+Tick "Enable energy → points cashier" and save.
+
 ## Owner setup
 
 Open `https://www.nodeloc.com/payment/applications`. If it says
