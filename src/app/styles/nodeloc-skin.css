@@ -1,31 +1,24 @@
 /* ══════════════════════════════════════════════════════════════════════
-   Noxc · freedns-skin.css —— 形态层（最后加载）
+   Noxc · nodeloc-skin.css —— Material 3 形态层（最后加载）
    ──────────────────────────────────────────────────────────────────────
-   当前目标：参照 github.com/freedns-my/freedns 的默认「界面 2.0」
-   （index.php + inc/views-ui2.php + assets/theme-modern2.css）重排结构与组件语言。
-   旧 NodeLoc 3.0 全圆角收口、效果层、动效暂停、移动端收口四段保留，
-   由末尾「10 · freedns 2.0 结构层」覆盖几何与排版。
+   文件名沿用历史（便于回滚），内容已是 2026-12-05 定版的 Material 3 组件层：
+   1–9 段保留 NodeLoc 3.0 全圆角 / 两段式查询 / 动效开关 / 移动端收口，
+   第 10 段给既有 DOM 换上 M3 材质：tonal elevation、state layer、
+   filled / tonal / outlined 控件、tonal 导航选中态、chips 与等宽代码块。
 
-   freedns 2.0 的可确认形态（源码实读）：
-     · 全宽 sticky 顶栏：品牌在左、右对齐的胶囊导航、手机汉堡
-     · 居中的内容卡片 wrap（28px 大圆角 + 1px 描边），控制台是左 rail + 右 wrap
-     · 首页是文档式分节：hero 节点 SVG + 两个 CTA → h1 站点名 → 提示框 →
-       h2 公告 / 后缀表 / 状态表 / 有序步骤 / 文档 / 联系 → hr + small 页脚
-     · h1 2rem/400、h2 1.375rem/400、正文 system-ui 1rem/1.5rem
-     · 表格 12px 圆角 + 1px 描边、表头浅底、行 hover；正文链接下划线
-     · 按钮 40px 高胶囊 20px；输入框 56px 高、4px 小圆角；msg 左侧 5px 粗边
+   主题色由 design-system.css 独占：白天蓝 + 浅蓝、夜间蓝 + 黑。
+   参考 hidns / dnshe 官网的蓝色科技感、pill 徽章、开发者向卡片网格与
+   等宽 API 片段 —— **仅作参考**，不复制任何结构、类名或源码；首页仍是
+   原本的 rv-head / yn-hero-grid / yn-panel 骨架（freedns 那版已整体回滚）。
 
-   ── 铁律：颜色保持现在的 ──────────────────────────────────────────────
-   本文件**不定义任何色值**：background / color / border-color 一律引用
-   design-system.css 既有的 --zx-* 令牌（或历史别名），明/暗主题自动跟随。
-   回归脚本会扫描本文件，出现 #hex / rgb() / hsl() 字面量或重定义
-   --zx-* 颜色变量即判失败。只改：圆角、间距、字体族、字重、字距、
-   布局、动效开关。圆角阶梯本身定义在 design-system.css（唯一视觉源）。
+   ── 铁律：形态层不定义任何色值 ────────────────────────────────────────
+   background / color / border-color 一律引用 design-system.css 的 --md-*
+   或 --zx-* 令牌，明/暗主题自动跟随。回归脚本会扫描本文件，出现颜色
+   字面量或重定义 --zx-* 颜色变量即判失败。只改：圆角、间距、字体、
+   布局、交互状态与动效开关。
 
    架构仍是 5 层，不新增第 6 层：
      shell.css / captcha.css / oauth.css / design-system.css / 本文件
-   几何在源头（前两层）已把 0 圆角清成 var(--nl-r-sm)，本文件只做统一
-   收口与 NodeLoc 3.0 的组件形状，不再跨层用 !important 互相压。
    ══════════════════════════════════════════════════════════════════════ */
 
 :root,
@@ -943,294 +936,195 @@ html body .rv-bd-head, html body .rv-bd-row {
   }
 }
 
+
 /* ══════════════════════════════════════════════════════════════════════
-   10 · freedns 2.0 结构层（形态层最后一段，删掉即可整体回滚）
+   10 · Material 3 组件层（蓝黑双主题 / 2026-12-05 定版）
    ──────────────────────────────────────────────────────────────────────
-   源码依据：freedns-my/freedns 的 index.php（首页分节与两张表）、
-   inc/views-ui2.php（ui2_topbar / ui2_hero / ui2_console_rail）、
-   assets/theme-modern2.css（sticky 顶栏 / 58rem wrap / 28px 卡片 /
-   12px 表格 / 20px 胶囊按钮 / 4px 输入框 / 下划线链接）。
-   本段零颜色字面量、零过渡动画（沿用 8.5 默认暂停），只改几何与排版。
+   参考 hidns（邀请制免费域名，开发者向简洁排版）与 dnshe（全宽 hero、
+   pill 徽章、后缀卡片网格、API First 等宽代码段）的视觉气质，**仅作参考**：
+   不搬它们的 DOM、类名或源码，只把 M3 材质语言套到本站既有 DOM 上。
+
+   M3 三件事：
+     · tonal elevation：卡片按 --md-elev-1 / 2 / 3 色阶分层，不用投影
+     · state layer：hover 8% / focus·selected 16% 叠在控件自身底色上
+     · shape + type：full-round 按钮、12–28px 卡片、等宽 uppercase 小标
+
+   本段零颜色字面量，只引用 --md-* / --zx-* 令牌；data-motion="paused"
+   时由 8.6 段统一归零，不新增任何循环动画。
    ══════════════════════════════════════════════════════════════════════ */
 
-/* 10.1 · 字体与正文密度：freedns 是 system-ui 常规字重，不是超粗展示体 */
-html body {
-  font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC",
-    "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", Roboto,
-    "Helvetica Neue", Arial, sans-serif !important;
-  letter-spacing: .01em !important;
+/* ── 10.1 Tonal elevation：卡片 / 面板 / 横幅按 M3 surface container 分层 ── */
+html body .card,
+html body .pane,
+html body .stat-card,
+html body .quick,
+html body .yn-panel,
+html body .yn-step,
+html body .rv-col,
+html body .modal-card,
+html body .modal .box,
+html body .tablewrap,
+html body .showcase-card {
+  background-color: var(--md-elev-1) !important;
+  border: 1px solid var(--md-outline-variant) !important;
+  box-shadow: none !important;
 }
-html body .fd-wrap { max-width: 928px !important; margin: 24px auto 56px !important;
-  font-size: 16px !important; line-height: 24px !important;
-  padding: 32px 40px 40px !important; background: var(--zx-paper) !important;
-  border: 1px solid var(--zx-hair) !important; border-radius: 28px !important;
-  box-shadow: none !important; }
-
-/* 10.2 · 全宽 sticky 顶栏（freedns .ui2-top）：品牌左、胶囊导航右、手机汉堡 */
-html body .fd-top { position: sticky !important; top: 0 !important; z-index: 30 !important;
-  width: 100% !important; min-height: 64px !important; margin: 0 !important;
-  padding: 8px 16px !important; border-radius: 0 !important;
-  border-bottom: 1px solid var(--zx-hair) !important;
-  background: var(--zx-paper) !important; box-shadow: none !important; }
-html body .fd-top-in { box-sizing: border-box !important; max-width: 1280px !important;
-  min-height: 64px !important; margin: 0 auto !important; padding: 0 8px !important;
-  display: flex !important; align-items: center !important; gap: 8px !important; }
-html body .fd-brand { display: inline-flex !important; align-items: center !important;
-  gap: 12px !important; font-size: 22px !important; line-height: 28px !important;
-  font-weight: 500 !important; letter-spacing: 0 !important; text-decoration: none !important;
-  color: var(--zx-ink) !important; padding: 4px 8px 4px 0 !important; }
-html body .fd-brand img { width: 32px !important; height: 32px !important;
-  object-fit: contain !important; border-radius: 8px !important; }
-html body .fd-brand i { display: none !important; }
-html body .fd-nav { flex: 1 1 auto !important; display: flex !important;
-  flex-wrap: wrap !important; justify-content: flex-end !important;
-  align-items: center !important; gap: 0 !important; }
-html body .fd-nav a { display: inline-flex !important; align-items: center !important;
-  min-height: 40px !important; box-sizing: border-box !important; padding: 0 10px !important;
-  border-radius: 20px !important; font-size: 14px !important; line-height: 20px !important;
-  font-weight: 500 !important; text-decoration: none !important; color: var(--zx-body) !important; }
-html body .fd-nav a:hover { background: var(--zx-blue-a8) !important; color: var(--zx-ink) !important; }
-html body .fd-burger { display: none !important; width: 48px !important; height: 48px !important;
-  margin: 0 0 0 auto !important; border-radius: 50% !important;
-  border: 1px solid var(--zx-hair) !important; background: var(--zx-paper) !important;
-  color: var(--zx-ink) !important; font-size: 18px !important; }
-
-/* 10.3 · 标题层级：h1 2rem/400，h2 1.375rem/400，正文链接下划线 */
-html body .fd-h1 { margin: 0 0 4px !important; font-size: 32px !important;
-  line-height: 40px !important; font-weight: 400 !important; letter-spacing: 0 !important;
-  color: var(--zx-ink) !important; }
-html body .fd-h1 a { color: var(--zx-ink) !important; text-decoration: none !important; }
-html body .fd-sub { margin: 0 0 8px !important; color: var(--zx-muted) !important;
-  font-size: 14px !important; }
-html body .fd-h2 { margin: 32px 0 8px !important; font-size: 22px !important;
-  line-height: 28px !important; font-weight: 400 !important; letter-spacing: 0 !important;
-  text-transform: none !important; color: var(--zx-ink) !important; }
-html body .fd-h3 { margin: 24px 0 4px !important; font-size: 16px !important;
-  line-height: 24px !important; font-weight: 500 !important; }
-html body .fd-wrap p { margin: 6px 0 !important; }
-html body .fd-wrap p a,
-html body .fd-wrap li a,
-html body .fd-wrap td a { text-decoration: underline !important;
-  text-decoration-thickness: 1px !important; text-underline-offset: 3px !important; }
-html body .fd-small { font-size: 12px !important; line-height: 16px !important;
-  color: var(--zx-muted) !important; }
-html body .fd-hr { border: 0 !important; border-top: 1px solid var(--zx-hair) !important;
-  margin: 24px 0 !important; }
-
-/* 10.4 · hero 节点图 + 两个 CTA（静态 SVG，无动画：沿用默认暂停） */
-html body .fd-hero { margin: 0 0 24px !important; padding: 16px 24px 24px !important;
-  background: var(--zx-blue-soft) !important; border: 1px solid var(--zx-hair) !important;
-  border-radius: 28px !important; }
-html body .fd-hero-svg { display: block !important; width: 100% !important;
-  height: auto !important; max-height: 192px !important; }
-html body .fd-hero-svg .w { fill: none !important; stroke: var(--zx-muted) !important;
-  stroke-width: 2 !important; opacity: .3 !important; }
-html body .fd-hero-svg .p { display: none !important; }
-html body .fd-hero-svg .n { fill: var(--zx-paper) !important;
-  stroke: var(--zx-blue) !important; stroke-width: 2 !important; }
-html body .fd-hero-svg .root { fill: var(--zx-blue) !important; }
-html body .fd-hero-svg .rt { fill: var(--zx-paper) !important;
-  font-size: 11px !important; letter-spacing: 0 !important; }
-html body .fd-hero-svg .e { fill: var(--zx-blue) !important; }
-html body .fd-hero-svg text { fill: var(--zx-body) !important;
-  font: 500 13px ui-monospace, Menlo, Consolas, monospace !important; }
-html body .fd-cta { display: flex !important; flex-wrap: wrap !important; gap: 8px !important;
-  margin: 16px 0 0 !important; }
-/* 查询卡收进 hero：保留 yn-panel 契约与柔光晕修复，只换几何 */
-html body .fd-hero .yn-panel { margin-top: 16px !important; padding: 20px !important;
-  background: var(--zx-paper) !important; border: 1px solid var(--zx-hair) !important;
-  border-radius: 20px !important; box-shadow: none !important; }
-html body .fd-hero .yn-panel-foot { margin: 8px 0 0 !important; }
-
-/* 10.5 · 提示条：freedns .msg（左侧 5px 粗边 + 圆形图标位） */
-html body .fd-msg { position: relative !important; margin: 16px 0 !important;
-  padding: 16px 16px 16px 56px !important; border: 1px solid var(--zx-hair) !important;
-  border-left: 5px solid var(--zx-blue) !important; border-radius: 12px !important;
-  background: var(--zx-blue-soft) !important; }
-html body .fd-msg::before { content: "" !important; position: absolute !important;
-  left: 16px !important; top: 16px !important; width: 24px !important;
-  height: 24px !important; border-radius: 50% !important;
-  background: var(--zx-blue) !important; }
-html body .fd-notice { border: 1px solid var(--zx-ink) !important;
-  border-radius: 0 !important; padding: .5em .8em !important;
-  margin: 0 0 1.1em 0 !important; line-height: 1.55 !important; }
-
-/* 10.6 · 表格：12px 圆角、表头浅底、行 hover、单元格 12/16 */
-html body .fd-table,
-html body .fd-zone-table { width: 100% !important; max-width: 100% !important;
-  margin: 16px 0 !important; border: 1px solid var(--zx-hair) !important;
-  border-radius: 12px !important; border-collapse: collapse !important;
-  font-size: 14px !important; line-height: 20px !important; }
-html body .fd-table th, html body .fd-table td,
-html body .fd-zone-table th, html body .fd-zone-table td {
-  padding: 12px 16px !important; border-bottom: 1px solid var(--zx-hair) !important;
-  text-align: left !important; vertical-align: top !important; }
-html body .fd-table th, html body .fd-zone-table .fd-zone-head {
-  background: var(--zx-blue-soft) !important; color: var(--zx-muted) !important;
-  font-weight: 500 !important; white-space: nowrap !important; }
-html body .fd-table tr:last-child td { border-bottom: 0 !important; }
-html body .fd-table tr:hover td { background: var(--zx-blue-a8) !important; }
-html body .fd-zone-row { display: grid !important;
-  grid-template-columns: minmax(0, 1.4fr) minmax(0, .7fr) minmax(0, .8fr) minmax(0, .8fr) !important;
-  padding: 12px 16px !important; border-bottom: 1px solid var(--zx-hair) !important;
-  font-size: 14px !important; line-height: 20px !important; }
-html body .fd-zone-row:last-child { border-bottom: 0 !important; }
-html body .fd-zone-row.is-paused { opacity: .55 !important; }
-html body .fd-zone-head { display: grid !important;
-  grid-template-columns: minmax(0, 1.4fr) minmax(0, .7fr) minmax(0, .8fr) minmax(0, .8fr) !important; }
-html body .fd-zone-head > span { padding: 0 !important; }
-
-/* 10.7 · 控件：40px 胶囊按钮 / 56px 4px 输入框 / 小圆角 code */
-html body .btn, html body button:not(.fd-burger):not(.yn-sample):not(.root-opt),
-html body input[type="submit"], html body .rv-pill, html body .btn.sm,
-html body a.fd-filled, html body a.fd-tonal {
-  min-height: 40px !important; box-sizing: border-box !important;
-  padding: 0 24px !important; border-radius: 20px !important;
-  font-size: 14px !important; line-height: 20px !important;
-  font-weight: 500 !important; text-decoration: none !important; }
-html body a.fd-tonal { border: 1px solid var(--zx-hair) !important;
-  background: var(--zx-blue-soft) !important; color: var(--zx-ink) !important; }
-html body a.fd-filled { background: var(--zx-blue) !important;
-  color: var(--zx-paper) !important; }
-html body input[type="text"], html body input[type="password"],
-html body input[type="email"], html body input[type="search"],
-html body input[type="number"], html body input[type="url"],
-html body select, html body textarea {
-  min-height: 56px !important; box-sizing: border-box !important;
-  padding: 15px 16px !important; border: 1px solid var(--zx-hair) !important;
-  border-radius: 4px !important; background: transparent !important;
-  font: inherit !important; font-size: 14px !important; }
-html body textarea { min-height: 120px !important; }
-html body code, html body .fd-wrap code { padding: 2px 6px !important;
-  background: var(--zx-blue-soft) !important; border-radius: 4px !important;
-  font-size: .875em !important; }
-html body .rv-term, html body pre { border-radius: 12px !important;
-  background: var(--zx-blue-soft) !important; padding: 16px !important; }
-
-/* 10.8 · 卡片 / 侧栏 rail / 控制台内容卡（沿用 freedns 的 28px wrap 语言） */
-html body .card, html body .pane, html body .stat-card, html body .quick,
-html body .modal-card, html body .tablewrap, html body .alert, html body .notice,
-html body .chip, html body .tag, html body .nk-tag, html body .yn-step,
-html body .zx-fact, html body .showcase-card { border-radius: 12px !important; }
-html body .main { background: var(--zx-paper) !important;
-  border: 1px solid var(--zx-hair) !important; border-radius: 28px !important;
-  padding: 28px 36px 36px !important; box-shadow: none !important; }
-html body .sidebar { border-radius: 0 !important; border-right: 1px solid var(--zx-hair) !important; }
-html body .side-group { border-radius: 12px !important; }
-html body .side-item { min-height: 48px !important; border-radius: 28px !important; }
-html body .topbar { position: sticky !important; top: 0 !important; z-index: 30 !important;
-  border-radius: 0 !important; border-bottom: 1px solid var(--zx-hair) !important;
-  box-shadow: none !important; min-height: 64px !important; }
-
-/* 10.9 · 步骤 / 后缀 chips / 页脚（freedns 是 hr + small，不是多列营销页脚） */
-html body .fd-steps { padding-left: 24px !important; margin: 8px 0 16px !important; }
-html body .fd-steps li { margin: 6px 0 !important; }
-html body .fd-suffix-chips { display: flex !important; flex-wrap: wrap !important;
-  gap: 8px !important; margin: 16px 0 !important; }
-html body .fd-suffix-chips .nk-suf { padding: 8px 12px !important;
-  min-height: 40px !important; border-radius: 8px !important; }
-html body .fd-foot { max-width: 928px !important; margin: 0 auto 40px !important;
-  padding: 8px 10px !important; border-top: 1px solid var(--zx-hair) !important;
-  font-size: 12px !important; color: var(--zx-muted) !important; }
-
-/* 10.10 · 手机：汉堡接管导航、wrap 收成 16px 圆角、SVG 文字隐藏 */
-@media (max-width: 1280px) {
-  html body .fd-burger { display: block !important; }
-  html body .fd-nav { display: none !important; }
-  html body .fd-top.is-open .fd-nav { display: flex !important;
-    position: absolute !important; left: 8px !important; right: 8px !important;
-    top: calc(100% + 8px) !important; flex-direction: column !important;
-    align-items: stretch !important; padding: 8px !important;
-    background: var(--zx-paper) !important; border: 1px solid var(--zx-hair) !important;
-    border-radius: 28px !important; }
+html body .yn-panel,
+html body .modal-card,
+html body .site-announcement,
+html body .rv-frame {
+  background-color: var(--md-elev-2) !important;
 }
-@media (max-width: 720px) {
-  html body .fd-wrap, html body .main { width: calc(100% - 16px) !important;
-    margin: 8px auto 32px !important; padding: 20px 16px 28px !important;
-    border-radius: 16px !important; }
-  html body .fd-h1 { font-size: 28px !important; line-height: 36px !important; }
-  html body .fd-hero { padding: 12px 12px 16px !important; border-radius: 16px !important; }
-  html body .fd-hero-svg { max-height: 128px !important; }
-  html body .fd-hero-svg text { font-size: 10px !important; }
-  html body .fd-zone-row, html body .fd-zone-head {
-    grid-template-columns: minmax(0, 1.2fr) minmax(0, .8fr) !important; }
-  html body .fd-zone-row > :nth-child(3), html body .fd-zone-row > :nth-child(4),
-  html body .fd-zone-head > :nth-child(3), html body .fd-zone-head > :nth-child(4) {
-    display: none !important; }
+html[data-theme="dark"] body .card,
+html[data-theme="dark"] body .pane,
+html[data-theme="dark"] body .stat-card,
+html[data-theme="dark"] body .quick,
+html[data-theme="dark"] body .yn-panel,
+html[data-theme="dark"] body .yn-step,
+html[data-theme="dark"] body .rv-col,
+html[data-theme="dark"] body .modal-card,
+html[data-theme="dark"] body .modal .box,
+html[data-theme="dark"] body .tablewrap {
+  background-color: var(--md-elev-1) !important;
 }
-/* 10.11 · 后缀 chips 只留名称（后缀明细表才是数据主体） */
-html body .fd-suffix-chips .nk-suf > :not(.nk-suf-name) { display: none !important; }
-html body .fd-suffix-chips .nk-suf-name { font-size: 14px !important; }
-html body .fd-zone-open { font-size: 14px !important; }
-html body .side-toggle, html body .iconbtn, html body .yn-sample-arrow {
-  border-radius: 50% !important; }
-
-/* 10.11b · 状态表行：历史层 tbody tr 默认 opacity:0 等 JS 入场，
-   文档式首页没有入场脚本，表格必须直接可见且零动画。 */
-html body .fd-wrap .fd-table tbody tr {
-  opacity: 1 !important; transform: none !important;
-  animation: none !important; transition: none !important;
-}
-/* 暂停动效开关收回顶栏工具位，不再浮在内容卡右上角 */
-html body .fd-top .yn-motion-float {
-  position: static !important; margin: 0 0 0 8px !important;
-}
-@media (max-width: 1280px) {
-  html body .fd-top .yn-motion-float { margin-left: auto !important; }
-  html body .fd-top #fdBurger { margin-left: 0 !important; }
+html[data-theme="dark"] body .yn-panel,
+html[data-theme="dark"] body .site-announcement {
+  background-color: var(--md-elev-2) !important;
 }
 
-/* 10.11c · 状态表单元格：历史层把 th 压到 10px 浅灰，缩略图几乎不可读。
-   freedns 原版是 14px / 500 字重；这里只改字号与对比度，颜色仍用令牌。 */
-html body .fd-wrap .fd-table th,
-html body .fd-wrap .fd-table td {
-  font-size: 14px !important; line-height: 20px !important;
-  opacity: 1 !important; color: var(--zx-ink) !important;
+/* ── 10.2 Filled / Tonal / Outlined 控件与 state layer ──
+   .btn.primary 已是 M3 filled（蓝色底 + on-primary）；其余按钮按 tonal / outlined
+   处理，hover 叠 8%、focus / 选中叠 16%，不引入第二套色值。 */
+html body .btn:not(.primary):not(.rv-pill.ink),
+html body .rv-pill.line,
+html body .chip,
+html body .tag,
+html body .tab,
+html body .navlink,
+html body .side-item,
+html body .iconbtn,
+html body .root-picker-btn {
+  transition: background-color var(--md-dur-short) var(--md-ease-standard);
 }
-/* 表格单元格底色统一跟内容卡走，清掉历史层在暗色下给 td 的蓝底和
-   th/td 交界处的小三角伪元素；行 hover 仍用极淡墨色。 */
-html body .fd-wrap .fd-table td {
-  background: var(--zx-paper) !important; box-shadow: none !important;
+html body .btn:not(.primary):not(.rv-pill.ink):hover,
+html body .rv-pill.line:hover,
+html body .chip:hover,
+html body .tab:hover,
+html body .navlink:hover,
+html body .side-item:hover,
+html body .iconbtn:hover,
+html body .root-picker-btn:hover {
+  background-color: var(--md-state-hover) !important;
 }
-html body .fd-wrap .fd-table td::before,
-html body .fd-wrap .fd-table td::after {
-  content: none !important; display: none !important;
+html body .btn:focus-visible,
+html body .rv-pill:focus-visible,
+html body .chip:focus-visible,
+html body .tab:focus-visible,
+html body .navlink:focus-visible,
+html body .side-item:focus-visible,
+html body .iconbtn:focus-visible {
+  outline: 2px solid var(--md-primary);
+  outline-offset: 2px;
 }
-html body .fd-wrap .fd-table tr:hover td {
-  background: var(--zx-blue-a8) !important;
-}
-html body .fd-wrap .fd-table th {
-  font-weight: 500 !important; color: var(--zx-body) !important;
-  /* 历史层给 th 加了 sticky（长表格滚动表头），文档式首页会把它粘到顶栏下，
-     第一列看起来像空的。freedns 的状态表是普通表格，改回静态。 */
-  position: static !important; top: auto !important; z-index: auto !important;
+html body .btn:active,
+html body .rv-pill:active,
+html body .side-item:active {
+  background-color: var(--md-state-pressed) !important;
 }
 
-/* 10.12 · 覆盖历史层对查询输入 / 汉堡 / 卡片的高特异性遗留规则 */
-html body.page-home .yn-panel .rv-ask #qName {
-  min-height: 56px !important; border-radius: 4px !important;
-  padding: 15px 16px !important; font-size: 14px !important;
+/* ── 10.3 M3 tonal 导航选中态（active indicator 是胶囊底色，不是左侧竖条） ── */
+html body .side-item.on,
+html body .navlink.on,
+html body .tab.on,
+html body .tabs .tab.active,
+html body .side-item[aria-current="page"] {
+  background-color: var(--md-secondary-container) !important;
+  color: var(--md-on-secondary-container) !important;
 }
-html body .fd-top #fdBurger { display: none !important; }
-@media (max-width: 1280px) {
-  html body .fd-top #fdBurger { display: block !important; }
+
+/* ── 10.4 Outlined text field：聚焦 2px primary 描边，形状沿用既有胶囊契约 ──
+   注意：不在这里改 border-radius，首页输入条的拼接胶囊由第 1 段统一收口。 */
+html body input:not([type="checkbox"]):not([type="radio"]),
+html body select,
+html body textarea {
+  background-color: var(--md-surface-container-lowest) !important;
+  border: 1px solid var(--md-outline) !important;
+  color: var(--md-on-surface) !important;
 }
-html[data-motion="paused"] body .fd-wrap *,
-html[data-motion="paused"] body .fd-top * {
-  transition: none !important; animation: none !important;
-  scroll-behavior: auto !important;
+html body input:not([type="checkbox"]):not([type="radio"]):focus,
+html body select:focus,
+html body textarea:focus {
+  border: 2px solid var(--md-primary) !important;
+  outline: none !important;
+  box-shadow: none !important;
 }
-html body .main .card, html body .pane { border-radius: 12px !important; }
-/* CTA 按钮无条件零过渡：历史层给 <a> 留了 0.16s 颜色过渡，
-   freedns 结构段不引入任何动画，默认暂停态也必须实测为 0s。 */
-html body .page-root .fd-wrap a.fd-filled:not(.btn):not(.side-item):not(.nav),
-html body .page-root .fd-wrap a.fd-tonal:not(.btn):not(.side-item):not(.nav),
-html body .page-root .fd-top a.fd-filled:not(.btn):not(.side-item):not(.nav),
-html body .page-root .fd-wrap a:not(.btn):not(.side-item):not(.nav),
-html body .page-root .fd-top a:not(.btn):not(.side-item):not(.nav) {
-  transition: none !important;
-  transition-duration: 0s !important;
-  transition-property: none !important;
-  animation: none !important;
-  animation-duration: 0s !important;
+html body input::placeholder,
+html body textarea::placeholder {
+  color: var(--md-on-surface-variant);
+  opacity: .72;
+}
+
+/* ── 10.5 Chips / 徽章 / hero pill：参考 dnshe 官网的「Forever Free」标签，
+   但只换材质，不新增 DOM、不复制文案。 ── */
+html body .nk-badge,
+html body .nk-tag,
+html body .rv-hottest,
+html body .rv-bd-hot,
+html body .chip,
+html body .tag,
+html body .nk-badge-hot {
+  border-radius: var(--md-shape-full) !important;
+  font-family: var(--zx-mono);
+  font-size: 11px;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+html body.page-home .rv-eyebrow {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px !important;
+  background-color: var(--md-secondary-container) !important;
+  color: var(--md-on-secondary-container) !important;
+  border-radius: var(--md-shape-full) !important;
+  font-family: var(--zx-mono) !important;
+  text-transform: uppercase;
+}
+html body.page-home .rv-eyebrow span { color: inherit !important; opacity: .8; }
+
+/* ── 10.6 等宽代码段：参考 dnshe「API First」的开发者向片段质感 ── */
+html body code,
+html body pre,
+html body kbd,
+html body .rv-term,
+html body .mono {
+  background-color: var(--md-surface-container-high) !important;
+  color: var(--md-on-surface) !important;
+  border: 1px solid var(--md-outline-variant) !important;
+  border-radius: var(--md-shape-sm) !important;
+  font-family: var(--zx-mono);
+}
+
+/* ── 10.7 M3 排版尺度：标题收紧、section 小标等宽大写，不改字重契约 ── */
+html body .rv-title,
+html body .yn-title { letter-spacing: -.02em; }
+html body .rv-sec-no,
+html body .rv-eyebrow,
+html body .nk-label,
+html body .panel-label,
+html body .yn-panel-label {
+  font-family: var(--zx-mono);
+  text-transform: uppercase;
+  letter-spacing: .12em;
+}
+
+/* ── 10.8 圆形图标按钮按 M3 40 / 48dp 触控口径（移动端收口仍 ≥44px） ── */
+html body .side-toggle,
+html body .side-ico,
+html body .sa-close,
+html body .topbar .btn.ghost.icon {
+  width: 40px !important;
+  height: 40px !important;
+  min-width: 40px !important;
+  min-height: 40px !important;
 }

@@ -1,50 +1,89 @@
 /* ══════════════════════════════════════════════════════════════════════
    Noxc · design-system.css
    ──────────────────────────────────────────────────────────────────────
-   全站唯一视觉源。最后加载：定义令牌 + Zerexa 排版骨架 + 组件材质兜底。
+   全站唯一视觉源：定义颜色令牌 + Material 3 语义令牌 + 组件材质兜底。
 
    架构（4 层）：
      shell.css          唯一结构层（原 8 个样式文件按既有顺序合并，颜色令牌化）
      captcha.css        滑块验证（tdcap- 前缀，独立组件）
      oauth.css          NodeLoc 登录（td-oauth- 前缀，独立组件）
-     design-system.css  本文件：令牌 + Zerexa 视觉
+     design-system.css  本文件：颜色 + M3 语义 + 排版骨架
+     nodeloc-skin.css   形态层（M3 组件语言，最后加载；文件名沿用历史，勿改）
 
-   Zerexa Domains 真实口径（以 nic.fj.kg 实拍为准，2026-11-21 校正）：
-     · 超大「无衬线」超粗黑体标题（800/900），不是衬线；强调只灰一档
-     · 等宽 uppercase 小标、1px 发丝线、单屏留白、纯黑白灰零彩色
-     · 圆角白卡无阴影；墨黑胶囊按钮；顶栏纯白 + 底部发丝线
-   侧栏浮岛与胶囊顶栏的形状由 shell.css 决定，本文件不写几何。
+   主题口径（用户 2026-12-05 定版）：全面 Material 3，蓝 + 黑 / 浅蓝双主题。
+     · 白天：Primary Blue #0b57d0，页面底浅蓝 #f2f6ff，卡片纯白，深墨蓝字
+     · 夜间：Primary Blue #a8c7fa，纯黑底 #0b0d11 + 深蓝黑容器，浅蓝字
+     · M3 用 tonal elevation（surface container 色阶）做层次，不靠投影
+     · state layer 8% / 16%、full-round 按钮、outlined 输入框、tonal 导航选中态
+   形态层只引用本文件的 --md-* / --zx-* 令牌，不定义任何色值。
    ══════════════════════════════════════════════════════════════════════ */
 
 :root {
-  /* ── 面与墨：只取 logo 三色 ── */
-  --zx-paper: #ffffff;          /* 卡片 / 顶栏：纯白 */
-  --zx-paper-2: #f7f8fa;        /* 页面底：极淡灰（Zerexa 实拍） */
-  --zx-ink: #111318;
-  --zx-body: #4b5563;
-  --zx-muted: #8b94a3;
-  --zx-hair: rgba(17, 19, 24, .11);
-  --zx-hair-2: rgba(17, 19, 24, .06);
-  --zx-ink-a30: rgba(17, 19, 24, .30);
+  /* ── 面与墨：Material 3 亮色（蓝色 + 浅蓝） ── */
+  --zx-paper: #ffffff;          /* surface：卡片 / 顶栏纯白 */
+  --zx-paper-2: #f2f6ff;        /* surface container low：页面底浅蓝 */
+  --zx-ink: #0a1b33;            /* on surface：深墨蓝 */
+  --zx-body: #3c4a63;
+  --zx-muted: #6d7d99;
+  --zx-hair: rgba(10, 27, 51, .13);
+  --zx-hair-2: rgba(10, 27, 51, .07);
+  --zx-ink-a30: rgba(10, 27, 51, .30);
 
-  /* ── 强调色：Zerexa 真图是纯黑白灰，零彩色。
-        变量名保留（shell.css 有 600+ 处引用），值改成中性墨，
-        一行生效且不动任何几何。logo 图片资产仍保留自身蓝点。 ── */
-  --zx-blue: #111318;
-  --zx-blue-deep: #000000;
-  --zx-blue-soft: #f1f2f4;
-  --zx-blue-a8: rgba(17, 19, 24, .06);
-  --zx-blue-a16: rgba(17, 19, 24, .12);
-  --zx-blue-a30: rgba(17, 19, 24, .22);
+  /* ── 品牌蓝：M3 Primary Blue。变量名保留（shell.css 有 600+ 处引用） ── */
+  --zx-blue: #0b57d0;
+  --zx-blue-deep: #0842a0;
+  --zx-blue-soft: #d7e3ff;      /* primary container 浅蓝 */
+  --zx-blue-a8: rgba(11, 87, 208, .08);    /* state layer hover */
+  --zx-blue-a16: rgba(11, 87, 208, .16);   /* state layer focus / selected */
+  --zx-blue-a30: rgba(11, 87, 208, .24);
 
-  /* ── 功能语义色：不参与品牌色板，仅保可辨识 ── */
-  --zx-danger: #b4232c;
-  --zx-danger-a16: rgba(180, 35, 44, .16);
-  --zx-warn: #9a6700;
+  /* ── 功能语义色（M3 error / warning） ── */
+  --zx-danger: #ba1a1a;
+  --zx-danger-a16: rgba(186, 26, 26, .16);
+  --zx-warn: #8a5a00;
 
   /* ── 材质 ── */
   --zx-glass: var(--zx-paper);
   --zx-shadow: none;
+
+  /* ── Material 3 语义令牌：形态层只引用，不定义色值 ── */
+  --md-primary: var(--zx-blue);
+  --md-on-primary: #ffffff;
+  --md-primary-container: var(--zx-blue-soft);
+  --md-on-primary-container: #0a2a66;
+  --md-secondary-container: #dbeafe;
+  --md-on-secondary-container: #0a2a66;
+  --md-tertiary-container: #cfe4ff;
+  --md-on-tertiary-container: #082f5c;
+  --md-surface: var(--zx-paper);
+  --md-surface-container-lowest: #ffffff;
+  --md-surface-container-low: #f7faff;
+  --md-surface-container: #eef3ff;
+  --md-surface-container-high: #e6edfb;
+  --md-surface-container-highest: #dde7f7;
+  --md-on-surface: var(--zx-ink);
+  --md-on-surface-variant: var(--zx-body);
+  --md-outline: var(--zx-muted);
+  --md-outline-variant: var(--zx-hair);
+  --md-inverse-surface: #0b0d11;
+  --md-inverse-on-surface: #eef3ff;
+  --md-state-hover: var(--zx-blue-a8);
+  --md-state-focus: var(--zx-blue-a16);
+  --md-state-pressed: var(--zx-blue-a16);
+  --md-state-selected: var(--zx-blue-a16);
+  --md-elev-1: var(--md-surface-container-low);
+  --md-elev-2: var(--md-surface-container);
+  --md-elev-3: var(--md-surface-container-high);
+  --md-shape-xs: 8px;
+  --md-shape-sm: 12px;
+  --md-shape-md: 16px;
+  --md-shape-lg: 28px;
+  --md-shape-xl: 36px;
+  --md-shape-full: 999px;
+  --md-ease-standard: cubic-bezier(.2, 0, 0, 1);
+  --md-dur-short: 100ms;
+  --md-dur-medium: 200ms;
+  --md-dur-long: 300ms;
 
   /* ── NodeLoc 3.0 圆角阶梯：全站唯一几何源 ──
      所有层（含 shell.css 的 --radius / --rv-r 历史别名）都指向这一组。 */
@@ -139,33 +178,50 @@
 }
 
 html[data-theme="dark"] {
+  /* 夜间：蓝 + 黑 —— 纯黑底、深蓝黑容器、亮蓝 Primary */
   --zx-paper: #0b0d11;
-  --zx-paper-2: #141922;
-  --zx-ink: #f5f7fb;
-  --zx-body: #b6c0cf;
-  --zx-muted: #7c8798;
-  --zx-hair: rgba(226, 235, 250, .16);
-  --zx-hair-2: rgba(226, 235, 250, .085);
-  --zx-ink-a30: rgba(226, 235, 250, .30);
-  --zx-blue: #f5f7fb;
-  --zx-blue-deep: #ffffff;
-  --zx-blue-soft: #1c222c;
-  --zx-blue-a8: rgba(226, 235, 250, .08);
-  --zx-blue-a16: rgba(226, 235, 250, .16);
-  --zx-blue-a30: rgba(226, 235, 250, .22);
-  --zx-danger: #ff8089;
-  --zx-danger-a16: rgba(255, 128, 137, .16);
+  --zx-paper-2: #111827;
+  --zx-ink: #e6eeff;
+  --zx-body: #b3c2dc;
+  --zx-muted: #7d8ca8;
+  --zx-hair: rgba(214, 231, 255, .16);
+  --zx-hair-2: rgba(214, 231, 255, .085);
+  --zx-ink-a30: rgba(214, 231, 255, .30);
+  --zx-blue: #a8c7fa;
+  --zx-blue-deep: #d2e3ff;
+  --zx-blue-soft: #13294a;
+  --zx-blue-a8: rgba(168, 199, 250, .08);
+  --zx-blue-a16: rgba(168, 199, 250, .16);
+  --zx-blue-a30: rgba(168, 199, 250, .24);
+  --zx-danger: #ffb4ab;
+  --zx-danger-a16: rgba(255, 180, 171, .16);
   --zx-warn: #e0b46b;
-  --rv-card: #141922;
-  --lg-glass: #10151d;
-  --lg-glass-soft: #10151d;
-  --lg-active: rgba(226,235,250,.12);
-  --td-side: #141922;
-  --td-surface: #141922;
-  --primary: 217 91% 62%;
-  --ring: 217 91% 62%;
-  --info: 217 91% 62%;
-  --success: 217 91% 62%;
+  --rv-card: #111827;
+  --lg-glass: #0b0d11;
+  --lg-glass-soft: #111827;
+  --lg-active: var(--md-state-selected);
+  --td-side: #111827;
+  --td-surface: #111827;
+  --primary: 217 100% 82%;
+  --ring: 217 100% 82%;
+  --info: 217 100% 82%;
+  --success: 217 100% 82%;
+
+  /* M3 暗色语义覆盖 */
+  --md-on-primary: #06285e;
+  --md-primary-container: #13294a;
+  --md-on-primary-container: #d7e3ff;
+  --md-secondary-container: #16305a;
+  --md-on-secondary-container: #d7e3ff;
+  --md-tertiary-container: #0f2b4d;
+  --md-on-tertiary-container: #cfe4ff;
+  --md-surface-container-lowest: #080a0f;
+  --md-surface-container-low: #0e1420;
+  --md-surface-container: #111827;
+  --md-surface-container-high: #182338;
+  --md-surface-container-highest: #21304a;
+  --md-inverse-surface: #e6eeff;
+  --md-inverse-on-surface: #0b0d11;
 }
 
 /* ── 1. 毛玻璃：任何元素都不再模糊背景（侧栏 / 顶栏形状不动） ── */
@@ -232,15 +288,15 @@ html body .zx-search-btn,
 html body .rv-ask-btn,
 html body .home-top .btn.primary {
   background-image: none !important;
-  background-color: var(--zx-ink) !important;
-  border-color: var(--zx-ink) !important;
-  color: var(--zx-paper) !important;
+  background-color: var(--md-primary) !important;   /* M3 filled button */
+  border-color: var(--md-primary) !important;
+  color: var(--md-on-primary) !important;
   box-shadow: none !important;
 }
 html[data-theme="dark"] body .btn.primary,
 html[data-theme="dark"] body .rv-pill.ink {
-  background-color: var(--zx-ink) !important;
-  color: var(--zx-paper) !important;
+  background-color: var(--md-primary) !important;
+  color: var(--md-on-primary) !important;
 }
 html body .btn.primary:hover,
 html body .rv-pill.ink:hover {
@@ -436,34 +492,34 @@ html body .rv-ask-btn { min-height: 44px !important; }
   --lg-blur: none; --lg-blur-sm: none; --lg-th: transparent;
 }
 html:not([data-theme="dark"]) {
-  --lg-glass: #ffffff; --lg-glass-soft: #f7f8fa; --lg-paper: #f7f8fa;
-  --lg-ink: #111318; --lg-muted: #6b7280;
-  --lg-stroke: rgba(17,19,24,.10); --lg-input-line: rgba(17,19,24,.14);
-  --lg-shadow: 0 1px 3px rgba(17,19,24,.06); --lg-shadow-sm: 0 1px 2px rgba(17,19,24,.05);
-  --lg-active: rgba(17,19,24,.06);
-  --lg-green: #111318; --lg-green-deep: #000000; --lg-green-bright: #4b5563;
-  --lg-green-soft: rgba(17,19,24,.06); --lg-hair: rgba(17,19,24,.09);
-  --td-accent: #111318; --td-accent-soft: #f1f2f4; --td-ok: #111318;
-  --td-line: rgba(17,19,24,.10); --td-line-2: rgba(17,19,24,.06);
-  --td-side: #ffffff; --td-surface: #ffffff; --td-ink: #111318; --td-muted: #6b7280;
-  --td-shadow: 0 1px 3px rgba(17,19,24,.06);
-  --primary: 220 9% 8%; --ring: 220 9% 8%; --info: 220 9% 8%; --success: 220 9% 8%;
-  --c1: #111318; --blue: #111318; --blue2: #111318; --blue-soft: #f1f2f4;
-  --shadow: 0 1px 3px rgba(17,19,24,.06);
+  --lg-glass: var(--zx-paper); --lg-glass-soft: var(--md-elev-1); --lg-paper: var(--zx-paper-2);
+  --lg-ink: var(--zx-ink); --lg-muted: var(--zx-muted);
+  --lg-stroke: var(--zx-hair); --lg-input-line: var(--zx-hair);
+  --lg-shadow: none; --lg-shadow-sm: none;
+  --lg-active: var(--md-state-hover);
+  --lg-green: var(--zx-blue); --lg-green-deep: var(--zx-blue-deep); --lg-green-bright: var(--zx-body);
+  --lg-green-soft: var(--md-state-hover); --lg-hair: var(--zx-hair-2);
+  --td-accent: var(--zx-blue); --td-accent-soft: var(--md-primary-container); --td-ok: var(--zx-blue);
+  --td-line: var(--zx-hair); --td-line-2: var(--zx-hair-2);
+  --td-side: var(--zx-paper); --td-surface: var(--zx-paper); --td-ink: var(--zx-ink); --td-muted: var(--zx-muted);
+  --td-shadow: none;
+  --primary: 217 89% 43%; --ring: 217 89% 43%; --info: 217 89% 43%; --success: 217 89% 43%;
+  --c1: var(--zx-blue); --blue: var(--zx-blue); --blue2: var(--zx-blue); --blue-soft: var(--md-primary-container);
+  --shadow: none;
 }
 html[data-theme="dark"] {
-  --lg-glass: #15181e; --lg-glass-soft: #15181e; --lg-paper: #0e1014;
-  --lg-ink: #f5f7fb; --lg-muted: #98a2b3;
-  --lg-stroke: rgba(226,235,250,.14); --lg-input-line: rgba(226,235,250,.18);
-  --lg-hair: rgba(226,235,250,.10);
-  --lg-green: #f5f7fb; --lg-green-deep: #ffffff; --lg-green-bright: #c9d2df;
-  --lg-green-soft: rgba(226,235,250,.12);
-  --td-accent: #f5f7fb; --td-accent-soft: #1c222c; --td-ok: #f5f7fb;
-  --td-line: rgba(226,235,250,.12); --td-line-2: rgba(226,235,250,.07);
-  --td-side: #15181e; --td-surface: #15181e; --td-ink: #f5f7fb; --td-muted: #98a2b3;
-  --td-shadow: 0 1px 3px rgba(0,0,0,.4);
-  --primary: 220 9% 92%; --ring: 220 9% 92%; --info: 220 9% 92%; --success: 220 9% 92%;
-  --c1: #f5f7fb; --blue: #f5f7fb; --shadow: 0 1px 3px rgba(0,0,0,.4);
+  --lg-glass: var(--zx-paper); --lg-glass-soft: var(--md-elev-1); --lg-paper: var(--zx-paper-2);
+  --lg-ink: var(--zx-ink); --lg-muted: var(--zx-muted);
+  --lg-stroke: var(--zx-hair); --lg-input-line: var(--zx-hair);
+  --lg-hair: var(--zx-hair-2);
+  --lg-green: var(--zx-blue); --lg-green-deep: var(--zx-blue-deep); --lg-green-bright: var(--zx-body);
+  --lg-green-soft: var(--md-state-selected);
+  --td-accent: var(--zx-blue); --td-accent-soft: var(--md-primary-container); --td-ok: var(--zx-blue);
+  --td-line: var(--zx-hair); --td-line-2: var(--zx-hair-2);
+  --td-side: var(--zx-paper-2); --td-surface: var(--zx-paper-2); --td-ink: var(--zx-ink); --td-muted: var(--zx-muted);
+  --td-shadow: none;
+  --primary: 217 100% 82%; --ring: 217 100% 82%; --info: 217 100% 82%; --success: 217 100% 82%;
+  --c1: var(--zx-blue); --blue: var(--zx-blue); --shadow: none;
 }
 html body *, html body *::before, html body *::after {
   backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
@@ -476,16 +532,16 @@ html body .stat-card, html body .quick, html body .modal-card {
 
 /* 补齐被 html[data-theme="dark"] 青瓷绿段覆盖的材质令牌（同特异性、后加载胜出） */
 html[data-theme="dark"] {
-  --lg-glass-soft: #15181e; --lg-active: rgba(226,235,250,.12);
-  --lg-paper: #0e1014; --lg-ink: #f5f7fb; --lg-muted: #98a2b3;
-  --lg-hair: rgba(226,235,250,.10); --lg-input-line: rgba(226,235,250,.18);
-  --td-side: #15181e; --td-surface: #15181e; --td-ink: #f5f7fb; --td-muted: #98a2b3;
-  --td-shadow: 0 1px 3px rgba(0,0,0,.4); --bl-jade: #f5f7fb; --bl-cyan: #c9d2df;
-  --blue-soft: #1c222c;
+  --lg-glass-soft: var(--md-elev-1); --lg-active: var(--md-state-selected);
+  --lg-paper: var(--zx-paper-2); --lg-ink: var(--zx-ink); --lg-muted: var(--zx-muted);
+  --lg-hair: var(--zx-hair-2); --lg-input-line: var(--zx-hair);
+  --td-side: var(--zx-paper-2); --td-surface: var(--zx-paper-2); --td-ink: var(--zx-ink); --td-muted: var(--zx-muted);
+  --td-shadow: none; --bl-jade: var(--zx-blue); --bl-cyan: var(--zx-body);
+  --blue-soft: var(--md-primary-container);
 }
 html:not([data-theme="dark"]) {
-  --lg-glass-soft: #f7f8fa; --lg-active: rgba(17,19,24,.06);
-  --bl-jade: #111318; --bl-cyan: #4b5563; --blue-soft: #f1f2f4;
+  --lg-glass-soft: var(--md-elev-1); --lg-active: var(--md-state-hover);
+  --bl-jade: var(--zx-blue); --bl-cyan: var(--zx-body); --blue-soft: var(--md-primary-container);
 }
 
 /* ── 收口：历史层的彩色统计卡渐变 / 装饰底图一律不进 Zerexa 纸面 ──
@@ -561,7 +617,7 @@ html body.page-home .rv-stat b { font-size: 24px; font-weight: 800; }
 html body.page-home .rv-stat span { font-size: 12px; color: var(--zx-muted); letter-spacing: 0; text-transform: none; }
 
 /* ── 首页「已开通域名」展开：按根域名拆分 + 最热后缀 HOT ──────────────
-   纯黑白灰、发丝线、衬线数字感，与 Zerexa 骨架一致；不改侧栏 / 顶栏形状。 */
+   蓝黑主题、发丝线、衬线数字感，与 M3 骨架一致；不改侧栏 / 顶栏形状。 */
 html body.page-home .rv-stat-toggle {
   background: none; border: 0; padding: 0; margin: 0; cursor: pointer;
   font: inherit; color: inherit; text-align: left;
@@ -746,7 +802,7 @@ html body.page-home .rv-col-ico { color: var(--zx-ink) !important; }
   html body.page-home .rv-ask-ico { display: none; }
 }
 
-/* ── 装饰性图标徽记：历史层把绿色误映射成红/琥珀，真图是零彩色 ──
+/* ── 装饰性图标徽记：历史层把绿色误映射成红/琥珀，M3 蓝黑主题不再使用彩色图标 ──
    .sc-ico / .q-ico 只是统计卡与快捷入口的小图标底，不承担错误/警告语义，
    一律压成中性灰；--zx-danger / --zx-warn 仍留给真正的提示条。 */
 html body .sc-ico,
@@ -776,14 +832,14 @@ html body .modal-card .btn.sm { min-height: 44px; }
 /* ══════════════════════════════════════════════════════════════════════
    深色可读性收口（2026-11-21 实拍回归）
    ──────────────────────────────────────────────────────────────────────
-   根因：色板统一成纯黑白灰后，深色 --zx-blue-soft 是「深墨软背景」#1c222c，
+   根因：色板换成 M3 蓝黑后，深色 --zx-blue-soft 是「深蓝容器」，
    但 shell.css 里有 19 条历史规则把它当「文字色」用 —— 统计卡数字/标签、
    代码块高亮、步骤号、页脚、kbd、通知标签…… 在 #15181e 卡面上对比度
    只有 1.11:1，肉眼几乎全黑（实拍里「域名总数 / DNS 记录 / 我的积分 /
    待审核」只剩图标可见）。
 
    这里只收口「文字颜色」，不改变量值（该变量还被大量用作背景 / 边框），
-   也不动 shell.css 的任何几何。深浅两套都保持纯黑白灰。
+   也不动 shell.css 的任何几何。深浅两套都保持蓝黑主题。
    ══════════════════════════════════════════════════════════════════════ */
 
 /* 1. 数字 / 大标题 —— 最亮一档 */
@@ -864,7 +920,7 @@ html body .quick-row {
 /* 7. 站点公告条：后台「站点设置 → 站点公告」配置，全站每个页面都显示。
       专用 class，不复用 .notice（那是卡片样式，被多处 !important 压成白卡、
       white-space:nowrap 还会把长公告截断）。纯文档流，不 fixed、不 sticky，
-      因此不会压住 fixed 顶栏，也不给页面加 padding。零彩色，跟 Zerexa 一致。 */
+      因此不会压住 fixed 顶栏，也不给页面加 padding。沿用 M3 蓝黑令牌，不引入第二种品牌色。 */
 html body .site-announcement {
   display: flex !important;
   align-items: flex-start !important;
@@ -913,7 +969,7 @@ html body .site-announcement .sa-text {
 }
 
 /* ── 「暂停解析」迁移提示条（meoy.top → AnyNS）────────────────────────
-   与站点公告同一套纸白/墨黑语言，纯黑白灰、零 emoji、纯文本渲染。
+   与站点公告同一套蓝黑 M3 语言、零 emoji、纯文本渲染。
    只挂在 .main 顶部（控制台 / 域名详情），首页与公开落地页不显示。 */
 html body .dns-migration-notice {
   display: flex;

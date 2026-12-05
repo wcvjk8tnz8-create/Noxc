@@ -13,14 +13,14 @@
 /** 插到 <head> 里：自包含样式，深浅色自适应 */
 export const ANNOUNCEMENT_CSS = String.raw`<style>
 #siteAnnouncement{display:flex;align-items:flex-start;gap:10px;box-sizing:border-box;width:100%;
-  padding:10px clamp(20px,5vw,48px);background:#f7f8fa;border-bottom:1px solid rgba(17,19,24,.11);
-  color:#4b5563;font:500 13px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  padding:10px clamp(20px,5vw,48px);background:#f2f6ff;border-bottom:1px solid rgba(10,27,51,.11);
+  color:#3c4a63;font:500 13px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
   white-space:normal;overflow-wrap:anywhere;position:relative;z-index:2}
 #siteAnnouncement[hidden]{display:none!important}
-#siteAnnouncement .sa-dot{display:block;width:7px;height:7px;flex:0 0 7px;margin-top:.55em;border-radius:50%;background:#111318}
+#siteAnnouncement .sa-dot{display:block;width:7px;height:7px;flex:0 0 7px;margin-top:.55em;border-radius:50%;background:#0a1b33}
 #siteAnnouncement .sa-text{flex:1 1 auto;min-width:0}
-@media(prefers-color-scheme:dark){#siteAnnouncement{background:#141922;border-bottom-color:rgba(226,235,250,.16);color:#b6c0cf}
-  #siteAnnouncement .sa-dot{background:#f5f7fb}}
+@media(prefers-color-scheme:dark){#siteAnnouncement{background:#111827;border-bottom-color:rgba(214,231,255,.16);color:#b3c2dc}
+  #siteAnnouncement .sa-dot{background:#e6eeff}}
 @media(max-width:640px){#siteAnnouncement{padding:9px 20px;font-size:12.5px}}
 </style>`;
 

@@ -1175,15 +1175,4 @@ export const EXTRA_DICT: Record<string, string> = {
   '清除已保存的令牌': 'Clear the saved token',
   '留空也能用': 'Leaving it blank works too',
   '就这一个框，保存即生效': 'One field, effective on save',
-
-  /* freedns 2.0 首页：文档式分节新增的整句 / 短语（英文模式零中文残留） */
-  '接入文档': 'Integration docs',
-  '位注册用户': 'registered users',
-  '登录并提交申请': 'Sign in and submit the request',
-  '，按要求填写用途说明。': ', and fill in the intended use.',
-  '在控制台': 'in the console',
-  '查看有效期、续期与记录；': 'check expiry, renewal and records;',
-  '可随时查阅。': 'is always available.',
-  '举报页': 'report page',
-  '或': 'or',
 };

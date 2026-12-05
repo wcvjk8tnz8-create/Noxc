@@ -24,7 +24,7 @@ const check = (v: any, m: string) => (v ? ok.push(m) : bad.push(m));
 const read = (p: string) => fs.readFileSync(path.resolve(p), 'utf8');
 
 const shell = read('src/app/styles/shell.css');
-const skin = read('src/app/styles/freedns-skin.css');
+const skin = read('src/app/styles/nodeloc-skin.css');
 const design = read('src/app/styles/design-system.css');
 const main = read('src/app/main.tsx');
 const renderPy = read('scripts/mobile-render.py');
@@ -101,7 +101,7 @@ check(/html body \.modal-card, html body \.modal \.box[\s\S]{0,260}calc\(100vw -
 
 /* ── 8. 架构与颜色不变 ── */
 const imports = [...main.matchAll(/import '([^']+\.css)'/g)].map((m) => m[1]);
-check(imports.length === 5 && imports.at(-1) === './styles/freedns-skin.css'
+check(imports.length === 5 && imports.at(-1) === './styles/nodeloc-skin.css'
   && imports.indexOf('./styles/design-system.css') === 3,
   'CSS 仍是 5 层，形态层最后加载，可整段删除回滚');
 const skinCode = skin.replace(/\/\*[\s\S]*?\*\//g, '');
@@ -110,10 +110,11 @@ check(!/#[0-9a-fA-F]{3,8}\b/.test(skinCode) && !/\brgba?\(/.test(skinCode) && !/
 check(!/--zx-(paper|ink|blue|body|muted|hair|danger|warn)\s*:/.test(skinCode),
   '形态层不重定义 --zx-* 颜色令牌');
 const used = [...skin.matchAll(/var\(\s*(--[\w-]+)/g)].map((m) => m[1]);
-const unknown = [...new Set(used)].filter((v) => !/^--(zx-|rv-|td-|lg-|nl-|radius|mono|sans|yn-|safe-)/.test(v));
+const unknown = [...new Set(used)].filter((v) => !/^--(zx-|rv-|td-|lg-|nl-|md-|radius|mono|sans|yn-|safe-)/.test(v));
 check(unknown.length === 0, 'var() 引用的都是既有令牌' + (unknown.length ? '：' + unknown.join(',') : ''));
-check(/--zx-paper:\s*#ffffff/.test(design) && /--zx-blue:\s*#111318/.test(design),
-  'design-system.css 现行黑白灰色板未被改动');
+check(/--zx-paper:\s*#ffffff/.test(design) && /--zx-blue:\s*#0b57d0/.test(design)
+  && /--zx-paper-2:\s*#f2f6ff/.test(design),
+  'design-system.css 现行 M3 蓝 + 浅蓝色板（用户已授权换色）');
 
 /* ── 9. 浏览器回归与 CI / 文档 ── */
 check(/closest\('\.sidebar, \.user-menu, \.notif-panel, \.root-picker-menu, \.tablewrap'\)/.test(renderPy),

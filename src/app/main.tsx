@@ -9,14 +9,14 @@ import { mountEnergyDebtGate } from './lib/runtime';
    captcha.css        滑块验证（tdcap- 前缀，独立组件）
    oauth.css          NodeLoc 登录（td-oauth- 前缀，独立组件）
    design-system.css  唯一视觉源：令牌 + Zerexa 排版骨架
-   freedns-skin.css   形态层：NodeLoc 3.0 全圆角 / 等宽字 / 两段式查询 / 动效开关，最后加载
-                      （不定义颜色，明/暗主题仍由 design-system.css 决定）
+   nodeloc-skin.css   Material 3 形态层：全圆角 / M3 组件材质 / 动效开关，最后加载
+                      （不定义色值；蓝黑双主题由 design-system.css 独占）
    ────────────────────────────────────────────────────────────────────── */
 import './styles/shell.css';
 import './styles/captcha.css';
 import './styles/oauth.css';
 import './styles/design-system.css';
-import './styles/freedns-skin.css';
+import './styles/nodeloc-skin.css';
 
 /* ── 动效默认关闭 ───────────────────────────────────────────────────────
    社区反馈「网站太卡、动画效果太多」：上一轮只删了 Miku 切页过渡，历史层

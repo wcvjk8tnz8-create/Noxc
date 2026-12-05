@@ -4,34 +4,34 @@
  * 它们仍是自包含静态页：把这段 CSS 拼进 <head> 末尾即可，
  * 不用引入官网的 Vite 构建产物。英文统一 Redaction 35（Google Fonts 异步加载，
  * 失败时回退系统中文字体），变量覆盖 + 少量组件收口，
- * 保留原本「单屏 dnshe 式查询页」的骨架与 Zerexa 的衬线标题、等宽小标、细线。
+ * 保留原本「单屏 dnshe 式查询页」的骨架与 原本的衬线标题、等宽小标、细线。
  *
  * 与官网 src/app/styles/design-system.css 同一套令牌：
- *   冷白 #ffffff / 墨黑 #111318 / logo 蓝 #1667f2 / 节点点阵 / 圆头胶囊。
+ *   冷白 #ffffff / 墨黑 #0a1b33 / logo 蓝 #0b57d0 / 节点点阵 / 圆头胶囊。
  */
 export const reverieRootCss = String.raw`
 /* ── Noxc · Node (root domains) ───────────────────────────── */
 :root{
-  --paper:#ffffff;--paper2:#f7f9fc;--card:#ffffff;
-  --ink:#111318;--body:#49525f;--muted:#8b94a3;
-  --line:rgba(17,19,24,.13);--line2:rgba(17,19,24,.07);
-  --acc:#1667f2;--accSoft:#e8f0ff;--red:#d0464e;
+  --paper:#ffffff;--paper2:#f2f6ff;--card:#ffffff;
+  --ink:#0a1b33;--body:#3c4a63;--muted:#6d7d99;
+  --line:rgba(10,27,51,.13);--line2:rgba(10,27,51,.07);
+  --acc:#0b57d0;--accSoft:#d7e3ff;--red:#ba1a1a;
   --radius:18px;
   --serif:"Redaction 35","Noto Serif CJK SC","Songti SC","STSong",Georgia,"Times New Roman",serif;
   --sans:"Redaction 35",-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
   --mono:"Redaction 35",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
   --ease:cubic-bezier(.22,1,.36,1);--dur2:280ms;--dur3:420ms;
-  --rv-fern:#1667f2;--rv-ink:#111318;--rv-hair:rgba(17,19,24,.13);
-  --blue:#1667f2;--blueSoft:#e8f0ff;
+  --rv-fern:#0b57d0;--rv-ink:#0a1b33;--rv-hair:rgba(10,27,51,.13);
+  --blue:#0b57d0;--blueSoft:#d7e3ff;
 }
 @media(prefers-color-scheme:dark){
   :root{
-    --paper:#0b0d11;--paper2:#141922;--card:#141922;
-    --ink:#f5f7fb;--body:#b6c0cf;--muted:#7c8798;
-    --line:rgba(226,235,250,.16);--line2:rgba(226,235,250,.085);
-    --acc:#5b93ff;--accSoft:#16233c;--red:#f3979b;
-    --rv-fern:#5b93ff;--rv-ink:#f5f7fb;--rv-hair:rgba(226,235,250,.16);
-    --blue:#5b93ff;--blueSoft:#16233c;
+    --paper:#0b0d11;--paper2:#111827;--card:#111827;
+    --ink:#e6eeff;--body:#b3c2dc;--muted:#7d8ca8;
+    --line:rgba(214,231,255,.16);--line2:rgba(214,231,255,.085);
+    --acc:#a8c7fa;--accSoft:#13294a;--red:#ffb4ab;
+    --rv-fern:#a8c7fa;--rv-ink:#e6eeff;--rv-hair:rgba(214,231,255,.16);
+    --blue:#a8c7fa;--blueSoft:#13294a;
   }
 }
 /* 简约：任何元素都不再做毛玻璃模糊 */

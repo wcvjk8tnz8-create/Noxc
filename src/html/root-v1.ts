@@ -17,9 +17,9 @@ export const v1TopHtml = String.raw`<!doctype html>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Redaction+35:ital,wght@0,400;0,700;1,400&display=swap" media="print" onload="this.media='all'">
 <style>
 :root{
-  --paper:#ffffff;--paper2:#f7f9fc;--card:#fff;--ink:#111318;--body:#49525f;
-  --muted:#8b94a3;--line:rgba(17,19,24,.13);--line2:rgba(17,19,24,.07);--acc:#1667f2;--accSoft:#e8f0ff;
-  --blue:#1667f2;--red:#d0464e;--radius:18px;
+  --paper:#ffffff;--paper2:#f2f6ff;--card:#fff;--ink:#0a1b33;--body:#3c4a63;
+  --muted:#6d7d99;--line:rgba(10,27,51,.13);--line2:rgba(10,27,51,.07);--acc:#0b57d0;--accSoft:#d7e3ff;
+  --blue:#0b57d0;--red:#ba1a1a;--radius:18px;
   --serif:"Redaction 35","Noto Serif CJK SC","Songti SC","STSong",Georgia,"Times New Roman",serif;
   --sans:"Redaction 35",-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
   --mono:"Redaction 35",ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;
@@ -28,8 +28,8 @@ export const v1TopHtml = String.raw`<!doctype html>
 }
 @media(prefers-color-scheme:dark){
   :root{--paper:#101315;--paper2:#171b1e;--card:#171b1e;--ink:#f2f0e9;--body:#c8cdd2;
-    --muted:#858d94;--line:#2b3134;--line2:#3a4246;--acc:#5b93ff;--accSoft:#16233c;
-    --blue:#8ab4ff;--red:#f3979b}
+    --muted:#858d94;--line:#2b3134;--line2:#3a4246;--acc:#a8c7fa;--accSoft:#13294a;
+    --blue:#8ab4ff;--red:#ffb4ab}
 }
 *{box-sizing:border-box;margin:0;padding:0}
 html{-webkit-text-size-adjust:100%}
@@ -64,7 +64,7 @@ h1 em{font-style:italic;color:var(--acc)}
 .checker{
   width:min(100%,860px);margin-top:clamp(24px,3.4vh,40px);display:flex;align-items:stretch;
   background:var(--card);border:1px solid var(--line2);border-radius:var(--radius);overflow:hidden;
-  box-shadow:0 14px 44px rgba(17,19,24,.06);
+  box-shadow:0 14px 44px rgba(10,27,51,.06);
 }
 .checker .field{flex:1;min-width:0;display:flex;align-items:center;gap:10px;padding:0 22px}
 .field label{font-family:var(--mono);font-size:12px;letter-spacing:.1em;color:var(--muted);white-space:nowrap}
@@ -111,7 +111,7 @@ a,.lang button,.nav a,.legal a,.foot a,.checker button.check,.suffix select,.pil
              filter var(--dur2) var(--ease),opacity var(--dur1) var(--easeSoft);
 }
 .checker{transition:box-shadow var(--dur2) var(--ease),border-color var(--dur1) var(--easeSoft)}
-.checker:focus-within{border-color:var(--acc);box-shadow:0 18px 52px rgba(17,19,24,.10)}
+.checker:focus-within{border-color:var(--acc);box-shadow:0 18px 52px rgba(10,27,51,.10)}
 .checker button.check:hover{filter:brightness(1.10)}
 .checker button.check:active{filter:brightness(.94)}
 .lang button:hover{color:var(--ink)}
@@ -157,39 +157,39 @@ a,.lang button,.nav a,.legal a,.foot a,.checker button.check,.suffix select,.pil
 </style>
 <style id="td-liquid-glass">
 /* Noxc · Liquid Glass（根域名单屏页）
-   只换材质与绿色主题，保留 Zerexa 的衬线标题、等宽小标、细线与单屏布局 */
+   只换材质与绿色主题，保留 原本的衬线标题、等宽小标、细线与单屏布局 */
 :root{
   --lg-glass:linear-gradient(152deg,rgba(255,255,255,.78) 0%,rgba(255,255,255,.50) 58%,rgba(240,248,242,.46) 100%);
   --lg-soft:linear-gradient(152deg,rgba(255,255,255,.64),rgba(255,255,255,.36));
   --lg-stroke:rgba(255,255,255,.90);
   --lg-blur:blur(30px) saturate(180%);
-  --lg-sh:0 24px 60px rgba(17,19,24,.12),0 4px 14px rgba(17,19,24,.06),inset 0 1px 0 rgba(255,255,255,.9);
-  --lg-sh-sm:0 10px 26px rgba(17,19,24,.08),inset 0 1px 0 rgba(255,255,255,.8);
+  --lg-sh:0 24px 60px rgba(10,27,51,.12),0 4px 14px rgba(10,27,51,.06),inset 0 1px 0 rgba(255,255,255,.9);
+  --lg-sh-sm:0 10px 26px rgba(10,27,51,.08),inset 0 1px 0 rgba(255,255,255,.8);
   --lg-hair:rgba(27,36,48,.12);
 }
 @media(prefers-color-scheme:dark){
   :root{
-    --lg-glass:linear-gradient(152deg,rgba(17,19,24,.78),rgba(17,19,24,.60) 60%,rgba(17,19,24,.64));
-    --lg-soft:linear-gradient(152deg,rgba(17,19,24,.64),rgba(17,19,24,.42));
-    --lg-stroke:rgba(226,235,250,.16);
+    --lg-glass:linear-gradient(152deg,rgba(10,27,51,.78),rgba(10,27,51,.60) 60%,rgba(10,27,51,.64));
+    --lg-soft:linear-gradient(152deg,rgba(10,27,51,.64),rgba(10,27,51,.42));
+    --lg-stroke:rgba(214,231,255,.16);
     --lg-sh:0 24px 60px rgba(0,0,0,.48),0 4px 14px rgba(0,0,0,.30),inset 0 1px 0 rgba(255,255,255,.10);
     --lg-sh-sm:0 10px 26px rgba(0,0,0,.34),inset 0 1px 0 rgba(255,255,255,.08);
-    --lg-hair:rgba(226,235,250,.14);
+    --lg-hair:rgba(214,231,255,.14);
   }
 }
 body{
   background-image:
     radial-gradient(1000px 620px at 6% -12%,rgba(91,147,255,.30),transparent 64%),
-    radial-gradient(900px 620px at 102% 4%,rgba(226,235,250,.34),transparent 62%),
+    radial-gradient(900px 620px at 102% 4%,rgba(214,231,255,.34),transparent 62%),
     radial-gradient(1100px 780px at 76% 112%,rgba(91,147,255,.24),transparent 66%),
     linear-gradient(158deg,#fafcf8 0%,#f2f7f0 56%,#edf4ec 100%);
 }
 @media(prefers-color-scheme:dark){
   body{background-image:
     radial-gradient(1000px 620px at 6% -12%,rgba(27,36,48,.32),transparent 64%),
-    radial-gradient(900px 620px at 102% 4%,rgba(17,19,24,.30),transparent 62%),
-    radial-gradient(1100px 780px at 76% 112%,rgba(17,19,24,.26),transparent 66%),
-    linear-gradient(158deg,#111318 0%,#0c1410 56%,#0a120e 100%);}
+    radial-gradient(900px 620px at 102% 4%,rgba(10,27,51,.30),transparent 62%),
+    radial-gradient(1100px 780px at 76% 112%,rgba(10,27,51,.26),transparent 66%),
+    linear-gradient(158deg,#0a1b33 0%,#0c1410 56%,#0a120e 100%);}
 }
 .head,.foot{border-color:var(--lg-hair)}
 .lang,.pill{
