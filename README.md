@@ -2439,3 +2439,43 @@ App 专用接口 `/api/app/v1/*` 与浏览器授权登录保留兼容，不删�
   实测暂停态 `transitionDuration` 应为 `0s`。
 - **对照图没更新**：`scripts/nodeloc-skin-render.py` 输出 `material3_*.png` 到
   `/data/workspace/_preview/`；改色后要重跑，否则对比图仍是旧黑白灰。
+
+
+### Z.20 · D1 读取额度耗尽：临时暂停访问至 08:00（2026-12-05）
+
+**这是一次性闸门，不是永久停站。** 触发原因：Cloudflare D1 免费套餐的每日
+`rows read` 额度在 2026-12-05 晚用尽，继续放行只会让所有页面与接口持续报错。
+
+**为什么是 08:00**：D1 每日额度按 UTC 日重置，`UTC 00:00 = 北京时间 08:00`。
+截止时间硬编码为 `2026-12-06T00:00:00Z`（`MAINTENANCE_UNTIL_MS = 1796515200000`），
+到点额度重置、站点自动恢复。
+
+**真的会自动解除，不可能遗留**：
+- 判定只有 `Date.now() < MAINTENANCE_UNTIL_MS`，不写库、不写 KV、不依赖
+  定时任务或缓存失效。Worker 每次请求现算，08:00 起直接 `next()`。
+- 维护页带 `Cache-Control: no-store` 与 `Retry-After`，不会在浏览器里留旧页；
+  倒计时到 0 自动刷新，此时服务端已放行。
+- 响应头 `X-Noxc-Maintenance` 带截止时间，排查时一眼能看出是不是闸门。
+- 即使 08:00 之后**一个人都没来对话、什么都没删**，也只是多一次零开销的
+  时间比较，不会拦任何人。
+
+**零 D1 保证**：闸门是 `src/index.ts` 的**第一个** `app.use`，在 `bootstrap` /
+`/api/config` / 任何路由之前短路；暂停期内页面、接口、SPA 回落、文档站全部
+拦住，只有 ASSETS 直出的静态资源（本来就不打 D1）放行。整点 cron 的 AI
+批处理也在 `scheduled()` 里跳过 —— 否则它会查待审域名，等于继续打 D1。
+维护页完全自包含：内联 CSS + 内联倒计时 JS，不加载 SPA、不 fetch、不引外部资源。
+
+**铲除清单（2026-12-06 早上第一次对话时，第一件事就做，先于其它任何改动）**：
+1. `src/index.ts`：删 `maintenanceGate` 的 import、删 `app.use('*', maintenanceGate)`、
+   删 `scheduled()` 里的 `if (maintenanceActive()) return;`
+2. 删 `src/middleware/maintenance.ts`
+3. `.github/workflows/deploy.yml`：删「临时暂停访问闸门回归」步骤
+   （步骤带文件存在判断，漏删也不会让 CI 挂）
+4. 删 `scripts/maintenance-gate-regression.ts` 与本 Z.20
+
+**常见错误**：
+- 把截止时间写成相对时间（「10 小时后」）→ 每次部署都重新计时，会一直停。
+- 把闸门挂到 `bootstrap` 之后 → 暂停期仍在读配置，额度继续烧。
+- 维护页引 SPA 的 JS 或打 `/api/config` → 页面自己就把 D1 打爆了。
+- 靠定时任务或人工改数据库来「解除」→ 任务失败 / 忘了改就是永久停站。
+- 早上只删页面文案、不删挂载行 → 看起来恢复了，接口仍被 503。

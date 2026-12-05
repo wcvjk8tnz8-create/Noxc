@@ -196,6 +196,16 @@ jobs:
       - name: Material 3 风格皮肤回归（蓝黑主题 / M3 组件 / 全圆角）
         run: npx tsx scripts/nodeloc-skin-regression.ts
 
+      # 临时暂停访问闸门：D1 每日读取额度耗尽时的一次性短路。
+      # 到 2026-12-06 08:00 自动失效；早上铲除时删脚本即可，本步骤不会挂。
+      - name: 临时暂停访问闸门回归（D1 额度 / 08:00 自动解除 / 零 D1）
+        run: |
+          if [ -f scripts/maintenance-gate-regression.ts ]; then
+            npx tsx scripts/maintenance-gate-regression.ts
+          else
+            echo "闸门已铲除，跳过"
+          fi
+
       # 手机 / 平板适配：静态断言必跑（浏览器逐元素实拍在 mobile-render.py，
       # CI 无 Chromium 时自动跳过，本地有 Playwright 时出明暗实拍图）。
       - name: 移动端适配回归（顶栏 / 触控 / 断点 / 表格横滚）

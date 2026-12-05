@@ -25,6 +25,7 @@ import { Hono } from 'hono';
 import { requireAuth, requireAdmin } from './middleware/auth.js';
 import { bootstrap } from './middleware/bootstrap.js';
 import { energyDebtGuard } from './middleware/energyDebt.js';
+import { maintenanceGate, maintenanceActive } from './middleware/maintenance.js';
 import { ok, fail, defaultQuotaOf } from './lib/util.js';
 import { RECORD_TYPES, TTL_CHOICES, VERIFY_PRESETS, HOSTING_NS_PRESETS, TYPE_NAMES } from './lib/records.js';
 import authRoutes from './routes/auth.js';
@@ -55,6 +56,13 @@ import appAuthRoutes, { authorizePage } from './routes/appAuth.js';
 import { energyRoutes, energyAdminRoutes } from './routes/energy.js';
 
 const app = new Hono();
+
+/* 临时暂停访问闸门（D1 每日读取额度耗尽）：必须是**第一个** middleware，
+   在任何 bootstrap / 配置读取 / 路由之前短路，暂停期零 D1 查询。
+   到 2026-12-06 08:00（UTC 00:00，额度重置点）自动失效，零状态、无需清理。
+   ── 早上第一次对话时第一件事：删掉这一行、上面的 import、
+      scheduled() 里的 maintenanceActive 判断，再删 middleware/maintenance.ts。 */
+app.use('*', maintenanceGate);
 
 /**
  * 服务文档静态资源的取用：ASSETS 的 html_handling 会把
@@ -519,6 +527,9 @@ app.notFound((c) => fail(c, '页面不存在', 404));
 export default {
   fetch: (request: Request, env: any, ctx: any) => app.fetch(request, env, ctx),
   async scheduled(_controller: any, env: any, ctx: any) {
+    /* 暂停期内整点 cron 也跳过：AI 批处理会查待审域名 = 打 D1。
+       到 08:00 自动恢复，不需要改这里。 */
+    if (maintenanceActive()) return;
     ctx.waitUntil(runAiReviewBatch(env, 'cron'));
   },
 };
