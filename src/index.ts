@@ -10,6 +10,7 @@ import { emailRuleHint, emailRuleOf } from './lib/emailRule.js';
 import { DEFAULT_FOOTER_ICP_HTML } from './lib/footerIcp.js';
 import { DEFAULT_FOOTER_CONTACT_HTML } from './lib/footerContact.js';
 import { reservedLabelsOf } from './lib/reserved.js';
+import { reservedNlConfig } from './lib/reservedNl.js';
 import { publicStats, invalidatePublicStats } from './lib/publicStats.js';
 import { getConfigCache, setConfigCache, CONFIG_CACHE_CONTROL, invalidatePublicConfig } from './lib/configCache.js';
 import { pickSettings, invalidateSettings } from './lib/settingsCache.js';
@@ -233,12 +234,13 @@ async function buildConfigData(c: any) {
      开关各要读若干配置、公开统计要查两张表）。现在一次性并发发起，冷缓存时
      /api/config 的耗时从「若干次往返相加」压到「最慢的那一次」。
      各函数内部仍走 settingsCache，命中缓存时 0 次 D1，并发不会放大读取量。 */
-  const [effectiveRoots, ai, emailRule, reserved, captcha, nodeloc, github,
+  const [effectiveRoots, ai, emailRule, reserved, reservedNl, captcha, nodeloc, github,
     showcasePts, expiry, quota, stats] = await Promise.all([
     effectiveRootList(c.env).then((r) => r.map((x) => x.domain)),
     loadAiConfig(c.env).catch(() => null),
     emailRuleOf(c.env),
     reservedLabelsOf(c.env).then((r) => [...r]),
+    reservedNlConfig(c.env).catch(() => ({ enabled: false, defaultPrice: 100, prices: {} })),
     captchaEnabled(c.env),
     nodelocEnabled(c.env),
     githubEnabled(c.env),
@@ -255,6 +257,8 @@ async function buildConfigData(c: any) {
     rootDomains: effectiveRoots,
     // 系统保留名称：公开名单，注册页 / WHOIS 可即时提示；管理员仍可自建
     reservedLabels: reserved,
+    // 保留域名 NL 兑换：只下发价格表与开关，不下发任何支付凭据
+    reservedNl,
     // 注册滑块验证：前端据此决定是否渲染，后端注册接口用同一份判定
     captchaEnabled: captcha,
     // NodeLoc 第三方登录：只有后台开启且凭据齐备才显示按钮，不下发任何密钥

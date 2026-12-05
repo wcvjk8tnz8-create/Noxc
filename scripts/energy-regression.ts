@@ -12,6 +12,7 @@
  *      回调伪造签名、查单未完成、金额不符、重复回调/重复查单都不得重复加分
  *   D. 积分→能量：绑定校验、积分不足、转账成功扣分、失败自动回滚
  *   E. 管理端：订单列表、补查单、全额退款回滚积分
+ *   O. 保留域名 NL（NodeLoc 能量）兑换：自定义价格 → 下单 → 查单确认自动开通
  *   N. 欠能量闸门：付回前所有功能 API 403，付回确认后自动解锁
  *   M. 紧急止血 / 全站每日上限 / 管理员「全部退回」批量处理
  *   L. 管理员 ♾️ 真实余额（10^23）可兑换能量 + 用户自助退款闭环
@@ -32,6 +33,11 @@ import { md5Hex } from '../src/lib/md5.js';
 import { energyDebtGuard } from '../src/middleware/energyDebt.js';
 import { clearEnergyDebtCache, ENERGY_DEBT_CODE, ENERGY_DEBT_GATE_KEY } from '../src/lib/energyDebt.js';
 import { invalidateSettings } from '../src/lib/settingsCache.js';
+import subdomainRoutes from '../src/routes/subdomains.js';
+import {
+  parseReservedNlPrices, serializeReservedNlPrices,
+  reservedNlConfig, reservedNlPriceOf, RESERVED_NL_KEYS,
+} from '../src/lib/reservedNl.js';
 
 // Node 24 的 globalThis.crypto 是 WebCrypto；老版本兜底
 if (!globalThis.crypto?.subtle) (globalThis as any).crypto = webcrypto;
@@ -1414,6 +1420,188 @@ let firstOrder = '';
   // 收尾
   clearOut();
   mock.queryStatus = 'pending'; mock.queryRef = null; mock.queryAmount = null;
+  asUser({ id: 1, role: 'admin' });
+}
+
+/* ---------------- O. 「自定义用多少 NL 兑换保留域名」 ---------------- */
+{
+  const ROOT = 'noxc.uk';
+  (env as any).ROOT_DOMAIN = ROOT;
+  const resetNl = async (o: { enabled?: string; def?: string; prices?: string } = {}) => {
+    setSetting(RESERVED_NL_KEYS.enabled, o.enabled ?? '1');
+    setSetting(RESERVED_NL_KEYS.defaultPrice, o.def ?? '100');
+    setSetting(RESERVED_NL_KEYS.prices, o.prices ?? '');
+    invalidateSettings();
+  };
+  const subOf = (fqdn: string) => raw.prepare('SELECT * FROM subdomains WHERE fqdn=?').get(fqdn) as any;
+  const clearNlOrders = () => raw.prepare("DELETE FROM nodeloc_energy_orders WHERE kind='reserved'").run();
+  const clearNlDomains = () => raw.prepare("DELETE FROM subdomains WHERE note LIKE '%Noxc 保留域名兑换%' OR note LIKE '%NodeLoc 能量兑换保留域名%'").run();
+
+  // ① 定价解析：默认价 / 逐名覆盖 / 0 = 不开放 / 非法项丢弃
+  check(JSON.stringify(parseReservedNlPrices('www=500,mail=300,ai=0')) ===
+        JSON.stringify({ www: 500, mail: 300, ai: 0 }),
+    '逐名定价解析：名称=NL数，0 表示不开放');
+  check(JSON.stringify(parseReservedNlPrices('BAD..NAME=1,www=-5,mail=abc,x=99999999')) === '{}',
+    '非法名称 / 负数 / 非整数 / 超上限一律丢弃');
+  check(serializeReservedNlPrices({ www: 500, 'bad..': 2, ai: 0 }) === 'www=500,ai=0',
+    '存库前序列化去非法项、保留 0（显式关闭）');
+
+  asUser({ id: 1, role: 'admin' });
+  await j(await post('/api/admin/energy/config', {
+    enabled: true, appId: APP_ID, token: TOKEN, debtGate: true,
+  }));
+  await resetNl();
+  const cfgO = await reservedNlConfig(env);
+  check(cfgO.enabled === true && cfgO.defaultPrice === 100 && !cfgO.prices.www,
+    '后台三个配置读的是 settingsCache 同一份（默认 100 NL）');
+  const defPrice = await reservedNlPriceOf(env, 'www');
+  check(defPrice.enabled === true && defPrice.price === 100 && defPrice.source === 'default',
+    '未逐名定价时取默认价 100 NL');
+  await resetNl({ prices: 'www=500,mail=0' });
+  check((await reservedNlPriceOf(env, 'www')).price === 500 &&
+        (await reservedNlPriceOf(env, 'www')).source === 'custom',
+    '逐名定价覆盖默认价，并标明来源');
+  check((await reservedNlPriceOf(env, 'mail')).enabled === false,
+    '逐名设 0 = 该名称不开放兑换');
+  check((await reservedNlPriceOf(env, 'admin')).price === 100,
+    '未列出的名称回落默认价');
+  await resetNl({ enabled: '0' });
+  check((await reservedNlPriceOf(env, 'www')).enabled === false,
+    '总开关关闭时一律不可兑换（configEnabled=false）');
+  await resetNl({ prices: 'www=500,mail=0' });   // mail 显式设 0 = 不开放，贯穿 ②–⑤
+
+  // ② /check 给注册页回传同一个价格（真挂 subdomainRoutes）
+  const chkApp = new Hono();
+  chkApp.use('*', async (c, next) => { c.set('user', currentUser); await next(); });
+  chkApp.route('/api/subdomains', subdomainRoutes);
+  const chk = async (label: string) => await j(await chkApp.request(
+    `/api/subdomains/check?label=${encodeURIComponent(label)}&root=${ROOT}`, {}, env));
+  asUser({ id: 2, role: 'user' });
+  const chkReserved = await chk('www');
+  check(chkReserved.status === 'reserved' && chkReserved.available === false &&
+        chkReserved.nlReserve?.enabled === true && chkReserved.nlReserve?.price === 500,
+    '注册页 /check 对保留名回传「可用 500 NL 兑换」，与下单同口径');
+  const chkNormal = await chk('myblog');
+  check(chkNormal.nlReserve === null && chkNormal.status !== 'reserved',
+    '普通域名不带 NL 兑换信息，仍走积分申请');
+  const chkZero = await chk('mail');
+  check(chkZero.nlReserve?.enabled === false, '逐名设 0 的名称 /check 显示不可兑换');
+  asUser({ id: 1, role: 'admin' });
+  check((await chk('www')).available === true, '管理员仍可免费自建保留名，不弹兑换');
+  asUser({ id: 2, role: 'user' });
+
+  // ③ 下单前的各种拒绝
+  clearNlOrders(); clearNlDomains();
+  asUser(null);
+  check((await j(await post('/api/energy/reserved/redeem', { label: 'www' }))).success === false,
+    '未登录不能下单兑换');
+  asUser({ id: 2, role: 'user' });
+  check((await j(await post('/api/energy/reserved/redeem', { label: 'myblog' }))).success === false &&
+        /不是保留域名/.test(String((await j(await post('/api/energy/reserved/redeem', { label: 'myblog' }))).message)),
+    '普通域名不能用 NL 插队兑换');
+  check((await j(await post('/api/energy/reserved/redeem', { label: 'www', root: 'evil.com' }))).success === false,
+    '非本站根域名直接拒绝');
+  check((await j(await post('/api/energy/reserved/redeem', { label: 'mail' }))).success === false,
+    '逐名设 0 的保留名不开放兑换');
+  await resetNl({ enabled: '0', prices: 'www=500' });
+  check((await j(await post('/api/energy/reserved/redeem', { label: 'www' }))).success === false,
+    '总开关关闭时下单被拒');
+  await resetNl({ prices: 'www=500' });
+
+  // ④ 成功下单 + 幂等 + 订单锁定价格与目标域名
+  const order = await j(await post('/api/energy/reserved/redeem', { label: 'www' }));
+  check(order.success === true && order.amount === 500 && order.fqdn === `www.${ROOT}` &&
+        order.paymentUrl.includes('/payment/pay/') && order.priceSource === 'custom',
+    '下单：500 NL 兑换 www.<根域名>，返回官方收银台地址');
+  const oRow: any = orderOf(order.orderId);
+  check(oRow?.kind === 'reserved' && oRow?.target_fqdn === `www.${ROOT}` &&
+        oRow?.target_label === 'www' && Number(oRow.points) === 0 && oRow.status === 'pending',
+    '订单落库：kind=reserved、锁定目标域名、不发放积分、待支付');
+  check(!subOf(`www.${ROOT}`), '仅下单时域名绝不提前开通');
+  const againOrder = await j(await post('/api/energy/reserved/redeem', { label: 'www' }));
+  check(againOrder.success === true && againOrder.resume === true &&
+        againOrder.orderId === order.orderId,
+    '重复点兑换返回同一张单，不重复建单/重复扣款');
+
+  // ⑤ 服务端查单确认后才自动开通（浏览器回调不发货）
+  mock.queryStatus = 'pending'; mock.queryRef = order.orderId; mock.queryAmount = 500;
+  const notPaid = await j(await post(`/api/energy/orders/${order.orderId}/check`, {}));
+  check(notPaid.status !== 'completed' && !subOf(`www.${ROOT}`),
+    '查单未确认时不开通域名');
+  mock.queryStatus = 'completed';
+  const paid = await j(await post(`/api/energy/orders/${order.orderId}/check`, {}));
+  check(paid.status === 'completed' && /已开通/.test(String(paid.message)) &&
+        !!subOf(`www.${ROOT}`),
+    '服务端查单确认 500 NL 到账后，自动开通保留域名');
+  const dom = subOf(`www.${ROOT}`);
+  check(dom?.status === 'approved' && Number(dom.user_id) === 2 &&
+        /NodeLoc 能量兑换保留域名/.test(String(dom.note)) && !!dom.expires_at,
+    '开通即 approved、归属付款人、按站点有效期规则、带兑换来源审计');
+  check(pointsOf(2) > 0, '兑换保留域名不扣本站积分（points=0）');
+  const dupPaid = await j(await post(`/api/energy/orders/${order.orderId}/check`, {}));
+  check(dupPaid.status === 'completed' &&
+        Number((raw.prepare('SELECT COUNT(*) AS n FROM subdomains WHERE fqdn=?').get(`www.${ROOT}`) as any).n) === 1,
+    '重复查单幂等，不会重复开同一个域名');
+
+  // ⑥ 已被占用 / 下单后被抢注 → 绝不白吞能量
+  clearNlOrders(); clearNlDomains();
+  raw.prepare('DELETE FROM subdomains WHERE fqdn IN (?,?)').run(`mail.${ROOT}`, `www.${ROOT}`);
+  raw.prepare('INSERT INTO subdomains (label,root_domain,fqdn,user_id,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?)')
+    .run('mail', ROOT, `mail.${ROOT}`, 1, 'approved', Date.now(), Date.now());
+  await resetNl({ prices: 'www=500,mail=300' });
+  const order3 = await j(await post('/api/energy/reserved/redeem', { label: 'mail' }));
+  check(order3.success === false && /已被占用/.test(String(order3.message)),
+    '已被占用的名称在下单前就拒绝，不生成订单、不收能量');
+  raw.prepare('DELETE FROM subdomains WHERE fqdn=?').run(`mail.${ROOT}`);
+  clearNlOrders();
+  const order4 = await j(await post('/api/energy/reserved/redeem', { label: 'www' }));
+  check(order4.success === true, '未被占用时可正常下单兑换 www');
+  raw.prepare('INSERT INTO subdomains (label,root_domain,fqdn,user_id,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?)')
+    .run('www', ROOT, `www.${ROOT}`, 1, 'approved', Date.now(), Date.now());
+  mock.queryStatus = 'completed'; mock.queryRef = order4.orderId; mock.queryAmount = Number(order4.amount);
+  mock.refundFail = false;
+  const conflict = await j(await post(`/api/energy/orders/${order4.orderId}/check`, {}));
+  check(/全额原路退回/.test(String(conflict.message)) &&
+        orderOf(order4.orderId)?.status === 'failed',
+    '付款期间被抢注：开通被拒，能量全额原路退回，订单标 failed');
+  const refundCall: any = mock.calls.filter((c) => c.path.includes('/payment/refund/')).pop();
+  check(refundCall?.body.amount === String(order4.amount),
+    '退款金额等于下单锁定的 NL 数，不按当前汇率重算');
+
+  // ⑦ 不算「欠能量」：兑换是用户付能量给站点，不是站点转能量给用户
+  const debtAfterNl = await j(await req('/api/energy/debt'));
+  check(!debtAfterNl.orders?.some((x: any) => x.orderId === order4.orderId),
+    '保留域名兑换订单不计入欠能量闸门（只有 kind=out 才算）');
+
+  // ⑧ 静态断言：配置 / 前后端 / 文档四处同源
+  const routeO = read('src/routes/energy.ts');
+  const libO = read('src/lib/reservedNl.ts');
+  const regO = read('src/app/legacy/register.ts');
+  const admO = read('src/app/legacy/admin.ts');
+  check(/RESERVED_NL_KEYS/.test(libO) && /parseReservedNlPrices/.test(libO) &&
+        /reservedNlPriceOf/.test(libO) && /nl_reserved_nl_prices/.test(read('schema.sql')),
+    '定价单一真源 + schema 默认值（默认关闭 / 默认 100 NL）');
+  check(/reservedNlEnabled/.test(read('src/routes/admin.ts')) &&
+        /sReservedNlDefault/.test(admO) && /sReservedNlPrices/.test(admO) &&
+        /reservedNl/.test(read('src/index.ts')),
+    '后台可自定义开关 / 默认价 / 逐名定价，/api/config 下发价格表');
+  check(/btnNlReserveRedeem/.test(regO) && /nlReserve/.test(regO) &&
+        /reserved\/redeem/.test(regO),
+    '注册页保留名显示「用 X NL 兑换」按钮并下单');
+  check(/kind === 'reserved'/.test(routeO) && /target_fqdn/.test(routeO) &&
+        /refundOrder\(cfg2/.test(routeO) && /INSERT INTO subdomains/.test(routeO),
+    '查单确认后自动开通；冲突走官方全额退款，绝不白吞能量');
+  check(/保留域名.*NL|NL 兑换保留域名/.test(read('docs-src/energy.md')) &&
+        /Reserved names.*NodeLoc energy/i.test(read('docs-src/en/energy.md')) &&
+        /NL 兑换保留域名/.test(read('README.md')),
+    '中英文档与 README 说明自定义 NL 兑换保留域名');
+
+  // 收尾
+  clearNlOrders(); clearNlDomains();
+  await resetNl({ enabled: '0' });
+  mock.queryStatus = 'pending'; mock.queryRef = null; mock.queryAmount = null;
+  mock.refundFail = false;
+  delete (env as any).ROOT_DOMAIN;
   asUser({ id: 1, role: 'admin' });
 }
 

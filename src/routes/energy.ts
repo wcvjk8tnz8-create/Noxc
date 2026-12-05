@@ -19,6 +19,15 @@ import {
   addPoints, getPoints, ensurePoints, UNLIMITED_POINTS,
   applyPointsDelta, getAdminPoints, ADMIN_POINTS_LABEL,
 } from '../lib/points.js';
+import { reservedLabelsOf } from '../lib/reserved.js';
+import { reservedNlPriceOf } from '../lib/reservedNl.js';
+import { validateLabel } from '../lib/records.js';
+import { defaultRoot, isAllowedRoot } from '../lib/roots.js';
+import { expiryRules, computeExpiry } from '../lib/expiry.js';
+import { applyGate, isRootApplyPaused, rootApplyMessage } from '../lib/applyGate.js';
+import { rootRegLimitOf, userRootRegCount, bumpRootRegCount } from '../lib/rootLimits.js';
+/** 与 subdomains.ts 同口径：被驳回不占配额。刻意内联，避免 energy → subdomains 的模块环。 */
+const QUOTA_STATUSES = "('pending','approved','suspended')";
 import { pointRules } from './points.js';
 import { invalidateSettings } from '../lib/settingsCache.js';
 import {
@@ -56,6 +65,9 @@ async function ensureTable(env: any) {
        protocol TEXT,
        money TEXT,
        refund_of TEXT,
+       target_fqdn TEXT,
+       target_label TEXT,
+       target_root TEXT,
        created_at INTEGER NOT NULL,
        updated_at INTEGER NOT NULL,
        paid_at INTEGER
@@ -69,6 +81,9 @@ async function ensureTable(env: any) {
   if (!names.has('money')) await env.DB.prepare('ALTER TABLE nodeloc_energy_orders ADD COLUMN money TEXT').run().catch(() => {});
   if (!names.has('protocol')) await env.DB.prepare('ALTER TABLE nodeloc_energy_orders ADD COLUMN protocol TEXT').run().catch(() => {});
   if (!names.has('refund_of')) await env.DB.prepare('ALTER TABLE nodeloc_energy_orders ADD COLUMN refund_of TEXT').run().catch(() => {});
+  if (!names.has('target_fqdn')) await env.DB.prepare('ALTER TABLE nodeloc_energy_orders ADD COLUMN target_fqdn TEXT').run().catch(() => {});
+  if (!names.has('target_label')) await env.DB.prepare('ALTER TABLE nodeloc_energy_orders ADD COLUMN target_label TEXT').run().catch(() => {});
+  if (!names.has('target_root')) await env.DB.prepare('ALTER TABLE nodeloc_energy_orders ADD COLUMN target_root TEXT').run().catch(() => {});
 }
 
 /* 紧急熔断标记由 schema.sql 的 INSERT OR IGNORE 在部署时幂等种入：
@@ -105,6 +120,9 @@ function publicShape(order: any) {
     money: order.money || '',
     protocol: order.protocol || 'native',
     refundOf: order.refund_of || '',
+    targetFqdn: order.target_fqdn || '',
+    targetLabel: order.target_label || '',
+    targetRoot: order.target_root || '',
     detail: order.detail || '',
     createdAt: Number(order.created_at),
     paidAt: order.paid_at ? Number(order.paid_at) : null,
@@ -120,7 +138,9 @@ async function settle(c: any, id: string): Promise<{ ok: boolean; duplicate?: bo
   // kind='in' 是能量→积分；kind='refund' 是用户把能量付回应用以撤销一笔转出，
   // 两者都必须由服务端主动查单确认后才动积分。
   const kind = String(o.kind);
-  if (kind !== 'in' && kind !== 'refund') return { ok: false, message: '该订单不是入账订单' };
+  if (kind !== 'in' && kind !== 'refund' && kind !== 'reserved') {
+    return { ok: false, message: '该订单不是入账订单' };
+  }
   if (o.status === 'completed') return { ok: true, duplicate: true, message: '订单已入账', order: o };
   if (o.status !== 'pending') return { ok: false, message: '订单不是待支付状态' };
 
@@ -188,6 +208,68 @@ async function settle(c: any, id: string): Promise<{ ok: boolean; duplicate?: bo
     }
     invalidateEnergyDebt(Number(o.user_id));
     return { ok: true, message: `退款完成：${Number(o.amount)} 能量已退回，${Number(o.points)} 积分已返还`, order: o };
+  }
+  if (kind === 'reserved') {
+    // 保留域名兑换：能量已确认到账，现在才真正开通域名。
+    // 下单与确认之间可能被人抢注 / 管理员自建 / 配额用满，所以再校验一次；
+    // 冲突时绝不白吞能量 —— 走官方全额退款把能量原路退回付款人。
+    const fqdn = String(o.target_fqdn || '');
+    const label = String(o.target_label || '');
+    const root = String(o.target_root || '');
+    const uid = Number(o.user_id);
+    let conflict = '';
+    if (!fqdn || !label || !root) conflict = '订单缺少目标保留域名';
+    if (!conflict) {
+      const taken: any = await env.DB.prepare(
+        "SELECT id, status FROM subdomains WHERE fqdn = ? AND status <> 'rejected'"
+      ).bind(fqdn).first().catch(() => null);
+      if (taken) conflict = `${fqdn} 已被占用`;
+    }
+    if (!conflict) {
+      const user: any = await env.DB.prepare('SELECT quota FROM users WHERE id = ?').bind(uid).first().catch(() => null);
+      const used: any = await env.DB.prepare(
+        `SELECT COUNT(*) AS n FROM subdomains WHERE user_id = ? AND status IN ${QUOTA_STATUSES}`
+      ).bind(uid).first().catch(() => ({ n: 0 }));
+      if (user && Number(user.quota) >= 0 && Number(used?.n || 0) >= Number(user.quota)) {
+        conflict = '账号域名配额已满';
+      }
+    }
+    if (conflict) {
+      const cfg2 = await nlPayConfig(env, c.req.url);
+      const epay2 = (o.protocol || cfg2.protocol) === 'epay';
+      const rf = epay2
+        ? await refundEpayOrder(cfg2, String(o.transaction_id || o.order_id),
+            String(o.money || (Number(o.amount) / cfg2.energyPerMoney).toFixed(2)), !!o.transaction_id)
+        : await refundOrder(cfg2, String(o.transaction_id || ''), Number(o.amount));
+      await env.DB.prepare(
+        "UPDATE nodeloc_energy_orders SET status = 'failed', detail = ?, updated_at = ? WHERE order_id = ?"
+      ).bind(
+        `${conflict}；已发起全额退款${rf.ok ? '' : '（退款接口失败，需站长人工处理）'}：${String(rf.message || '').slice(0, 160)}`,
+        now(), id,
+      ).run();
+      await audit(c, uid, 'energy.reserved.conflict', id,
+        `${fqdn}：${conflict}；退款 ${rf.ok ? '成功' : '失败'} ${Number(o.amount)} 能量`);
+      return { ok: false, message: `${fqdn} 已无法开通（${conflict}），${rf.ok ? '能量已全额原路退回' : '退款失败，请联系站长处理'}`, order: o };
+    }
+
+    const exp = await expiryRules(env);
+    const expiresAt = computeExpiry({ validDays: exp.validDays });
+    const ts = now();
+    const ins = await env.DB.prepare(
+      `INSERT INTO subdomains
+       (label, root_domain, fqdn, user_id, status, note, reason, expires_at, perpetual, created_at, updated_at, reviewed_at)
+       VALUES (?,?,?,?,'approved',?,'',?,0,?,?,NULL)`
+    ).bind(label, root, fqdn, uid,
+      `NodeLoc 能量兑换保留域名（${id}，${Number(o.amount)} NL）`,
+      expiresAt, ts, ts).run();
+    if (Number(ins.meta?.changes ?? 1) === 0) {
+      await audit(c, uid, 'energy.reserved.insert_failed', id, `${fqdn} 写入失败，需人工处理`);
+      return { ok: false, message: '域名开通失败，请联系站长处理', order: o };
+    }
+    await bumpRootRegCount(env.DB, uid, root, ts).catch(() => {});
+    await audit(c, uid, 'energy.reserved.redeem', id,
+      `${Number(o.amount)} NL 兑换保留域名 ${fqdn} 已开通`);
+    return { ok: true, message: `兑换成功，保留域名 ${fqdn} 已开通`, order: o };
   }
   const g = await applyPointsDelta(env.DB, Number(o.user_id), Number(o.points),
     'nodeloc_energy', `NodeLoc 能量兑换 ${Number(o.amount)} 能量 → +${Number(o.points)} 积分（${id}）`);
@@ -501,6 +583,123 @@ app.post('/orders/:id/cancel', async (c) => {
   await audit(c, u.id, 'energy.withdraw.cancel', id, '用户撤销待处理的转出订单');
   invalidateEnergyDebt(u.id);
   return ok(c, { orderId: id, restoredPoints: restored, status: 'cancelled' });
+});
+
+/* ---------------- 保留域名 · NL（NodeLoc 能量）兑换 ----------------
+   系统保留名称原本普通用户不能申请。开启后可在注册页用站长自定义数量的
+   NodeLoc 能量「买」下：下单 → 官方收银台付 NL → 服务端验签并主动查单 →
+   settle() 里 kind='reserved' 自动开通域名。不扣本站积分、不走人工审核。
+   价格判定与 /check 共用 reservedNlPriceOf，页面显示多少就扣多少。   */
+
+/** 公开：当前保留域名 NL 兑换配置（价格表，不含任何凭据）。 */
+app.get('/reserved/config', async (c) => {
+  const cfg = await nlPayConfig(c.env, c.req.url);
+  const sample = await reservedNlPriceOf(c.env, 'www');
+  return ok(c, {
+    enabled: sample.configEnabled && payReady(cfg),
+    configEnabled: sample.configEnabled,
+    payReady: payReady(cfg),
+    defaultPrice: sample.defaultPrice,
+  });
+});
+
+/** 下单：用 NL 兑换一个保留域名。 */
+app.post('/reserved/redeem', async (c) => {
+  const u = userOf(c);
+  if (!u) return loginFirst(c);
+  const b: any = await c.req.json().catch(() => ({}));
+  const v = validateLabel(b.label);
+  if (!v.ok) return fail(c, v.error || '子域名名称不合法');
+  const label = String(v.label || '').toLowerCase();
+
+  const root = String(b.root || '').trim().toLowerCase().replace(/\.+$/, '') || defaultRoot(c.env);
+  if (!isAllowedRoot(c.env, root)) return fail(c, '该根域名不在可申请列表中');
+  const fqdn = `${label}.${root}`;
+
+  // 必须是保留名称；普通域名走免费/积分申请，不允许用能量插队
+  if (!(await reservedLabelsOf(c.env)).has(label)) {
+    return fail(c, `${label} 不是保留域名，请直接申请`);
+  }
+  const price = await reservedNlPriceOf(c.env, label);
+  if (!price.configEnabled || price.price <= 0) {
+    return fail(c, '该保留域名暂未开放 NL 兑换');
+  }
+  const cfg = await nlPayConfig(c.env, c.req.url);
+  if (!payReady(cfg)) return fail(c, 'NodeLoc 能量收银台尚未启用，请等待站长配置支付应用', 400);
+
+  const gate = await applyGate(c.env);
+  if (isRootApplyPaused(gate, root) && u.role !== 'admin') {
+    return fail(c, rootApplyMessage(root, gate.message), 403);
+  }
+
+  await ensureTable(c.env);
+  const taken: any = await c.env.DB.prepare(
+    "SELECT id, status FROM subdomains WHERE fqdn = ? AND status <> 'rejected'"
+  ).bind(fqdn).first();
+  if (taken) return fail(c, `${fqdn} 已被占用`, 409);
+
+  const userRow: any = await c.env.DB.prepare('SELECT quota FROM users WHERE id = ?').bind(u.id).first();
+  const quota = Number(userRow?.quota ?? 0);
+  const used: any = await c.env.DB.prepare(
+    `SELECT COUNT(*) AS n FROM subdomains WHERE user_id = ? AND status IN ${QUOTA_STATUSES}`
+  ).bind(u.id).first();
+  if (quota >= 0 && Number(used?.n || 0) >= quota) {
+    return fail(c, `已达上限，每个账号最多持有 ${quota} 个子域名`);
+  }
+  const rootLimit = await rootRegLimitOf(c.env, root);
+  if (u.role !== 'admin' && rootLimit !== null && rootLimit >= 0) {
+    const regCount = await userRootRegCount(c.env.DB, u.id, root);
+    if (regCount >= rootLimit) {
+      return fail(c, `该后缀每人最多注册 ${rootLimit} 次，你已注册 ${regCount} 次`, 403);
+    }
+  }
+
+  // 幂等：同一用户对同一 fqdn 已有待支付兑换单，直接返回原收银页
+  const exist: any = await c.env.DB.prepare(
+    `SELECT * FROM nodeloc_energy_orders
+     WHERE user_id = ? AND kind = 'reserved' AND target_fqdn = ? AND status = 'pending'
+     ORDER BY created_at DESC LIMIT 1`
+  ).bind(u.id, fqdn).first();
+  if (exist) {
+    return ok(c, {
+      orderId: String(exist.order_id), paymentUrl: String(exist.payment_url || ''),
+      amount: Number(exist.amount), fqdn, resume: true,
+    });
+  }
+
+  const amount = price.price;
+  const id = orderId('NLRV');
+  const ts = now();
+  const money = cfg.protocol === 'epay' ? (amount / cfg.energyPerMoney).toFixed(2) : '';
+  await c.env.DB.prepare(
+    `INSERT INTO nodeloc_energy_orders
+     (order_id, user_id, kind, amount, points, status, protocol, money,
+      target_fqdn, target_label, target_root, created_at, updated_at)
+     VALUES (?,?,?,?,?,'pending',?,?,?,?,?,?,?)`
+  ).bind(id, u.id, 'reserved', amount, 0, cfg.protocol, money,
+    fqdn, label, root, ts, ts).run();
+
+  const desc = `Noxc 保留域名兑换 · ${fqdn} · ${amount} NL`;
+  const r = cfg.protocol === 'epay'
+    ? await createEpayOrder(cfg, amount, id, desc)
+    : await createOrder(cfg, amount, id, desc);
+  const hasUrl = !!r.data?.payment_url;
+  const hasTxn = cfg.protocol === 'epay' || !!r.data?.transaction_id;
+  if (!r.ok || !hasUrl || !hasTxn) {
+    await c.env.DB.prepare(
+      "UPDATE nodeloc_energy_orders SET status = 'failed', detail = ?, updated_at = ? WHERE order_id = ?"
+    ).bind((r.message || '下单失败').slice(0, 300), now(), id).run();
+    return fail(c, r.message || 'NodeLoc 下单失败，请稍后重试', 502);
+  }
+  await c.env.DB.prepare(
+    'UPDATE nodeloc_energy_orders SET transaction_id = ?, payment_url = ?, updated_at = ? WHERE order_id = ?'
+  ).bind(String(r.data.transaction_id || ''), String(r.data.payment_url), now(), id).run();
+  await audit(c, u.id, 'energy.reserved.order', id,
+    `${fqdn} 兑换单：${amount} NL（${price.source === 'custom' ? '逐名定价' : '默认价'}），待付款`);
+  return ok(c, {
+    orderId: id, paymentUrl: String(r.data.payment_url),
+    amount, fqdn, priceSource: price.source, expiresIn: 1800, resume: false,
+  });
 });
 
 /* ---------------- 欠能量闸门：用户唯一的「恢复使用」通道 ----------------

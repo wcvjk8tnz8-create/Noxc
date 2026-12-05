@@ -26,6 +26,7 @@ type Order = {
   orderId: string; kind: string; amount: number; points: number; status: string;
   toUsername: string; fee: number | null; totalDeduction: number | null;
   detail: string; createdAt: number; paidAt: number | null; refundOf: string;
+  targetFqdn: string;
 };
 
 const fmt = (t: number | null) => t ? new Date(t).toLocaleString('zh-CN', { hour12: false }) : '—';
@@ -236,7 +237,8 @@ export function EnergyCard() {
               </tr></thead>
               <tbody>{orders.map((o) => <tr key={o.orderId}>
                 <td className="mono" style={{ fontSize: 11 }}>{o.orderId}</td>
-                <td>{o.kind === 'in' ? '能量 → 积分' : o.kind === 'refund' ? '退回能量（退款）' : '积分 → 能量'}</td>
+                <td>{o.kind === 'in' ? '能量 → 积分' : o.kind === 'refund' ? '退回能量（退款）'
+                  : o.kind === 'reserved' ? '保留域名兑换' : '积分 → 能量'}</td>
                 <td>{o.amount} / {o.points}</td>
                 <td><span className={o.status === 'completed' ? 'badge ok' : (o.status === 'failed' ? 'badge warn' : 'badge')}>
                   {statusLabel[o.status] || o.status}</span></td>
@@ -251,6 +253,7 @@ export function EnergyCard() {
                     <button className="btn sm ghost" disabled={busy} onClick={() => void cancelOut(o.orderId)}
                       data-en="Cancel">撤销</button>}
                   {o.refundOf && <div className="dim" style={{ fontSize: 11 }} data-en="Refund for">对应原单 {o.refundOf}</div>}
+                  {o.targetFqdn && <div className="mono dim" style={{ fontSize: 11 }}>{o.targetFqdn}</div>}
                 </td>
               </tr>)}</tbody>
             </table></div>}
@@ -378,6 +381,9 @@ export default function EnergyPage() {
               <h2 data-en="Orders & status">订单与状态</h2>
               <p data-en="Each order has a unique number, energy amount, point amount and status: pending, completed, failed or refunded. Only the server-side query can move an order from pending to completed.">
                 每笔订单都有唯一订单号、能量数、积分数与状态（待支付 / 已完成 / 失败 / 已退款）。只有服务端查单能把订单从待支付推进到已完成。
+              </p>
+              <p data-en="Reserved names (www, mail, admin …) can be bought with NodeLoc energy at a price set by the site owner in Site Settings. After the official checkout confirms payment, the server activates the domain automatically — no points spent, no manual review.">
+                系统保留域名（www / mail / admin …）也可用 <b>NodeLoc 能量（NL）</b>兑换，价格由站长在「站点设置 → 保留域名」自定义（默认价 + 逐名定价）。官方收银台确认到账后由服务端自动开通，不扣本站积分、不走人工审核。入口在注册页输入保留名称时显示。
               </p>
               <p data-en="Energy → points orders can be fully refunded by the site owner (energy returns to the payer, credited points are rolled back). Points → energy orders are refunded by the user: pay the same energy back at the NodeLoc checkout, and points return only after the server verifies the order. Admin points always display as ♾️ but have a real balance usable for energy exchange.">
                 能量 → 积分订单由站长全额退款（能量原路退回、回滚积分）。<b>积分 → 能量订单由用户自己申请退款</b>：在 NodeLoc 收银台把等量能量付回，服务端查单确认后积分原额返还；官方没有从用户账户反向扣能量的接口，所以这一步必须由用户本人完成。管理员积分对外恒显示 ♾️，内部有真实余额，可正常兑换成能量。

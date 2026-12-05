@@ -1391,8 +1391,8 @@ check(/showcaseRewardPoints: showcasePts/.test(read('src/index.ts'))
    && /showcaseRewardPoints: document/.test(read('src/app/legacy/admin.ts'))
    && /'showcase_reward_points', body\.showcaseRewardPoints/.test(read('src/routes/admin.ts')),
   '奖励积分可在后台设置，且 /api/config 下发当前值');
-check(/const \[effectiveRoots, ai, emailRule, reserved, captcha, nodeloc, github,[\s\S]{0,120}showcasePts, expiry, quota, stats\] = await Promise\.all\(/.test(read('src/index.ts')),
-  '/api/config 冷缓存路径：11 个独立子项并发发起，不再串行累加 RTT');
+check(/const \[effectiveRoots, ai, emailRule, reserved, reservedNl, captcha, nodeloc, github,[\s\S]{0,140}showcasePts, expiry, quota, stats\] = await Promise\.all\(/.test(read('src/index.ts')),
+  '/api/config 冷缓存路径：12 个独立子项并发发起（含保留域名 NL 定价），不再串行累加 RTT');
 check(read('src/app/lib/i18n.ts').includes('已开启展示，积分 \\+(\\d+)')
    && read('src/app/lib/dict.en.ts').includes('Showcase bonus points (once per account)'),
   '展示奖励提示有英文句式与新词条');
@@ -2538,6 +2538,22 @@ check(/欠能量闸门/.test(read('docs-src/energy.md')) &&
       /Debt gate/.test(read('docs-src/en/energy.md')) &&
       /付回前任何功能/.test(read('README.md')),
   '中英文档与 README 说明付回前无法使用任何功能');
+check(/nl_reserved_nl_enabled/.test(read('schema.sql')) &&
+      /RESERVED_NL_KEYS/.test(read('src/lib/reservedNl.ts')) &&
+      /reservedNlPriceOf/.test(read('src/routes/subdomains.ts')),
+  '保留域名 NL 兑换：定价单一真源 + schema 默认值 + /check 同口径');
+check(/reservedNlEnabled/.test(read('src/routes/admin.ts')) &&
+      /sReservedNlDefault/.test(read('src/app/legacy/admin.ts')) &&
+      /sReservedNlPrices/.test(read('src/app/legacy/admin.ts')),
+  '站点设置可自定义开关 / 默认 NL 价 / 逐名定价');
+check(/reserved\/redeem/.test(energyRoute) && /kind === 'reserved'/.test(energyRoute) &&
+      /target_fqdn/.test(energyRoute) && /refundOrder\(cfg2/.test(energyRoute),
+  '下单 → 查单确认自动开通；抢注冲突走官方全额退款');
+check(/btnNlReserveRedeem/.test(read('src/app/legacy/register.ts')) &&
+      /NL 兑换保留域名/.test(read('docs-src/energy.md')) &&
+      /NodeLoc energy \(NL\) redemption/.test(read('docs-src/en/energy.md')) &&
+      /自定义 NL 兑换保留域名/.test(read('README.md')),
+  '注册页兑换入口 + 中英文档与 README 说明自定义价格');
 check(/launchUrl\(/.test(read('flutter/lib/pages_account.dart'))
   && /appTokenExchange/.test(read('flutter/lib/pages_account.dart'))
   && /url_launcher/.test(flPub),

@@ -861,6 +861,15 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
               <div><span class="dim">额外保留名称</span><input id="sReservedLabels" type="text" autocomplete="off" placeholder="例如：pay,live,lab" value="${esc(s.reserved_labels || '')}"></div>
               <div class="hint">系统基线始终生效，包含 ai、dash、nic、www、mail、admin、whois 等，不能在这里删除。</div>
               <div class="hint">用逗号分隔，保存后立即生效，无需重新部署；管理员仍可自建保留名称。留空表示只使用系统基线。</div>
+              <div style="margin-top:10px;border-top:1px solid var(--zx-hair, #e6e6e6);padding-top:10px">
+                <div class="hint" style="margin-bottom:8px"><b>用 NodeLoc 能量（NL）兑换保留域名</b> · 普通用户原本不能申请保留名，开启后可在注册页用 NL 付款买下，价格由你自定义。</div>
+                <label class="check"><input type="checkbox" id="sReservedNlEnabled" ${String(s.nl_reserved_nl_enabled ?? '0') === '1' ? 'checked' : ''}> 启用 NL 兑换保留域名</label>
+                <div class="grid2" style="margin-top:8px">
+                  <div><span class="dim">默认价格（NL / 个）</span><input id="sReservedNlDefault" type="number" min="0" max="1000000" placeholder="100" value="${esc(s.nl_reserved_nl_default ?? '100')}"></div>
+                  <div><span class="dim">逐名定价（可选）</span><input id="sReservedNlPrices" type="text" autocomplete="off" placeholder="www=500,mail=300,ai=0" value="${esc(s.nl_reserved_nl_prices || '')}"></div>
+                </div>
+                <div class="hint" style="margin-top:6px">逐名定价格式 <span class="mono">名称=NL数</span>，逗号分隔，命中时覆盖默认价；填 <span class="mono">0</span> 表示该名称不开放兑换。默认价填 0 则整体不开放。付款走 NodeLoc 官方收银台，<b>服务端验签 + 主动查单确认后</b>才自动开通域名，不扣本站积分、不走人工审核。管理员仍可免费自建。</div>
+              </div>
             </div>
             <div class="field">
               <label>注册验证</label>
@@ -1155,6 +1164,9 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
             footerIcpHtml: document.getElementById('sFooterIcpHtml').value,
             footerContactHtml: document.getElementById('sFooterContactHtml').value,
             reservedLabels: document.getElementById('sReservedLabels').value,
+            reservedNlEnabled: !!document.getElementById('sReservedNlEnabled')?.checked,
+            reservedNlDefault: document.getElementById('sReservedNlDefault')?.value,
+            reservedNlPrices: document.getElementById('sReservedNlPrices')?.value,
             captchaEnabled: (document.getElementById('sCaptchaEnabled') as HTMLInputElement).checked,
             captchaImages: (document.getElementById('sCaptchaImages') as HTMLInputElement).value,
             nodelocEnabled: (document.getElementById('sNodelocEnabled') as HTMLInputElement).checked,
@@ -1532,11 +1544,12 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
               items.map((o) => '<tr>' +
                 '<td class="mono">' + esc(o.orderId) + '</td>' +
                 '<td>#' + esc(o.userId || '') + '</td>' +
-                '<td>' + (o.kind === 'in' ? '能量→积分' : o.kind === 'refund' ? '退回能量（退款）' : '积分→能量') + '</td>' +
+                '<td>' + (o.kind === 'in' ? '能量→积分' : o.kind === 'refund' ? '退回能量（退款）'
+                    : o.kind === 'reserved' ? '保留域名兑换' + (o.targetFqdn ? '<div class="mono" style="font-size:11px">' + esc(o.targetFqdn) + '</div>' : '') : '积分→能量') + '</td>' +
                 '<td>' + esc(o.amount) + ' / ' + esc(o.points) + '</td>' +
                 '<td>' + esc(statusText(o.status)) + '</td>' +
                 '<td class="nowrap" style="color:var(--muted)">' + esc(fmtTime(o.createdAt)) + '</td>' +
-                '<td>' + (o.status === 'pending' && (o.kind === 'in' || o.kind === 'refund')
+                '<td>' + (o.status === 'pending' && (o.kind === 'in' || o.kind === 'refund' || o.kind === 'reserved')
                     ? '<button class="btn sm ghost" data-eact="check" data-eid="' + esc(o.orderId) + '">补查单</button> ' : '') +
                   (o.status === 'completed' && o.kind === 'in'
                     ? '<button class="btn sm ghost" data-eact="refund" data-eid="' + esc(o.orderId) + '">全额退款</button>' : '') +

@@ -20,6 +20,10 @@ import { EMAIL_RULES, emailRuleOf, type EmailRule } from '../lib/emailRule.js';
 import { DEFAULT_FOOTER_ICP_HTML } from '../lib/footerIcp.js';
 import { DEFAULT_FOOTER_CONTACT_HTML } from '../lib/footerContact.js';
 import { normalizeReservedExtra, reservedOverview } from '../lib/reserved.js';
+import {
+  parseReservedNlPrices, serializeReservedNlPrices,
+  RESERVED_NL_KEYS, RESERVED_NL_DEFAULT_PRICE,
+} from '../lib/reservedNl.js';
 import { nodelocConfig, maskSecret, NODELOC_CALLBACK_PATH, httpsCallbackUrl } from '../lib/nodeloc.js';
 import { githubConfig, GITHUB_CALLBACK_PATH, httpsCallbackUrl as ghCallbackUrl,
          normalizeStarRepo, DEFAULT_STAR_REPO, DEFAULT_STAR_BONUS } from '../lib/github.js';
@@ -446,6 +450,10 @@ app.get('/settings', async (c) => {
   if (raw.default_quota === undefined) items.default_quota = String(parseDefaultQuota(c.env.DEFAULT_QUOTA));
   // 未配置「额外保留域名」时输入框留空（基线名单由代码保证，不需要在这里重复填）
   if (raw.reserved_labels === undefined) items.reserved_labels = '';
+  // 保留域名 NL 兑换：老库未跑迁移时显示与 reservedNl.ts 一致的内置默认值
+  if (raw.nl_reserved_nl_enabled === undefined) items.nl_reserved_nl_enabled = '0';
+  if (raw.nl_reserved_nl_default === undefined) items.nl_reserved_nl_default = String(RESERVED_NL_DEFAULT_PRICE);
+  if (raw.nl_reserved_nl_prices === undefined) items.nl_reserved_nl_prices = '';
   // 滑块验证：老库没跑新迁移时显示实际生效的默认值（默认开启 + 四张图）
   if (raw.captcha_enabled === undefined) items.captcha_enabled = '1';
   if (raw.captcha_images === undefined) items.captcha_images = 'typhoon,meoy,miku,cloud';
@@ -872,6 +880,26 @@ app.post('/settings', async (c) => {
     const next = normalizeReservedExtra(body.reservedLabels);
     await set('reserved_labels', next);
     await audit(c, u.id, 'admin.reserved-labels', 'site', next || '(清空额外名单)');
+  }
+  /* 保留域名 NL 兑换：开关 / 默认价 / 逐名定价，保存即生效。
+     价格只接受 0–1000000 的整数，逐名表非法项由解析器静默丢弃。 */
+  if (body.reservedNlEnabled !== undefined) {
+    await set(RESERVED_NL_KEYS.enabled, body.reservedNlEnabled ? '1' : '0');
+  }
+  if (body.reservedNlDefault !== undefined) {
+    const n = Number(body.reservedNlDefault);
+    const price = Number.isInteger(n) && n >= 0 && n <= 1_000_000 ? n : RESERVED_NL_DEFAULT_PRICE;
+    await set(RESERVED_NL_KEYS.defaultPrice, String(price));
+  }
+  if (body.reservedNlPrices !== undefined) {
+    const next = serializeReservedNlPrices(parseReservedNlPrices(body.reservedNlPrices));
+    await set(RESERVED_NL_KEYS.prices, next);
+    await audit(c, u.id, 'admin.reserved-nl-prices', 'site', next || '(清空逐名定价)');
+  }
+  if (body.reservedNlEnabled !== undefined || body.reservedNlDefault !== undefined || body.reservedNlPrices !== undefined) {
+    invalidateSettings();
+    await audit(c, u.id, 'admin.reserved-nl', 'site',
+      `enabled=${body.reservedNlEnabled ? 1 : 0} default=${body.reservedNlDefault ?? '(未改)'} custom=${String(body.reservedNlPrices ?? '(未改)').slice(0, 200)}`);
   }
   /* 注册滑块验证：开关 + 图库子集。图名按白名单过滤，
      防止管理员填了不存在的名字让验证图 404；留空回落到四张全量。 */

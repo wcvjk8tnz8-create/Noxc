@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { ok, fail, now, audit } from '../lib/util.js';
 import { validateLabel } from '../lib/records.js';
 import { reservedLabelsOf } from '../lib/reserved.js';
+import { reservedNlPriceOf } from '../lib/reservedNl.js';
 import { cfDelete, cfErrorMessage } from '../lib/cf.js';
 import { UNLIMITED_POINTS, ensurePoints, addPoints, domainCost } from '../lib/points.js';
 import { pointRules } from './points.js';
@@ -139,6 +140,11 @@ app.get('/check', async (c) => {
     discountReason: dc.reason,
     discountValid: !!dc.row,
     enough: isAdmin || !u || points < 0 || points >= payable,
+    // 保留域名：原本直接拒绝，现在给出「用多少 NL 兑换」的可自定义价格。
+    // 只有非管理员、名称确为保留、且兑换已启用时才能点；price 是能量整数。
+    nlReserve: r.status === 'reserved' && !isAdmin
+      ? await reservedNlPriceOf(c.env, label)
+      : null,
   });
 });
 

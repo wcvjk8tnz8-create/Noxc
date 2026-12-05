@@ -142,6 +142,33 @@ key; join participating fields sorted by key as `k=v` with `&`, keeping empty
 values and without URL encoding; the signature field itself is excluded.
 Callback verification uses the same rule over seven fixed fields.
 
+## Reserved names · NodeLoc energy (NL) redemption (custom price)
+
+Built-in reserved labels (`www`, `mail`, `admin`, `ai`, `nic`, …) were previously
+unavailable to regular users. Once the owner enables **"Redeem reserved names
+with NodeLoc energy (NL)"** in Site Settings → Reserved names, a user can buy
+one at the official NodeLoc checkout.
+
+**Prices are fully customisable**:
+
+- **Default price**: how many NL for every reserved name (default 100)
+- **Per-name prices**: `www=500,mail=300,ai=1000`, overriding the default
+- `0` for a name disables its redemption; a default of `0` disables the whole feature
+- Prices are **integer energy**, not money and not site points. `/check` and the
+  order endpoint share the same resolver, so the page and the charge always agree
+
+**Flow**: type a reserved name on the register page → "Redeem for X NL" → order →
+NodeLoc checkout → **server verifies the signature and queries the order** → the
+domain is activated as `approved`. No site points are spent, no manual review,
+and quota / per-root application pauses still apply.
+
+- If the name is taken between ordering and confirmation, the site **never keeps
+  the energy**: an official full `refund` returns it and the order becomes `failed`
+- Repeated taps by the same user for the same name return the same checkout (idempotent)
+- Admins can still create reserved names for free
+- This is energy **paid to the site**, so it does **not** count as an energy debt
+  (only site→user transfers do)
+
 ## Debt gate (must pay back before using anything)
 
 **A temporary limit, not a ban.** An account that exchanged points for NodeLoc

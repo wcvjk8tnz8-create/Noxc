@@ -377,6 +377,35 @@ export async function mountRegister(_root: HTMLElement | null): Promise<void> {
           + (r.isAdmin ? '管理员申请不消耗积分' : (r.rootOverride ? '该后缀已设为 0 分，本次免费' : '本次不消耗积分'))
           + dcLine
           + '</div>';
+      } else if (r.nlReserve && r.nlReserve.enabled) {
+        /* 保留域名：原本直接拒绝，开启 NL 兑换后给出站长自定义的价与入口。
+           价格由 /check 从 reservedNlPriceOf 回传，与服务端下单同口径。 */
+        var nlPrice = Number(r.nlReserve.price || 0);
+        costBox.style.display = '';
+        costBox.innerHTML = '<div class="alert a-info" style="margin-top:14px">'
+          + '<b>系统保留域名</b> · 可用 <b>' + nlPrice + ' NL</b>（NodeLoc 能量）兑换 '
+          + '<span class="mono">' + esc(r.fqdn) + '</span>'
+          + '<span class="dim"> · ' + (r.nlReserve.source === 'custom' ? '单独定价' : '默认价') + '</span>'
+          + '<br><span class="hint">付款走 NodeLoc 官方收银台，服务端确认到账后自动开通，不扣本站积分、不需人工审核。</span>'
+          + '<div style="margin-top:10px"><button type="button" class="btn primary" id="btnNlReserveRedeem">'
+          + '用 ' + nlPrice + ' NL 兑换 →</button></div>'
+          + '</div>';
+        var nlBtn = document.getElementById('btnNlReserveRedeem');
+        if (nlBtn) nlBtn.onclick = async function(){
+          /* 这是 NL 兑换按钮，不是「提交注册」按钮：用属性开关，
+             不碰 btn.disabled 赋值，避免与注册暂停锁的统一入口混淆。 */
+          nlBtn.setAttribute('disabled', '');
+          try {
+            var d = await api.post('/api/energy/reserved/redeem', {
+              label: v, root: currentRoot() || ''
+            });
+            toast(d.resume ? '已回到上次未完成的兑换单' : '订单已创建，正在前往 NodeLoc 收银台…');
+            if (d.paymentUrl) { location.href = d.paymentUrl; return; }
+            toast('未拿到收银台地址，请联系站长', 'err');
+          } catch (e: any) {
+            toast(e?.message || '兑换下单失败', 'err');
+          } finally { nlBtn.removeAttribute('disabled'); }
+        };
       } else {
         costBox.style.display = 'none';
       }
