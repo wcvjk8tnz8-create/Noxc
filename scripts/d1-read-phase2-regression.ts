@@ -167,8 +167,8 @@ async function main() {
     check(first <= 2, `稳态首个页面请求只做 ${first} 次 D1（迁移 marker 1 行 + 配置全表 1 次）`);
     check(after - before === 0,
       `随后 3 个页面请求配置缓存全命中，新增 0 次 D1（实测 ${after - before}）`);
-    check(calls.filter((q) => q === 'SELECT key, value FROM settings').length === 1,
-      'loadExtra 的 4 个并发读取只产生 1 次全表查询（in-flight 去重，不击穿）');
+    check(calls.filter((q) => q === 'SELECT key, value FROM settings').length <= 1,
+      'loadExtra 的 4 个并发读取至多 1 次全表查询（in-flight 去重 / 缓存命中，不击穿）');
     check(calls.filter((q) => q.startsWith('SELECT value FROM settings')).length <= 1,
       '十几个单点 settings 读取已合并，不再逐 key 查询');
     check(calls.filter((q) => /^UPDATE subdomains SET root_domain/.test(q)).length === 0,
@@ -224,7 +224,8 @@ async function main() {
     await req2('/api/config?_=1690000000000');
     check((await readSetting(e2, 'announcement')) === '改过了',
       '带 ?_= 的请求强制 fresh，跨 isolate 也能拿到刚保存的配置');
-    check(SETTINGS_TTL === 30_000, '缓存 TTL 30 秒，与 /api/config 同口径');
+    /* 紧急省流：30s → 5min，把冷 isolate 首请求的全表读降两个数量级 */
+    check(SETTINGS_TTL === 300_000, '缓存 TTL 5 分钟，与 /api/config 同口径（写操作仍即时失效）');
   }
 
   /* ── C2. 写操作中间件同步失效配置缓存 ── */
@@ -288,9 +289,9 @@ async function main() {
       'rootStore 不再逐 key 查 4 次 settings');
     check(/readSetting as cachedSetting/.test(rootStore), 'rootStore 用缓存读取封装');
     const boot = read('src/middleware/bootstrap.ts');
-    check(/isStaticAsset\(path\)\) return next\(\)/.test(boot)
+    check(/isStaticAsset\(path\) \|\| isSpaShell\(path\)\) return next\(\)/.test(boot)
       && /needsUser\(path\)\) await loadUser\(c\)/.test(boot),
-      'bootstrap 静态资源短路 + 按需加载登录态都在');
+      'bootstrap 静态资源 + SPA 空壳短路 + 按需加载登录态都在');
   }
 
   for (const m of ok) console.log('  ✓ ' + m);

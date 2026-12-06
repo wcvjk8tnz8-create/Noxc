@@ -243,8 +243,9 @@ async function main() {
     check(/clearSessionCache\(\)/.test(idx) && /clearSessionCache\(\)/.test(boot),
       '写操作与 ?_= 强制刷新都会清登录态缓存');
     check(/SESSION_CACHE_TTL/.test(auth) && /new WeakMap<object, Map<string, SessionHit>>/.test(auth),
-      '会话缓存按 D1 binding 隔离，15 秒上限');
-    check(SESSION_CACHE_TTL === 15_000, '会话缓存 TTL 15 秒，封禁/改角色最多滞后 15 秒');
+      '会话缓存按 D1 binding 隔离，5 分钟上限');
+    /* 紧急省流：15s → 5min。写操作 clearSessionCache / 登出 / ?_= 强刷仍即时失效 */
+    check(SESSION_CACHE_TTL === 300_000, '会话缓存 TTL 5 分钟，封禁/改角色跨 isolate 最多滞后 5 分钟');
     check(/u\.raw \|\| await c\.env\.DB\.prepare/.test(authRoute),
       '/api/auth/me 复用 loadUser 的整行，不再单独 SELECT * FROM users');
     check(/pickSettings/.test(points) && !/SELECT key, value FROM settings WHERE key IN/.test(points),

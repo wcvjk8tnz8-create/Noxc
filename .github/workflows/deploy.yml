@@ -24,6 +24,10 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # 需要 HEAD^ 才能判断 schema.sql 是否变更（否则每次部署都白跑一遍
+          # 完整 schema.sql，对 D1 是一笔固定读取开销）
+          fetch-depth: 2
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -266,6 +270,9 @@ jobs:
           node-version: 20
 
       # 响应速度优化 / 过渡动画移除：真跑预取复用 + 静态断言
+      # D1 95% 紧急省流：跨 isolate 边缘缓存 / SPA 空壳零 D1 / 条件初始化
+      - name: D1 省流专项回归
+        run: npx tsx scripts/d1-saver-regression.ts
       - name: 响应速度与过渡移除回归
         run: npx tsx scripts/perf-regression.ts
 
@@ -395,7 +402,23 @@ jobs:
           test "$pngs" -ge 8 || { echo "::error::VitePress 产物里只有 $pngs 张图，应有 8 张"; exit 1; }
           echo "✓ VitePress 产物齐全（中英首页 + $pngs 张图）"
 
+      # ★ D1 95% 紧急：schema.sql 里全是 CREATE TABLE IF NOT EXISTS /
+      #   PRAGMA / UPDATE / INSERT OR IGNORE，每次部署跑一遍都要读不少行。
+      #   代码改动（Worker / 前端 / CI）根本不需要动表结构 —— 只在
+      #   schema.sql 相对上一提交真的变了时才初始化，平时部署零远程 D1 操作。
+      - name: 判断 schema.sql 是否变更
+        id: schema_change
+        run: |
+          if git rev-parse --verify HEAD^ >/dev/null 2>&1 && \
+             ! git diff --name-only HEAD^ HEAD | grep -qx 'schema.sql'; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "schema.sql 未变更：跳过 D1 初始化，本次部署零远程 D1 操作"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "schema.sql 有变更或拿不到父提交：照常初始化 D1"
+          fi
       - name: 初始化 D1 表结构
+        if: steps.schema_change.outputs.changed == 'true'
         run: npx wrangler d1 execute "${D1_DATABASE_NAME}" --remote --file=./schema.sql
         env:
           CLOUDFLARE_API_TOKEN: ${{ env.CF_AUTH_TOKEN }}

@@ -16,7 +16,17 @@ const TTL_SHORT_MS = 24 * 3600 * 1000; // 未勾选：1 天
  *    · 登出由 destroySession 精确失效该 token
  *    · 带 ?_= 的强制刷新请求也清一次，保证「保存即生效」跨 isolate 不卡
  *  WeakMap 按 env.DB 隔离，回归里多个内存库不会互相串用户。 */
-export const SESSION_CACHE_TTL = 15_000;
+/* 紧急省流（2026-12-06 D1 95%）：15 秒 → 5 分钟。
+   每个新 isolate 首个带 Cookie 请求都要跑一次 sessions JOIN users，
+   多地区冷启动就是线性放大器。写操作统一 clearSessionCache()、
+   登出 invalidateSession(token)、后台带 ?_= 强制刷新都仍即时失效；
+   跨 isolate 的封禁 / 改角色最多滞后 5 分钟（额度 95% 时接受此权衡）。
+   可用环境变量 NOXC_SESSION_TTL_MS 调回小值。 */
+export const SESSION_CACHE_TTL = 300_000;
+export function sessionCacheTtl(env?: any): number {
+  const n = Number(env?.NOXC_SESSION_TTL_MS);
+  return Number.isFinite(n) && n >= 1000 && n <= 3_600_000 ? n : SESSION_CACHE_TTL;
+}
 const SESSION_CACHE_MAX = 4000;
 type SessionHit = { at: number; user: any };
 let sessionCaches = new WeakMap<object, Map<string, SessionHit>>();
@@ -89,7 +99,7 @@ export async function loadUser(c): Promise<void> {
 
   const cache = sessionMapFor(c.env);
   const hit = cache.get(token);
-  if (hit && Date.now() - hit.at < SESSION_CACHE_TTL) {
+  if (hit && Date.now() - hit.at < sessionCacheTtl(c.env)) {
     const u = hit.user;
     if (u && Number(u.expiresAt) >= now()) { c.set('user', u); return; }
     cache.delete(token);   // 会话已过期，重新查库

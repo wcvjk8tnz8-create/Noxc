@@ -192,9 +192,11 @@ const env = () => ({ DB: makeDb(), ROOT_DOMAIN: 'meoy.top', ROOT_DOMAINS: 'meoy.
   check(getConfigCache()?.siteName === 'Noxc', 'setConfigCache 后命中');
   invalidatePublicConfig();
   check(getConfigCache() === null, '写操作后失效，下一次重新构建');
-  check(CONFIG_TTL === 30_000 && CONFIG_CACHE_CONTROL.includes('max-age=30')
-    && CONFIG_CACHE_CONTROL.startsWith('private'),
-    '缓存 30 秒 + 浏览器私有缓存，不缓存含登录态的数据');
+  /* 2026-12-06 D1 95% 紧急：isolate 缓存 30s→5min；响应头 private→public，
+     让 d1Saver 的 Cache API 能跨 isolate 存一份（命中 0 rows read）。
+     白名单仍只含纯公开接口，含登录态的数据一律不入库。 */
+  check(CONFIG_TTL === 300_000 && CONFIG_CACHE_CONTROL === 'public, max-age=60',
+    '整响应缓存 5 分钟 + 公开缓存头，供跨 isolate 边缘缓存复用');
 }
 
 /* ───────────── C. 源码防回流（D1） ───────────── */

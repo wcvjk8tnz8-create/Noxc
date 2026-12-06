@@ -43,11 +43,13 @@ export type PublicStats = {
 const SNAPSHOT_KEY = 'public_stats_snapshot';
 /** 快照有效期：环境变量可调（秒），默认 10 分钟 */
 function snapshotTtl(env: any): number {
-  const n = Number(env?.PUBLIC_STATS_TTL || 600);
+  /* 紧急省流：默认 600s → 1800s。重算是一次 GROUP BY 全表扫（N 行 =
+     N rows read），域名多时一次就吃掉几千行，频率必须再降一个量级。 */
+  const n = Number(env?.PUBLIC_STATS_TTL || 1800);
   return (Number.isFinite(n) && n >= 30 ? n : 600) * 1000;
 }
 /** isolate 内缓存：连快照那 1 行都不重复读 */
-const MEM_TTL = 30_000;
+const MEM_TTL = 300_000;
 
 let cached: { at: number; value: PublicStats } | null = null;
 

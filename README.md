@@ -2832,3 +2832,75 @@ CI 在 Node 24 段新增「单字积分池隔离回归」。
 `idx_point_logs_user` 足够；`pointPools.ts` 也加了注释锁住，防止有人再补回去。
 新库同样不需要它。回归里增加反向断言，扫描 schema.sql 不得出现引用 `pool`
 列的 CREATE INDEX。
+
+#### Z.25 · D1 95% 紧急省流（2026-12-06）
+
+站长报「D1 95% 了，快点想办法」。前三轮（Z.22）已经压住了：统计快照、
+`/api/config` 整响应、静态资源、登录态 JOIN、能量页建表、欠能量闸门。
+**但都还是 isolate 内缓存** —— Cloudflare 每次请求可能落到不同 isolate，
+多地区冷启动时每个新 isolate 的首请求仍要跑 1 次 settings 全表读（几十行）
++ 1 次 sessions JOIN。请求量一大，这些「冷启动首请求」就是剩余放大器。
+这一轮把「跨 isolate」和「根本不进 Worker」两件事补齐。
+
+**① 跨 isolate 边缘缓存（最大收益，命中 = 0 rows read）**
+
+新增 `src/middleware/d1Saver.ts`，挂在 `bootstrap` **之前**：
+用 Cloudflare **Cache API** 把 7 个纯公开 GET（`/api/health`、`/api/config`、
+`/api/stats`、`/api/terms`、`/api/rules`、`/api/showcase`、
+`/api/delegation/providers`）的整份响应存到边缘，60 秒跨 isolate 共享。
+命中后请求**根本不进 Worker 业务逻辑**，`bootstrap` / `buildConfigData` /
+`publicStats` 一次都不跑，不是「少读几行」而是 0 rows read。
+
+边界卡得很紧：白名单只含无用户态接口；带 Cookie、`?_=` 强制刷新、非 GET、
+非 200、带 `Set-Cookie` 一律不读不写缓存；Cache API 不可用时静默降级。
+`/api/config` 响应头从 `private, max-age=30` 改成 `public, max-age=60`
+（本来就是公开数据且有 publicCors），浏览器侧也顺带缓存一份。
+
+**② SPA 空壳与 .html 独立页整段跳过 D1**
+
+`bootstrap` 原来只对「有静态资源扩展名」的路径短路，导致 `/`、`/dashboard`、
+`/energy` 这些**每个页面直达 / 刷新**仍跑 `ensureMigrations + mergeRootEnv`
+（冷 isolate 固定 1 次 settings 全表读）。其实它们只是空 React 壳，数据全由
+`/api/*` 自己取。现在按 `spaRoutes.ts` 的白名单 `isSpaShell()` 整段跳过；
+白名单唯一来源，不会误伤 `/energy/callback`、`/energy/notify` 这些真要查库的
+服务端回调。另外 `ASSET_EXT` 漏了 `html`，`/store.html` 这类独立静态页也一直在
+白跑 D1，一并补上。
+
+**③ 冷启动 TTL 从「秒级」提到「分钟级」**
+
+| | 旧 | 新 |
+|---|---|---|
+| session 缓存 | 15 秒 | **5 分钟** |
+| settings 全表缓存 | 30 秒 | **5 分钟** |
+| config 整响应缓存 | 30 秒 | **5 分钟** |
+| 公开统计快照（`GROUP BY` 全表扫） | 10 分钟 | **30 分钟** |
+| 统计 isolate 内存缓存 | 30 秒 | **5 分钟** |
+
+写操作统一 `clearSessionCache()` / `invalidateSettings()` / `invalidatePublicConfig()`
+仍即时失效本 isolate；登出精确失效 token；后台保存后前端带 `?_=`
+强制 fresh，跨 isolate 也立即生效。**代价如实说**：跨 isolate 的封禁 / 改角色 /
+配置变更最多滞后 5 分钟，额度 95% 时接受此权衡；都可用环境变量
+`NOXC_SESSION_TTL_MS` / `NOXC_SETTINGS_TTL_MS` / `PUBLIC_STATS_TTL` 调回小值。
+
+顺手把 `/api/rules`（登录页每次打开都调）从直查 settings 改成走统一缓存层。
+
+**④ 部署本身不再白烧一次 D1**
+
+CI 原来**每次部署**都跑完整 `schema.sql`（一堆 `CREATE TABLE IF NOT EXISTS` /
+`PRAGMA` / `UPDATE` / `INSERT OR IGNORE`），对已建好的大库是一笔固定读取。
+现在 `checkout fetch-depth: 2` + `git diff HEAD^ HEAD --name-only | grep -qx
+schema.sql`，**只有 schema.sql 真的变了才初始化**；拿不到父提交时兜底照常跑。
+本轮只改 Worker 代码 / 前端 / CI，不改表结构 → 部署**零远程 D1 操作**。
+
+**验证**：新增 `scripts/d1-saver-regression.ts`，真跑 Hono + 计数版 mock D1：
+首次 MISS 1 次读取，第二次 HIT **0 rows read**；带 Cookie / `?_=` / 用户态 /
+POST / 非 200 都不入库；SPA 壳与服务端回调的边界；TTL 与响应头；CI 条件
+初始化；**反向对照**关掉 Cache API 后第二次确实再读 1 次（证明 0 不是断言写松）。
+专项 35 项、三轮 D1 回归 50/49/28、健康巡检 1120、全量 38 套 0 失败。
+
+**如实说的两点**
+1. 已经消耗掉的额度不会回来。D1 免费额度按 UTC 日重置（北京时间 08:00），
+   这轮是**止住继续涨**，不是把今天的配额变回去。若已超限报错，只能等重置
+   或升级套餐；站点没有、也不会再挂「暂停访问至 08:00」那种时间闸门。
+2. 边缘缓存副本 60 秒、配置跨 isolate 最多滞后 5 分钟，是紧急状态下的
+   取舍。额度恢复后把上面几个 TTL 环境变量调回小值即可，无需改代码。

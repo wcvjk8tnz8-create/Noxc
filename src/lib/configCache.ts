@@ -12,8 +12,11 @@
  * 前端 resetBranding() 再带 cache-buster 强制拉一次，保证「保存即生效」。
  */
 let cache: { at: number; data: any } | null = null;
-export const CONFIG_TTL = 30_000;
-export const CONFIG_CACHE_CONTROL = 'private, max-age=30';
+/* 紧急省流（2026-12-06 D1 95%）：isolate 缓存 30s → 5min；
+   响应头 private → public，让 d1Saver 的 Cache API 能跨 isolate 存一份，
+   命中后连 Worker 逻辑都不跑（0 rows read）。后台写操作已有全局失效。 */
+export const CONFIG_TTL = 300_000;
+export const CONFIG_CACHE_CONTROL = 'public, max-age=60';
 
 export function getConfigCache(): any | null {
   return cache && Date.now() - cache.at < CONFIG_TTL ? cache.data : null;

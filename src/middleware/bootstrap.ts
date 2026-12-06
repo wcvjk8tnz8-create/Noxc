@@ -17,15 +17,31 @@
 import { mergeRootEnv } from '../lib/rootStore.js';
 import { ensureMigrations } from '../lib/runtimeMigrations.js';
 import { invalidateSettings } from '../lib/settingsCache.js';
+import { spaFallbackPaths } from '../lib/spaRoutes.js';
 import { loadUser, clearSessionCache } from './auth.js';
 
 /** 静态资源路径：Worker 只需把它交给 ASSETS，不需要任何数据库上下文 */
-const ASSET_EXT = /\.(?:css|js|mjs|map|json|txt|xml|png|jpe?g|webp|gif|ico|svg|woff2?|ttf|otf|eot|mp4|webmanifest)$/i;
+/* html 也算静态文件：/store.html、/whois.html 这类独立页是构建时生成的
+   ASSETS 文件，Worker 不需要任何数据库上下文。旧版漏了 html，导致
+   /store.html 每个请求都跑 ensureMigrations + mergeRootEnv（冷 isolate 1 次
+   settings 全表读），D1 95% 时这笔不该花。 */
+const ASSET_EXT = /\.(?:css|js|mjs|map|json|txt|xml|html?|png|jpe?g|webp|gif|ico|svg|woff2?|ttf|otf|eot|mp4|webmanifest)$/i;
 const ASSET_PREFIX = /^\/(?:assets|img|css|js|fonts|static|docs)\//i;
 const ASSET_FILE = /^\/(?:favicon\.ico|robots\.txt|sitemap\.xml|manifest\.webmanifest|apple-touch-icon\.png)$/i;
 
 export function isStaticAsset(path: string): boolean {
   return ASSET_EXT.test(path) || ASSET_PREFIX.test(path) || ASSET_FILE.test(path);
+}
+
+/* SPA 直达页（/、/dashboard、/energy …）只是空的 React 壳，真正的数据由
+   /api/* 自己取。旧版它们不算 isStaticAsset，于是**每个页面直达 / 刷新**
+   都要跑 ensureMigrations + mergeRootEnv —— 冷 isolate 首个请求固定 1 次
+   settings 全表读。D1 95% 时这是最不该花的一笔：整段跳过，零 D1。
+   白名单来自 spaRoutes.ts（唯一来源），不会误伤 /energy/callback、
+   /energy/notify 这些真正要查库的服务端回调。 */
+const SPA_SHELLS = new Set(spaFallbackPaths());
+export function isSpaShell(path: string): boolean {
+  return SPA_SHELLS.has(path) || (path.length > 1 && SPA_SHELLS.has(path.replace(/\/+$/, '')));
 }
 
 /** 纯公开接口：不读登录态，连一次 sessions JOIN 都省掉。
@@ -49,8 +65,8 @@ export async function bootstrap(c: any, next: () => Promise<void>): Promise<any>
     fresh = u.searchParams.has('_');
   } catch { /* 畸形 URL：按非静态处理，后续路由自己报错 */ }
 
-  // 静态资源：连 c.set 都不做，彻底零 D1
-  if (isStaticAsset(path)) return next();
+  // 静态资源 + SPA 空壳：连 c.set 都不做，彻底零 D1
+  if (isStaticAsset(path) || isSpaShell(path)) return next();
 
   // 后台保存配置后前端带 ?_= 刷新：强制绕过本地配置缓存，保证「保存即生效」；
   // 登录态缓存也一起清，避免刚改完角色 / 封禁却还读 15 秒前的旧 user。

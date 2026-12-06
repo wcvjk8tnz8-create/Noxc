@@ -23,7 +23,16 @@
  * 降级：settings 表未建 / D1 抖动时返回空 Map，各调用点回落环境变量或内置默认，
  * 与优化前行为一致，不会让站点挂掉。
  */
-export const SETTINGS_TTL = 30_000;
+/* 紧急省流（2026-12-06 D1 95%）：30 秒 → 5 分钟。
+   每个冷 isolate 首请求固定 1 次 `SELECT key,value FROM settings`（几十行），
+   高频请求下这是最大一笔固定成本。任何写操作都 invalidateSettings()，
+   后台保存后前端带 ?_= 会强制 fresh；跨 isolate 配置最多滞后 5 分钟。
+   可用 NOXC_SETTINGS_TTL_MS 调回。 */
+export const SETTINGS_TTL = 300_000;
+function settingsTtl(env: any): number {
+  const n = Number(env?.NOXC_SETTINGS_TTL_MS);
+  return Number.isFinite(n) && n >= 1000 && n <= 3_600_000 ? n : SETTINGS_TTL;
+}
 
 type Cache = { at: number; map: Map<string, string> };
 let caches = new WeakMap<object, Cache>();
@@ -39,7 +48,7 @@ function cacheKey(env: any): object {
 export async function allSettings(env: any, fresh = false): Promise<Map<string, string>> {
   const key = cacheKey(env);
   const hit = fresh ? undefined : caches.get(key);
-  if (hit && Date.now() - hit.at < SETTINGS_TTL) return hit.map;
+  if (hit && Date.now() - hit.at < settingsTtl(env)) return hit.map;
 
   /* 并发击穿防护：loadExtra 用 Promise.all 同时读 4 个 key，缓存还没落盘时
      四个调用会各自发一次全表查询。同一个 binding 的并发请求共用这个 promise。 */

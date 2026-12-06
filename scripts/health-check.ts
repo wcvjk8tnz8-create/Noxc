@@ -1903,8 +1903,26 @@ check(/app\.use\('\*', bootstrap\)/.test(idxSrc)
   && !/await ensureOauthTables\(c\.env\)/.test(idxSrc),
   'index.ts 只挂 bootstrap，旧的逐请求 D1 中间件不再叠层');
 check(/app\.use\('\*', bootstrap\)/.test(idxSrc)
-  && /isStaticAsset\(path\)\) return next\(\)/.test(bootSrc),
-  '静态资源整段跳过数据库上下文（第二轮主要收益）');
+  && /isStaticAsset\(path\) \|\| isSpaShell\(path\)\) return next\(\)/.test(bootSrc),
+  '静态资源 + SPA 空壳整段跳过数据库上下文（第二轮 + 第四轮主要收益）');
+/* ── 第四轮：D1 95% 紧急省流（2026-12-06） ── */
+const saverSrc = read('src/middleware/d1Saver.ts');
+const saverCI = read('.github/workflows/deploy.yml');
+check(/app\.use\('\*', d1Saver\)/.test(idxSrc)
+  && idxSrc.indexOf("app.use('*', d1Saver)") < idxSrc.indexOf("app.use('*', bootstrap)"),
+  'd1Saver 挂在 bootstrap 之前：边缘缓存命中后业务逻辑整个不跑');
+check(/caches\?\.default/.test(saverSrc) && /hasCookie/.test(saverSrc)
+  && /searchParams\.has\('_'\)/.test(saverSrc),
+  'd1Saver 用 Cache API 跨 isolate 缓存，带 Cookie / ?_= 强刷一律绕过');
+check(!/\/api\/points\/me|\/api\/subdomains|\/api\/admin/.test(
+  (saverSrc.match(/const PUBLIC_CACHE_EXACT = new Set\(\[[\s\S]*?\]\)/) || [''])[0]),
+  '公开缓存白名单不含任何用户态 / 后台路径');
+check(/d1-saver-regression\.ts/.test(saverCI),
+  'D1 省流专项回归进 CI');
+check(/id: schema_change/.test(saverCI)
+  && /if: steps\.schema_change\.outputs\.changed == 'true'/.test(saverCI)
+  && /fetch-depth: 2/.test(saverCI),
+  'CI 仅 schema.sql 变更才初始化 D1，本轮部署零远程 D1 操作');
 check(/invalidatePublicConfig\(\);[\s\S]{0,600}invalidateSettings\(\);/.test(idxSrc),
   '写操作同时失效 config 与统一配置缓存，保存即生效不破');
 check(/inflight\.get\(key\)|const pending = fresh/.test(scSrc)

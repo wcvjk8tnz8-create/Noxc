@@ -194,10 +194,13 @@ app.get('/terms', (c) => {
 
 // 规则摘要（登录页展示）
 app.get('/rules', async (c) => {
-  const row = await c.env.DB.prepare("SELECT value FROM settings WHERE key = 'max_accounts_per_ip'").first();
+  /* 紧急省流：登录页每次打开都调 /rules，旧版直查 settings 1 次；
+     改走 settingsCache 统一入口，命中后 0 rows read。 */
+  const { readSetting } = await import('../lib/settingsCache.js');
+  const raw = await readSetting(c.env, 'max_accounts_per_ip');
   const rule = await emailRuleOf(c.env);
   return ok(c, {
-    maxAccountsPerIp: Number(row?.value || 2),
+    maxAccountsPerIp: Number(raw || 2),
     allowedEmailDomains: allowedDomains(c.env),
     emailRule: rule,
     emailRuleHint: emailRuleHint(rule),
