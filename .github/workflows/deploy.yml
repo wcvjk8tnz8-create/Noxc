@@ -85,7 +85,16 @@ jobs:
       # 固化历次线上踩过的坑：CSS 括号、词典重复键、明文密钥、零 HTML / 零 JS、
       # 弹窗遮罩 / Toast / 抽屉动效、双动效引擎、未声明标识符。
       - name: 静态健康巡检
-        run: npx tsx scripts/health-check.ts
+        run: |
+          set +e
+          npx tsx scripts/health-check.ts > /tmp/hc.log 2>&1
+          code=$?
+          cat /tmp/hc.log
+          if [ "$code" != "0" ]; then
+            # 失败原因直接打成 annotation，唔使再落日志頁慢慢搵
+            grep -E '✗|Error|error|FAIL|Cannot find|not found' /tmp/hc.log | head -20 | while IFS= read -r line; do echo "::error::$line"; done
+          fi
+          exit $code
 
       # GitHub OAuth / Star 奖励：真跑 Hono 路由 + 内存 D1 + mock GitHub API
       - name: GitHub OAuth 回归
