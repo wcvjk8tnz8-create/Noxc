@@ -320,6 +320,57 @@ async function main() {
       'H3 · 覆盖价也是从单字池扣，普通池 100 不能串用');
   }
 
+  /* ═════ J. 旧库升级：把新 schema.sql 跑在「没有 pool / apply_pool /
+     short_points」的老表上，必须整体成功（70c2e11 首次部署就挂在
+     CREATE INDEX 引用尚不存在的 pool 列）。 ═════ */
+  {
+    const legacy = new DatabaseSync(':memory:');
+    /* 从当前 schema.sql 反向生成「升级前」的旧版：去掉这次新增的
+       short_points 表、point_logs.pool 列、subdomains.apply_pool 列。
+       手搓残缺表会被 schema.sql 里的历史迁移 UPDATE 语句误伤（例如
+       `UPDATE ... perpetual`），必须用完整旧版才测得准。 */
+    const oldSchema = SCHEMA
+      .replace(/-- 单字积分池[\s\S]*?CREATE TABLE IF NOT EXISTS short_points \([\s\S]*?\);/, '')
+      .replace(/^\s*pool\s+TEXT\s+NOT NULL DEFAULT 'normal'.*$/m, '')
+      .replace(/^\s*apply_pool\s+TEXT NOT NULL DEFAULT 'normal'.*$/m, '');
+    check(!/CREATE TABLE IF NOT EXISTS short_points/.test(oldSchema)
+      && !/\bpool\s+TEXT/.test(oldSchema) && !/apply_pool\s+TEXT/.test(oldSchema),
+      'J0 · 反向生成的旧版 schema 确实没有新表 / 新列');
+    legacy.exec(oldSchema);
+    let schemaOk = true;
+    let schemaErr = '';
+    try { legacy.exec(SCHEMA); } catch (e) { schemaOk = false; schemaErr = String(e); }
+    check(schemaOk, `J1 · 旧库直接执行新 schema.sql 成功（${schemaErr || '无报错'}）`);
+    // 再让运行期迁移补列；补完两列都存在
+    const wrap = {
+      prepare(sql: string) {
+        let args: any[] = [];
+        const self: any = {
+          bind(...v: any[]) { args = v.map((x) => x === undefined ? null : x); return self; },
+          async first() { return legacy.prepare(sql).get(...args) ?? null; },
+          async all() { return { results: legacy.prepare(sql).all(...args) }; },
+          async run() {
+            const r: any = legacy.prepare(sql).run(...args);
+            return { meta: { changes: Number(r.changes || 0), last_row_id: Number(r.lastInsertRowid || 0) } };
+          },
+        };
+        return self;
+      },
+    };
+    resetPoolSchemaCache();
+    let migrateOk = true;
+    try { await ensurePoolSchema(wrap); } catch (e) { migrateOk = false; schemaErr = String(e); }
+    check(migrateOk, `J2 · 运行期 ensurePoolSchema 给旧库补列成功（${schemaErr || '无报错'}）`);
+    const cols = (t: string) => (legacy.prepare(`PRAGMA table_info(${t})`).all() as any[])
+      .map((r: any) => String(r.name));
+    check(cols('point_logs').includes('pool') && cols('subdomains').includes('apply_pool'),
+      'J3 · 补列后两表都有池字段');
+    const shortTable = (legacy.prepare(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='short_points'").all() as any[]);
+    check(shortTable.length === 1, 'J4 · 旧库也补出 short_points 独立表');
+    legacy.close();
+  }
+
   /* ═════ I. 静态断言与反向对照 ═════ */
   {
     const schema = read('schema.sql');
@@ -338,6 +389,11 @@ async function main() {
       && /pool\s+TEXT\s+NOT NULL DEFAULT 'normal'/.test(schema)
       && /apply_pool\s+TEXT NOT NULL DEFAULT 'normal'/.test(schema),
       'I1 · schema 真建独立表 + 两处池列，不是只加注释');
+    /* 旧库补列在运行期，schema.sql 里的 pool 索引会先于列存在而让
+       D1 初始化整体失败（70c2e11 首次部署实测）。 */
+    const idxLines = schema.split('\n').filter((l) => /CREATE INDEX/i.test(l));
+    check(!idxLines.some((l) => /\(\s*[^)]*\bpool\b/i.test(l)),
+      'I1b · schema.sql 不建引用 pool 列的索引（旧库先执行会 no such column）');
     check(/short_initial_points/.test(schema) && /SHORT_INITIAL_DEFAULT = 0/.test(pools),
       'I2 · 单字池初始额度默认 0，由管理员发放');
     check(/poolForShort\(short\)/.test(subR) && /apply_pool = \?/.test(subR),

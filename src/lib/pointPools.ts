@@ -87,6 +87,9 @@ export async function ensurePoolSchema(db): Promise<void> {
       `ALTER TABLE subdomains ADD COLUMN apply_pool TEXT NOT NULL DEFAULT 'normal'`
     ).run();
   }
+  /* 不建 pool 索引：旧库补列发生在这里，而 schema.sql 的 CREATE INDEX
+     会先于本函数执行并因列不存在而让 D1 初始化整体失败。单人流水最多
+     20 条，复用 idx_point_logs_user 即可。 */
   poolSchemaReady.add(key);
 }
 

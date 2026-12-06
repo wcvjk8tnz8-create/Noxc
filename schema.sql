@@ -80,7 +80,11 @@ CREATE TABLE IF NOT EXISTS point_logs (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_point_logs_user ON point_logs(user_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_point_logs_pool ON point_logs(user_id, pool, created_at DESC);
+-- ★ 不要在这里建引用 pool 的索引：旧库的 point_logs 表早就存在，
+--   CREATE TABLE IF NOT EXISTS 不会给它补列，pool 由运行期 ensurePoolSchema()
+--   的 PRAGMA + ALTER 才加得上去。索引写在 schema.sql 里会**先于补列执行**，
+--   直接 `no such column: pool` 让整个 D1 初始化失败（2026-12-06 首次部署实测）。
+--   pool 查询单人最多 20 条，复用 idx_point_logs_user 足够，不另建索引。
 
 -- 每日签到（同一天只能领一次，按站点时区计）
 CREATE TABLE IF NOT EXISTS checkins (

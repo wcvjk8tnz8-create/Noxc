@@ -2815,3 +2815,20 @@ computed `background-color` 非透明、`backdrop-filter` 含 blur、文字与�
 
 专项 45 项、健康巡检 1114、DC 51、能量 307、全量 37 套回归 0 失败。
 CI 在 Node 24 段新增「单字积分池隔离回归」。
+
+##### Z.24.1 · 首次部署踩坑：pool 索引不能写进 schema.sql
+
+`70c2e11` 首次部署时，类型检查、健康巡检、积分池专项回归、Vite 构建
+全部 success，唯独**「初始化 D1 表结构」失败**、部署被 skipped。
+
+根因：`schema.sql` 里写了一条
+`CREATE INDEX ... ON point_logs(user_id, pool, created_at DESC)`。
+线上 `point_logs` 表是老表，`CREATE TABLE IF NOT EXISTS` **不会给已存在的表
+补列**；`pool` 列实际由运行期 `ensurePoolSchema()` 的 PRAGMA + ALTER 才加得
+上去。索引却随 `schema.sql` **先于补列执行**，直接
+`no such column: pool` 让整份 SQL 失败。
+
+修法：**删掉这条索引**，不做延迟建索引。单人积分流水最多 20 条，复用既有
+`idx_point_logs_user` 足够；`pointPools.ts` 也加了注释锁住，防止有人再补回去。
+新库同样不需要它。回归里增加反向断言，扫描 schema.sql 不得出现引用 `pool`
+列的 CREATE INDEX。
