@@ -32,7 +32,7 @@ export const CLOUD_INLINE_SCRIPT = String.raw`<script>
     ' float c=c1*.70+c2*(.26+layers*.18);',
     ' float lo=.32+uContrast*.05,hi=.66+uContrast*.12;',
     ' float d=smoothstep(lo,hi,c);d*=mix(.86,1.,1.-uv.y);d=clamp(d*uCover,0.,1.);',
-    ' vec3 litHi=min(uCloud*1.25,vec3(1.));',
+    ' vec3 litHi=min(uCloud*1.12,vec3(1.));',
     ' vec3 lit=mix(uCloud*.86,litHi,smoothstep(.42,.90,c1+.18));',
     ' float rim=smoothstep(lo,lo+.09,c)-smoothstep(hi-.09,hi,c);',
     ' lit+=vec3(clamp(rim,0.,1.))*.12;',

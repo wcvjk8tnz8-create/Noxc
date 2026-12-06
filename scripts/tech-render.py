@@ -106,7 +106,24 @@ HERO = '''
         <div class="st-card"><h3>社区</h3><p>案例展示与工单支持。</p></div>
       </div>
     </section>
+    <section class="rv-cta rv-reveal st-cta" style="--i:7">
+      <div><h2>Ready to explore?</h2><p>浏览全部服务，或者先注册一个免费域名。</p></div>
+      <a class="rv-pill ink st-btn-primary" href="/services">浏览全部服务 →</a>
+    </section>
   </main>
+  <footer class="nk-foot rv-foot st-foot">
+    <div class="rv-foot-in st-foot-in">
+      <div class="rv-fcol st-foot-brand">
+        <div class="st-fbrand">Noxc</div>
+        <p class="rv-fdesc">免费、开源的二级域名分发与 DNS 管理系统。</p>
+        <p class="rv-fdesc">基于 Cloudflare Workers + D1。</p>
+        <p class="st-fslogan">Free domain first. Everything else follows.</p>
+      </div>
+      <div class="rv-fcol"><h4>产品</h4><a href="/register">免费子域名</a><a href="/whois">WHOIS 查询</a><a href="/dashboard">域名管理</a><a href="/energy">能量兑换</a></div>
+      <div class="rv-fcol"><h4>支撑</h4><a href="/docs">服务文档</a><a href="/report">报告滥用</a><a href="/tickets">申请纪录</a></div>
+      <div class="rv-fcol"><h4>更多</h4><a href="https://github.com">GitHub ↗</a><a href="/feedback">问题反馈 ↗</a><a href="/license">MIT License</a></div>
+    </div>
+  </footer>
 '''
 
 
@@ -156,6 +173,34 @@ def cloud_coverage(p: Path, dark: bool) -> tuple:
         return ratio((0, 0, 160, 50)), ratio((0, 50, 160, 100)), ratio((0, 0, 160, 100))
     except Exception:
         return (-1.0, -1.0, -1.0)
+
+
+def footer_text_energy(p: Path) -> float:
+    """底部实拍的文字高频能量：字越清晰，相邻像素亮度差越大。
+
+    玻璃底板会把云糊成柔和底（高频低），但文字笔画仍是高频。若 footer
+    文字直接压在亮云上、颜色又接近底色，这个值会明显偏低。用来守住
+    「可见度达标 ≠ 文字可读」这一面，而不只是测云占比。
+    """
+    try:
+        from PIL import Image
+        im = Image.open(p).convert('L')
+        w, h = im.size
+        crop = im.crop((int(w * .06), int(h * .18), int(w * .94), int(h * .94)))
+        crop = crop.resize((240, 120))
+        px = list(crop.getdata())
+        # 水平相邻差 + 垂直相邻差的平均
+        diff = 0
+        n = 0
+        for y in range(120):
+            for x in range(239):
+                diff += abs(px[y * 240 + x] - px[y * 240 + x + 1]); n += 1
+        for y in range(119):
+            for x in range(240):
+                diff += abs(px[y * 240 + x] - px[(y + 1) * 240 + x]); n += 1
+        return round(diff / max(1, n), 2)
+    except Exception:
+        return -1.0
 
 
 def variance_of_png(p: Path) -> float:
@@ -261,6 +306,13 @@ def main():
                 headPos:getComputedStyle(document.querySelector('.rv-head')).position,
                 headZ:getComputedStyle(document.querySelector('.rv-head')).zIndex,
                 bodyBg:getComputedStyle(document.body).backgroundColor,
+                ctaBg:getComputedStyle(document.querySelector('.rv-cta')).backgroundColor,
+                ctaBlur:getComputedStyle(document.querySelector('.rv-cta')).backdropFilter,
+                footBg:getComputedStyle(document.querySelector('.rv-foot')).backgroundColor,
+                footBlur:getComputedStyle(document.querySelector('.rv-foot')).backdropFilter,
+                footLinkColor:getComputedStyle(document.querySelector('.rv-fcol > a')).color,
+                footH4Color:getComputedStyle(document.querySelector('.rv-fcol h4')).color,
+                ctaPColor:getComputedStyle(document.querySelector('.rv-cta p')).color,
                 fallback:bg.classList.contains('cloud-fallback'),
                 gl:!!c.getContext('webgl'),
                 revealOpacity:getComputedStyle(document.querySelector('.rv-reveal')).opacity,
@@ -304,10 +356,48 @@ def main():
                   f'[{label}] canvas 与背板同尺寸，铺满整个视口（{info.get("w")}×{info.get("h")} vs {info.get("bgW")}×{info.get("bgH")}）')
             check(info.get('heroBg') == 'none' and info.get('heroBgColor') in ('rgba(0, 0, 0, 0)', 'transparent'),
                   f'[{label}] Hero 背景透明，不会挡住整屏云（{info.get("heroBg")} / {info.get("heroBgColor")}）')
+            # ★ 四次收口：可见度达标后，CTA / footer 必须有玻璃承载层，
+            #   否则浅灰小字会被亮云吃掉（用户截图「可见度：」）。
+            for nm in ('cta', 'foot'):
+                bgc = info.get(nm + 'Bg') or ''
+                check(bgc not in ('', 'rgba(0, 0, 0, 0)', 'transparent')
+                      and 'blur' in (info.get(nm + 'Blur') or ''),
+                      f'[{label}] {nm.upper()} 有磨砂玻璃底板，文字不直接压在云上（{bgc}）')
+            def lum(rgb):
+                import re as _re
+                m = _re.findall(r'[\d.]+', rgb or '')
+                if len(m) < 3: return -1
+                return (0.2126 * float(m[0]) + 0.7152 * float(m[1]) + 0.0722 * float(m[2])) / 255
+            txt, plate = lum(info.get('footLinkColor')), lum(info.get('footBg'))
+            if txt >= 0 and plate >= 0:
+                check(abs(txt - plate) > 0.34,
+                      f'[{label}] footer 文字与底板亮度差 {abs(txt-plate):.2f} > 0.34（字读得清）')
             check(not errors, f'[{label}] 零 JS 错误' + (f'：{errors[:1]}' if errors else ''))
 
             out = PREVIEW / f'tech_{label}.png'
             pg.screenshot(path=str(out), full_page=False)
+
+            # 滚到底部：截 CTA + footer 实拍，守「文字可读」这一面。
+            # 之前实拍只拍首屏，footer 根本不在视野里 —— 第二个盲区。
+            pg.evaluate("() => window.scrollTo(0, document.body.scrollHeight)")
+            pg.wait_for_timeout(350)
+            fout = PREVIEW / f'tech_footer_{label}.png'
+            pg.screenshot(path=str(fout), full_page=False)
+            energy = footer_text_energy(fout)
+            if energy >= 0:
+                check(energy > 2.0,
+                      f'[{label}] 底部实拍文字高频能量 {energy} > 2（CTA/footer 的字读得清，不是糊在云上）')
+            scrolled = pg.evaluate("""() => {
+              const c=document.getElementById('techCloudCanvas');
+              const bg=document.getElementById('bg');
+              return {y:Math.round(window.scrollY||0),
+                      pos:getComputedStyle(bg).position,
+                      w:Math.round(c.getBoundingClientRect().width),
+                      h:Math.round(c.getBoundingClientRect().height)};
+            }""")
+            check(scrolled['y'] > 100 and scrolled['pos'] == 'fixed'
+                  and scrolled['w'] >= vp['width'] - 2 and scrolled['h'] >= vp['height'] - 2,
+                  f'[{label}] 滚到底部后云背板仍 fixed 且铺满视口（scrollY={scrolled["y"]}）')
             IMAGES.append(str(out))
             var = variance_of_png(out)
             if var >= 0:

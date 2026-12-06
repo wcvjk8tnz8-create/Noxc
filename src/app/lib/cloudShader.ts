@@ -94,7 +94,7 @@ const FRAG = [
   '  d *= mix(0.86, 1.0, 1.0 - uv.y);',
   '  d = clamp(d * uCover, 0.0, 1.0);',
   /* 受光：底部偏灰、顶部更亮；再叠一道云边高光，边界更立体 */
-  '  vec3 litHi = min(uCloud * 1.25, vec3(1.0));',
+  '  vec3 litHi = min(uCloud * 1.12, vec3(1.0));',
   '  vec3 lit = mix(uCloud * 0.86, litHi, smoothstep(0.42, 0.90, c1 + 0.18));',
   '  float rim = smoothstep(lo, lo + 0.09, c) - smoothstep(hi - 0.09, hi, c);',
   '  lit += vec3(clamp(rim, 0.0, 1.0)) * 0.12;',

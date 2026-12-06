@@ -2716,3 +2716,43 @@ relative / z-index:1 / isolate，实拍还要断言 computed `isolation:isolate`
 验证：实拍 76 项全绿（亮 67% / 暗 41% / 手机 76% / 暂停 41%，上下半屏
 都有云；canvas 在 `#bg` 内、`.st-page` 层叠上下文、顶栏 sticky 全部断言）、
 专项回归 75 项、全量 36 套 0 失败。
+
+#### Z.23.3 · 「可见度：」—— 可见度达标之后的文字承载层（2026-12-06）
+
+用户第四次截图（滚到页面底部，暗色）只写了「可见度：」：云确实**布满整屏、
+非常明显**了，但 CTA「Ready to explore?」与四栏 footer 是透明描边，浅灰小字
+（`--zx-body` / `--zx-muted`）压在大片亮蓝白云上几乎读不出。这是「可见度拉满」
+的副作用，**不能靠把云调淡来修**（用户明确要可见度、要布满整个背景）。
+
+**两个盲区叠加，所以之前全绿却没发现**
+
+1. 第 13 段把 `.rv-main > section` 和 `.rv-foot` 一起 `background: transparent`
+   `!important`，把 `skin.css` 1431 的 CTA 纸白底、1448 本来透明的 footer
+   统统压成透明；第 14 段只给 Hero 左栏 `.yn-hero-copy` 加了玻璃底板。
+2. `tech-render.py` 的等效 DOM **只到产品卡 section**，没有 CTA / footer；截图
+   又是 `full_page=False` 只拍首屏。footer 根本不在实拍视野里。
+   而断言只测「云像素占比」（守云在不在），从不测「文字对比度」。
+   性质与 Z.23.2 的实拍作弊同类：断言守了 A 面，漏了 B 面。
+
+**修法：云不动，只给文字落点加玻璃**
+
+- 第 13 段透明名单改成 `.rv-main > section:not(.rv-cta)`，并**移除 `.rv-foot`**；
+  普通 section 容器仍透明，云从卡片之间、section 之间、页面左右边缘大面积露出。
+- 新增第 15 段：`.rv-cta` / `.rv-foot` 给 `var(--tech-glass-2)` + `blur(20px)`
+  + 发光边 + 阴影。blur 把云糊成柔和底（暗色压暗 / 亮色压亮），文字回到高对比；
+  footer 只留上边框与顶部圆角，不做悬浮胶囊。
+- footer / CTA 文字亮色压到 `--zx-ink`、暗色提到 `--md-on-surface`，
+  不再用浅灰 `--zx-muted` / `--zx-body`。
+- 暗色云高光上限 `min(uCloud*1.25, 白)` → `min(uCloud*1.12, 白)`，
+  避免把 `#7ea9e8` 的蓝云推成大片纯白破坏蓝+黑；亮色云本来就是白，不受影响。
+
+**实拍补齐两个守门员**：等效 DOM 加回 CTA 与四栏 footer；首屏截图后再
+`scrollTo(bottom)` 截 `tech_footer_{label}.png`，用 `footer_text_energy()`
+量文字高频能量（相邻像素亮度差）守「字读得清」，另断言 CTA/footer 的
+computed `background-color` 非透明、`backdrop-filter` 含 blur、文字与底板
+亮度差 > 0.34。同时断言滚到底部后 `#bg` 仍 fixed 且铺满视口 —— 顺带证明
+「滚动时始终铺满」不是首屏专属。云覆盖率检查一条没删，防止靠藏云换可读性。
+
+验证：实拍 96 项全绿（亮/暗/手机/暂停四态；footer 文字高频 3.62–4.91 > 2、
+亮度差 0.87–0.88 > 0.34；云整屏占比仍 41%–76%、上下半屏都 >10%）、
+专项回归 80 项、全量 36 套 0 失败、形态层零颜色字面量。

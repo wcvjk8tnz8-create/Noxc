@@ -2106,12 +2106,14 @@ html body.page-home.page-store .st-page {
   z-index: 1 !important;
   isolation: isolate;
 }
-/* 内容区整条透出云：main / 各 section / footer 不再有不透明底。
-   顶栏、卡片、输入框仍保持玻璃（12.2 / 12.3 / 12.8），保证文字可读。 */
+/* 内容区整条透出云：main / 普通 section 容器透明，云从卡片之间、
+   section 之间、页面左右边缘大面积露出。★ 但 **文字承载层不能透明**：
+   .rv-cta 与 .rv-foot 从名单中排除，由第 15 段给玻璃底板 —— 否则四栏
+   footer 的灰色小字会直接压在亮云上，对比度归零（用户截图「可见度：」
+   里 footer 的「产品 / 支撑 / 更多」几乎看不见）。 */
 html body.page-home.page-store .st-page,
 html body.page-home.page-store .rv-main,
-html body.page-home.page-store .rv-main > section,
-html body.page-home.page-store .rv-foot {
+html body.page-home.page-store .rv-main > section:not(.rv-cta) {
   background: transparent !important;
   background-image: none !important;
 }
@@ -2192,3 +2194,61 @@ html[data-theme="dark"] body.page-home.page-store .st-finder-sub {
   color: var(--md-on-surface) !important;
   text-shadow: 0 1px 10px var(--tech-glass-2) !important;
 }
+
+/* ══════════════════════════════════════════════════════════════════════
+   15. 可见度达标之后的「文字承载层」（2026-12-06 四次收口）
+   ──────────────────────────────────────────────────────────────────────
+   用户截图「可见度：」—— 云确实布满整屏了，但 CTA 与四栏 footer 是透明
+   描边，浅灰小字（--zx-body / --zx-muted）压在大片亮蓝白云上，几乎读不出。
+   之前实拍只断言「云占比」，没断言「文字对比度」，所以覆盖率 41%–76%
+   全绿却漏掉了这一面，性质与 Z.23.2 的实拍作弊同类。
+
+   修法**不是把云调淡**（用户明确要可见度、要布满整个背景）：云仍整屏铺满，
+   只给文字落点加一张磨砂玻璃底板。blur 把云糊成柔和底，暗色压暗 / 亮色
+   压亮，文字立刻回到高对比；云依旧从卡片之间、CTA 上方、页面左右边缘、
+   footer 之外的所有留白大面积可见。与 Hero 左栏（第 14 段）、顶栏、
+   查询卡的玻璃语言完全一致。
+   ══════════════════════════════════════════════════════════════════════ */
+html body.page-home.page-store .rv-cta,
+html body.page-home.page-store .rv-foot {
+  background-color: var(--tech-glass-2) !important;
+  -webkit-backdrop-filter: blur(20px) saturate(1.25) !important;
+  backdrop-filter: blur(20px) saturate(1.25) !important;
+  border: 1px solid var(--tech-glass-line) !important;
+  box-shadow: 0 1px 0 var(--tech-glass-line-hi), 0 22px 58px var(--tech-glow-c) !important;
+}
+html body.page-home.page-store .rv-cta {
+  border-radius: var(--md-shape-lg) !important;
+}
+/* footer 是通栏底栏，只留上边框 + 顶部圆角，不做成悬浮胶囊 */
+html body.page-home.page-store .rv-foot {
+  border-bottom: 0 !important;
+  border-left: 0 !important;
+  border-right: 0 !important;
+  border-radius: var(--md-shape-lg) var(--md-shape-lg) 0 0 !important;
+  margin-top: clamp(48px, 7vw, 80px) !important;
+}
+
+/* 高对比文字：亮色压到墨蓝、暗色提到亮白，不再用浅灰 --zx-muted/--zx-body */
+html body.page-home.page-store .rv-cta h2,
+html body.page-home.page-store .rv-cta p,
+html body.page-home.page-store .rv-fdesc,
+html body.page-home.page-store .rv-fcol h4,
+html body.page-home.page-store .rv-fcol > a,
+html body.page-home.page-store .st-fslogan,
+html body.page-home.page-store .st-fbrand {
+  color: var(--zx-ink) !important;
+  text-shadow: 0 1px 8px var(--tech-glass) !important;
+}
+html[data-theme="dark"] body.page-home.page-store .rv-cta h2,
+html[data-theme="dark"] body.page-home.page-store .rv-cta p,
+html[data-theme="dark"] body.page-home.page-store .rv-fdesc,
+html[data-theme="dark"] body.page-home.page-store .rv-fcol h4,
+html[data-theme="dark"] body.page-home.page-store .rv-fcol > a,
+html[data-theme="dark"] body.page-home.page-store .st-fslogan,
+html[data-theme="dark"] body.page-home.page-store .st-fbrand {
+  color: var(--md-on-surface) !important;
+  text-shadow: 0 1px 10px var(--tech-glass-2) !important;
+}
+html body.page-home.page-store .rv-fcol > a:hover { color: var(--zx-blue) !important; }
+html[data-theme="dark"] body.page-home.page-store .rv-fcol > a:hover { color: var(--tech-grad-a) !important; }

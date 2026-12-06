@@ -90,10 +90,10 @@ const pkg = read('package.json');
     '两个 shader 都做宽高比校正：390px 窄屏不会把云拉成竖条纹');
   /* 三次收口踩过：新增 vec3 hi 与已有 float hi 同名 → GLSL 编译失败，
      静默降级到 CSS 兜底（覆盖率从 41% 掉到 3% 才暴露）。 */
-  check(/vec3 litHi = min\(uCloud \* 1\.25/.test(cloud)
-    && /vec3 litHi=min\(uCloud\*1\.25/.test(inline)
+  check(/vec3 litHi = min\(uCloud \* 1\.12/.test(cloud)
+    && /vec3 litHi=min\(uCloud\*1\.12/.test(inline)
     && !/vec3 hi\s*=/.test(cloud) && !/vec3 hi=/.test(inline),
-    'shader 高光变量用 litHi，不与 float hi 冲突（防编译失败静默降级）');
+    'shader 高光用 litHi 且上限 1.12：不与 float hi 冲突，暗色云不刷成纯白');
 
   /* 暂停动效：冻结时间但保留一帧静态云 */
   check(/isMotionPaused/.test(cloud) && /dataset\.motion === 'paused'/.test(cloud)
@@ -171,6 +171,24 @@ const pkg = read('package.json');
     '实拍脚本不再手写 .page-root 作弊收口，覆盖率检查是真守门员');
   check(/pageIsolation/.test(renderPy) && /headPos/.test(renderPy),
     '实拍断言检查 .st-page 层叠上下文与顶栏 sticky，防回流');
+  /* ★ 四次收口：可见度达标后，文字承载层不能透明。
+     之前实拍只断言云占比（守「云在不在」），没守「字读不读得清」；
+     而且等效 DOM 只到产品卡、截图只拍首屏，footer 根本不在视野里。
+     两个盲区叠加 → 用户截图「可见度：」里四栏小字几乎看不见。 */
+  check(/15\. 可见度达标之后的「文字承载层」/.test(skin)
+    && /html body\.page-home\.page-store \.rv-cta,[\s\S]{0,400}background-color: var\(--tech-glass-2\) !important/.test(skin),
+    '第 15 段给 CTA / footer 磨砂玻璃底板，而不是把云调淡');
+  check(/\.rv-main > section:not\(\.rv-cta\)/.test(skin)
+    && !/\.rv-main > section,\s*\nhtml body\.page-home\.page-store \.rv-foot/.test(skin),
+    '第 13 段透明名单排除 CTA 与 footer，普通 section 仍透出云');
+  check(/html\[data-theme="dark"\] body\.page-home\.page-store \.rv-fcol h4/.test(skin),
+    'footer 文字暗色提到亮白 / 亮色压到墨蓝，不再用浅灰 --zx-muted');
+  const render2 = read('scripts/tech-render.py');
+  check(/class="rv-cta rv-reveal st-cta"/.test(render2) && /class="nk-foot rv-foot st-foot"/.test(render2),
+    '实拍等效 DOM 补齐 CTA 与四栏 footer（之前只到产品卡，是盲区）');
+  check(/footer_text_energy/.test(render2) && /tech_footer_/.test(render2)
+    && /磨砂玻璃底板/.test(render2) && /滚到底部后云背板仍 fixed/.test(render2),
+    '实拍滚到底部截图 + 文字高频能量 + 玻璃底板 + 滚动后云仍铺满，全部守门');
   check(/14\. 全屏云之上的文字可读性/.test(skin)
     && /\.yn-hero-copy \{[\s\S]{0,400}background-color: var\(--tech-glass-2\)/.test(skin),
     '文案区单独玻璃底板保证可读，不把整屏云调淡');
