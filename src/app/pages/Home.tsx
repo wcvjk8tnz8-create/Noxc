@@ -50,8 +50,11 @@ export default function HomePage() {
     return !!(u && u.id);
   });
   useEffect(() => {
-    /* 旧 class 全部保留（历史样式层 / 回归契约），只加 page-store 作为新皮肤开关 */
+    /* 旧 class 全部保留（历史样式层 / 回归契约），只加 page-store 作为新皮肤开关。
+       根元素也标一份：点阵壁纸是挂在 <html> 的 background-image 上，
+       只改 body / .st-page 收不掉（暗色实拍整片点阵仍在）。 */
     document.body.className = 'page-home page-reverie has-cloud page-store';
+    document.documentElement.classList.add('page-store');
     document.documentElement.setAttribute('data-skin', 'doc');
     (window as any).MEOY_PUBLIC_PAGE = true;
     let alive = true;
@@ -112,6 +115,7 @@ export default function HomePage() {
     })();
     return () => {
       alive = false; cleanupPage();
+      document.documentElement.classList.remove('page-store');
       motionBtn?.removeEventListener('click', onMotion);
       tryBtns.forEach((b) => b.removeEventListener('click', onTry));
       rootObserver.disconnect();

@@ -1675,3 +1675,99 @@ html body.page-store .st-card { height: 100% !important; }
   html body.page-store .rv-fcol.st-foot-brand { grid-column: 1 / -1 !important; }
   html body.page-store .rv-fcol > a { font-size: .9rem !important; }
 }
+
+/* ══════════════════════════════════════════════════════════════════════
+   11.8 顶栏彻底抗挤压：两行 Grid（修 iPad Pro 1366 / 旧缓存仍单行）
+   ──────────────────────────────────────────────────────────────────────
+   上一版 11.6 只喺 ≤1180 用 flex-wrap 折行，但 iPad Pro 12.9 横屏係
+   **1366 CSS px**，断点冇觸發，頂欄照舊單行：brand 被 flex-shrink 壓到
+   36px（「Noxc」同「Home」疊成 Noxome），Health / Help 被右側按鈕蓋住，
+   「→ 去往控制台」同「立即註冊」文字重疊 —— 就係使用者第二張實拍。
+
+   改用 CSS Grid 明確兩行，唔再依賴 flex-wrap（歷史層任何 flex-flow /
+   nowrap 覆蓋都唔會再影響）：
+     第一行：品牌（左） + 動作組（右）
+     第二行：六項導覽整行
+   ≤1440 都生效，覆蓋 iPad 全系列同細筆電；>1440 保留單行但全部元素
+   flex-shrink:0，唔會再被壓縮到疊字。
+   ══════════════════════════════════════════════════════════════════════ */
+
+/* 全域防壓縮：任何寬度都唔准把文字/按鈕擠到重疊 */
+html body.page-store .rv-brand,
+html body.page-store .st-head-actions,
+html body.page-store .st-head-actions > *,
+html body.page-store .rv-nav > a {
+  flex-shrink: 0 !important;
+  white-space: nowrap !important;
+}
+html body.page-store .rv-brand {
+  flex: 0 0 auto !important;
+  min-width: max-content !important;
+}
+html body.page-store .st-head-actions { flex: 0 0 auto !important; }
+html body.page-store .rv-nav > a { line-height: 1.4 !important; }
+
+@media (max-width: 1440px) {
+  html body.page-store .rv-head-in {
+    display: grid !important;
+    grid-template-columns: minmax(0, auto) minmax(0, 1fr) !important;
+    grid-template-rows: auto auto !important;
+    align-items: center !important;
+    column-gap: 20px !important;
+    row-gap: 10px !important;
+    height: auto !important;
+    min-height: 64px !important;
+    flex-wrap: wrap !important;
+    padding-block: 12px !important;
+  }
+  html body.page-store .rv-brand {
+    grid-column: 1 !important;
+    grid-row: 1 !important;
+    justify-self: start !important;
+  }
+  html body.page-store .st-head-actions {
+    grid-column: 2 !important;
+    grid-row: 1 !important;
+    justify-self: end !important;
+    min-width: 0 !important;
+    flex-wrap: wrap !important;
+    justify-content: flex-end !important;
+    row-gap: 8px !important;
+  }
+  html body.page-store .rv-nav {
+    grid-column: 1 / -1 !important;
+    grid-row: 2 !important;
+    width: 100% !important;
+    justify-content: flex-start !important;
+  }
+  /* Hero / 卡片喺 iPad Pro 都收一收間距，唔好頂到咁實 */
+  html body.page-store .yn-hero-grid { gap: clamp(24px, 3.5vw, 52px) !important; }
+  html body.page-store .rv-title { font-size: clamp(2.4rem, 5vw, 4.1rem) !important; }
+  html body.page-store .st-grid { gap: 16px !important; }
+  html body.page-store .st-card { padding: 20px !important; }
+}
+
+@media (max-width: 640px) {
+  /* 手机三行：品牌 / 動作組 / 導覽，動作組靠右唔同品牌搶位 */
+  html body.page-store .rv-head-in {
+    grid-template-columns: 1fr !important;
+    grid-template-rows: auto auto auto !important;
+    row-gap: 10px !important;
+  }
+  html body.page-store .rv-brand { grid-column: 1 !important; grid-row: 1 !important; }
+  html body.page-store .st-head-actions {
+    grid-column: 1 !important;
+    grid-row: 2 !important;
+    width: 100% !important;
+    justify-self: stretch !important;
+  }
+  html body.page-store .rv-nav { grid-column: 1 !important; grid-row: 3 !important; }
+}
+
+/* 點陣壁紙真正源頭係 <html> 嘅 background-image，唔係 #bg。
+   Home.tsx 會同步喺 documentElement 加 .page-store，切頁時移除。 */
+html.page-store,
+html:has(body.page-store) {
+  background-image: none !important;
+  background-attachment: scroll !important;
+}

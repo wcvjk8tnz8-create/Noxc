@@ -2486,6 +2486,20 @@ store.9v4.com 嘅排版，唔係另開一個獨立頁。所以主戰場係
 真正隐藏 `#bg` 点阵壁纸；11.7 让同行卡片等高、竖屏 footer 改两列。
 验证 1024 / 1180 / 1366 / 768 / 820 / 390 / 320 / 1280 共 8 种尺寸 × 7 项 = 56 项全绿。
 
+**第二轮（使用者暗色实拍顶栏仍叠字）**：原因系 iPad Pro 12.9 横屏係
+**1366 CSS px**，上一版 ≤1180 断点冇触发，顶栏照旧单行；brand 被
+`flex-shrink` 压到 36px（「Noxc」+「Home」叠成 Noxome），Health / Help
+被右侧按钮盖住，「→ 去往控制台」同「立即注册」文字相叠。
+修法（11.8）：断点提到 **1440px**，顶栏改用 **CSS Grid 明确两行**
+（第一行 品牌 + 动作组，第二行 六项导览整行），唔再依赖 `flex-wrap`；
+全域 `flex-shrink:0` + `white-space:nowrap` 防叠字；≤640 改三行。
+另外点阵壁纸真正源头係 `<html>` 嘅 `background-image`（唔係 `#bg`），
+`Home.tsx` 同步喺 `documentElement` 加 `.page-store` 并喺切页时移除，
+`html.page-store { background-image:none }` 先真正收掉（暗色实拍成片点阵）。
+验证：1024 / 1180 / 1181 / 1366 / 1440 / 768 / 820 / 390 / 320 / 1600
+共 10 尺寸 × 明暗 2 主题 × 6 项 = **120 项全绿**（顶栏三块零重叠、
+动作组按钮零重叠、品牌宽度 ≥60px、零横向溢出、根元素点阵已收）。
+
 **`.html` 入库例外**：仓库基线是「不跟踪任何 `.html`」（Vite 生成 `index.html`）。
 `public/store.html` 是唯一白名单例外，已在 `scripts/health-check.ts` 的
 `HTML_WHITELIST` 明确登记并锁进回归；不要把它改成构建产物，也不要再加第二个 `.html`。

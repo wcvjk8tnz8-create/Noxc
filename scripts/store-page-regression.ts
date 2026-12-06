@@ -258,6 +258,22 @@ const style = (html.match(/<style>([\s\S]*?)<\/style>/) || ['', ''])[1];
     '同行產品卡等高');
   check(/@media \(max-width: 900px\)[\s\S]{0,400}grid-template-columns: repeat\(2, 1fr\)/.test(skin.slice(skin.indexOf('11.7 iPad'))),
     'iPad 竪屏 footer 改兩欄');
+
+  /* 11.8：≤1180 折行唔夠 —— iPad Pro 12.9 係 1366px，斷點冇觸發照舊單行擠爆 */
+  const gridSec = skin.slice(skin.indexOf('11.8 顶栏彻底抗挤压'));
+  check(gridSec.length > 1500, '形態層有 11.8 Grid 頂欄段');
+  check(/@media \(max-width: 1440px\)/.test(gridSec), '斷點提到 1440px（覆蓋 iPad Pro 1366）');
+  check(/display: grid !important/.test(gridSec) && /grid-template-rows: auto auto/.test(gridSec),
+    '頂欄改 CSS Grid 兩行，唔再依賴 flex-wrap');
+  check(/grid-column: 1 \/ -1/.test(gridSec) && /grid-row: 2/.test(gridSec),
+    '六項導覽獨佔第二行整行');
+  check(/flex-shrink: 0/.test(gridSec) && /min-width: max-content/.test(gridSec),
+    '品牌與按鈕全域防壓縮（唔會再疊成 Noxome）');
+  check(/html\.page-store[\s\S]{0,120}background-image: none/.test(gridSec),
+    '收掉 <html> 根元素嘅點陣背景（暗色實拍成片點陣嘅真正源頭）');
+  check(/documentElement\.classList\.add\('page-store'\)/.test(home)
+    && /documentElement\.classList\.remove\('page-store'\)/.test(home),
+    'Home.tsx 標記根元素並喺切頁時移除（唔污染其他頁）');
 }
 
 /* ─── I. CI / 文檔 ─── */
