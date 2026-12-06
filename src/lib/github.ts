@@ -19,6 +19,10 @@
  */
 import { readSettingFresh, pickSettings } from './settingsCache.js';
 import { maskSecret } from './nodeloc.js';
+import {
+  loadOAuthProfiles, resolveCredentials, requestHost,
+  parseOAuthProfiles, publicProfiles,
+} from './oauthProfiles.js';
 
 export const GITHUB_PROVIDER = 'github';
 /** Star 奖励用的 provider 名：与「绑定」区分，绑定本身不加配额 */
@@ -31,6 +35,8 @@ export const GITHUB_API_USER = 'https://api.github.com/user';
 export const GITHUB_API_EMAILS = 'https://api.github.com/user/emails';
 export const GITHUB_API_STARRED = 'https://api.github.com/user/starred';
 export const GITHUB_CALLBACK_PATH = '/oauth/github/callback';
+/** 多备用网址配置（settings 表里的 JSON，不改 schema.sql） */
+export const GITHUB_PROFILES_KEY = 'github_oauth_profiles';
 export const GITHUB_STATE_TTL_MS = 10 * 60 * 1000;
 /** 独立 Cookie：与 NodeLoc 的 td_oauth_state 互不覆盖 */
 export const GITHUB_STATE_COOKIE = 'td_gh_oauth_state';
@@ -70,10 +76,21 @@ export type GithubConfig = {
   starBonus: number;
   fromEnv: boolean;
   scope: string;
+  /** 命中的备用网址组；null = 用默认单套 */
+  profileHost: string | null;
+  /** 当前 host 没有对应配置（或默认回调指向别的域名），必须拒绝授权 */
+  hostMismatch: boolean;
+  /** 已配置的备用网址组数（后台状态展示用） */
+  profileCount: number;
 };
 
-export async function githubConfig(env: any): Promise<GithubConfig> {
-  const [enabled, id, secret, auto, redirect, repo, bonus] = await Promise.all([
+/**
+ * @param c 传入请求上下文时按**当前访问域名**选对应的 OAuth 应用组。
+ *          不传（后台设置页 / /api/config 的布尔判断）时只用默认单套，
+ *          保持旧行为与「凭据来自环境变量」的展示口径。
+ */
+export async function githubConfig(env: any, c?: any): Promise<GithubConfig> {
+  const [enabled, id, secret, auto, redirect, repo, bonus, profiles] = await Promise.all([
     setting(env, 'github_enabled'),
     setting(env, 'github_client_id'),
     setting(env, 'github_client_secret'),
@@ -81,27 +98,44 @@ export async function githubConfig(env: any): Promise<GithubConfig> {
     setting(env, 'github_redirect_uri'),
     setting(env, 'github_star_repo'),
     setting(env, 'github_star_bonus'),
+    loadOAuthProfiles(env, GITHUB_PROFILES_KEY, GITHUB_CALLBACK_PATH),
   ]);
   const envId = String(env?.GITHUB_CLIENT_ID || '').trim();
   const envSecret = String(env?.GITHUB_CLIENT_SECRET || '').trim();
-  const cid = pick(id, envId);
-  const csec = pick(secret, envSecret);
-  const configured = !!(cid && csec);
+  const base = {
+    clientId: pick(id, envId),
+    clientSecret: pick(secret, envSecret),
+    redirectUri: pick(redirect, env?.GITHUB_REDIRECT_URI),
+  };
+  /* ★ 按当前 host 精确选组：没配这个备用网址就明确拒绝，绝不回落到
+     别的域名的那组（回落正是「用 OAuth 登陆会对应不上」的根因）。 */
+  const resolved = c
+    ? resolveCredentials(base, profiles, requestHost(c))
+    : { ...base, profileHost: null, hostMismatch: false };
+  const configured = !!(resolved.clientId && resolved.clientSecret);
   const switchedOn = pick(enabled, env?.GITHUB_ENABLED, '0') === '1';
   const parsedBonus = Number(pick(bonus, env?.GITHUB_STAR_BONUS, String(DEFAULT_STAR_BONUS)));
   return {
     enabled: switchedOn && configured,
     switchedOn,
     configured,
-    clientId: cid,
-    clientSecret: csec,
+    clientId: resolved.clientId,
+    clientSecret: resolved.clientSecret,
     autoRegister: pick(auto, env?.GITHUB_AUTO_REGISTER, '1') !== '0',
-    redirectUri: pick(redirect, env?.GITHUB_REDIRECT_URI),
+    redirectUri: resolved.redirectUri,
     starRepo: normalizeStarRepo(pick(repo, env?.GITHUB_STAR_REPO, DEFAULT_STAR_REPO)) || DEFAULT_STAR_REPO,
     starBonus: Number.isFinite(parsedBonus) ? Math.max(0, Math.min(100, Math.floor(parsedBonus))) : DEFAULT_STAR_BONUS,
     fromEnv: !String(id ?? '').trim() && !!envId && !String(secret ?? '').trim() && !!envSecret,
     scope: GITHUB_SCOPE,
+    profileHost: resolved.profileHost,
+    hostMismatch: resolved.hostMismatch,
+    profileCount: profiles.length,
   };
+}
+
+/** 后台设置接口用：脱敏后的多组配置（Secret 绝不下发明文） */
+export function githubPublicProfiles(env: any, raw: unknown) {
+  return publicProfiles(parseOAuthProfiles(raw, GITHUB_CALLBACK_PATH), maskSecret);
 }
 
 /** 公开配置只下发布尔值，前端据此决定是否渲染登录 / 绑定入口。
@@ -111,11 +145,16 @@ export async function githubConfig(env: any): Promise<GithubConfig> {
 export async function githubEnabled(env: any): Promise<boolean> {
   try {
     const m = await pickSettings(env, [
-      'github_enabled', 'github_client_id', 'github_client_secret',
+      'github_enabled', 'github_client_id', 'github_client_secret', GITHUB_PROFILES_KEY,
     ]);
+    if (pick(m.github_enabled, env?.GITHUB_ENABLED, '0') !== '1') return false;
     const cid = pick(m.github_client_id, env?.GITHUB_CLIENT_ID);
     const csec = pick(m.github_client_secret, env?.GITHUB_CLIENT_SECRET);
-    return pick(m.github_enabled, env?.GITHUB_ENABLED, '0') === '1' && !!(cid && csec);
+    if (cid && csec) return true;
+    /* ★ 只配置了备用网址组、没填默认单套时，登录按钮照样要显示。
+       具体该用哪一组由 /start 按当前 host 精确判断（没配就明确报错）。 */
+    return parseOAuthProfiles(m[GITHUB_PROFILES_KEY], GITHUB_CALLBACK_PATH)
+      .some((p) => !!p.clientId && !!p.clientSecret);
   } catch { return false; }
 }
 

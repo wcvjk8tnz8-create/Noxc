@@ -24,6 +24,7 @@ import {
 } from '../lib/nodeloc.js';
 import { notifyLoginIp } from '../lib/notify.js';
 import { blockedEmailDomain, isOauthInternalEmail } from '../lib/emailRule.js';
+import { callbackHostMatches } from '../lib/oauthProfiles.js';
 
 const app = new Hono();
 
@@ -318,8 +319,14 @@ async function signIn(c: any, userId: number, label: string) {
 
 /** GET /start —— 发起授权（?bind=1 表示把 NodeLoc 绑定到当前账号） */
 app.get('/start', async (c) => {
-  const cfg = await nodelocConfig(c.env);
+  /* ★ 按当前访问域名选对应的 OAuth 应用组（备用网址各一套凭据 + 回调） */
+  const cfg = await nodelocConfig(c.env, c);
+  /* 开关已打开但该备用网址没配应用时，给「去后台补一组」的准确提示；
+     整个 OAuth 开关关着时仍报 disabled。 */
+  if (cfg.switchedOn && cfg.hostMismatch) return back(c, 'host_mismatch');
   if (!cfg.enabled) return back(c, 'disabled');
+  const redirectUri = redirectUriOf(c, cfg);
+  if (!callbackHostMatches(c, redirectUri)) return back(c, 'host_mismatch');
   const bind = c.req.query('bind') === '1';
   const u = c.get('user');
   if (bind && !u) return c.redirect('/login?oauth=bind_login', 302);
@@ -337,7 +344,7 @@ app.get('/start', async (c) => {
 
   const url = new URL(NODELOC_AUTHORIZE);
   url.searchParams.set('client_id', cfg.clientId);
-  url.searchParams.set('redirect_uri', redirectUriOf(c, cfg));
+  url.searchParams.set('redirect_uri', redirectUri);
   url.searchParams.set('response_type', 'code');
   url.searchParams.set('scope', cfg.scope);
   url.searchParams.set('state', state);
@@ -353,12 +360,15 @@ app.get('/callback', async (c) => {
   if (!code || !state || state.length > 200) return back(c, 'bad_request');
   if (state !== cookieState(c)) return back(c, 'state_mismatch');
 
-  const cfg = await nodelocConfig(c.env);
+  const cfg = await nodelocConfig(c.env, c);
+  /* 开关已打开但该备用网址没配应用时，给「去后台补一组」的准确提示；
+     整个 OAuth 开关关着时仍报 disabled。 */
+  if (cfg.switchedOn && cfg.hostMismatch) return back(c, 'host_mismatch');
   if (!cfg.enabled) return back(c, 'disabled');
+  const redirectUri = redirectUriOf(c, cfg);
+  if (!callbackHostMatches(c, redirectUri)) return back(c, 'host_mismatch');
   const st = await consumeState(c, state);
   if (!st) return back(c, 'state_expired');
-
-  const redirectUri = redirectUriOf(c, cfg);
   let token = '';
   try { token = await exchangeToken(cfg, code, redirectUri); } catch { /* 网络异常统一按失败处理 */ }
   if (!token) return back(c, 'token_failed');

@@ -2904,3 +2904,64 @@ POST / 非 200 都不入库；SPA 壳与服务端回调的边界；TTL 与响应
    或升级套餐；站点没有、也不会再挂「暂停访问至 08:00」那种时间闸门。
 2. 边缘缓存副本 60 秒、配置跨 isolate 最多滞后 5 分钟，是紧急状态下的
    取舍。额度恢复后把上面几个 TTL 环境变量调回小值即可，无需改代码。
+
+#### Z.26 · 多备用网址 OAuth：按访问域名选对应的一套 GitHub / NodeLoc 应用
+
+站长口径：「有时候可能有备用网址，所以用 OAuth 登陆会对应不上」。
+
+**根因**（旧实现只有一套 `client_id / client_secret / redirect_uri`）：
+
+- 后台填了固定回调（如 `https://noxc.uk/oauth/github/callback`）→ 从备用网址
+  `nic.299282.xyz` 发起登录，provider 把授权码回调到主域名，而一次性 `state`
+  的 HttpOnly Cookie 留在备用网址上 → `state_mismatch`，登录失败，用户还莫名
+  跳到了主域名。
+- 不填固定回调、按当前 origin 生成 → Cookie 对得上，但 GitHub / NodeLoc
+  应用管理页只登记了主域名的回调 URI → provider 直接拒绝 `redirect_uri`。
+
+**解法**：每个备用网址在 GitHub / NodeLoc **各建一个 OAuth App**，后台按
+「域名 → 一组凭据」配置多组；授权时按当前请求 host **精确**选组，且该组回调
+地址的 host 恒等于当前 host：
+
+```
+发起域名 = 回调域名 = state Cookie 域名 → 校验通过、会话种在原网址
+```
+
+新增 `src/lib/oauthProfiles.ts`（解析 / 校验 / 合并 / 脱敏 / 选组 / 同域校验），
+`githubConfig(env, c)` 与 `nodelocConfig(env, c)` 接收请求上下文按 host 选组，
+`/start` 与 `/callback` 双侧都拦，后台「站点设置 → 备用网址」可增删行。
+
+**几个关键边界**
+
+- **绝不回落**：配了多组但当前域名没配 → 明确 `host_mismatch`
+  （登录页提示「该备用网址尚未配置对应的 OAuth 应用」），不悄悄用主域名那组。
+  回落正是旧版「对应不上」的根因。默认单套若填了固定回调且指向别的域名，
+  同样拒绝。
+- **身份仍然归并**：`oauth_bindings` 按 provider 侧稳定 id（GitHub user id /
+  NodeLoc uid）唯一。多套 App 只是凭据与回调不同，换备用网址登录仍是同一个
+  本地账号，不会多出一个号 —— 这点正好回应「对应不上」的另一层担心。
+- **只配备用网址组也能用**：`githubEnabled` / `nodelocEnabled` 把多组凭据也算进
+  「是否显示登录按钮」；否则只配了 profiles、没填默认单套会看不到按钮。
+  整个 OAuth 开关关着时仍报 `disabled`，不误报「备用网址未配置」。
+- **配置严格**：host 只接受纯域名（可带端口），拒绝 scheme / 路径 / 通配；
+  回调强制 `https`、路径固定、域名必须与该组一致；跨域回调 / http / 错路径 /
+  重复域名保存时直接报错。Secret 设置接口只回掩码，输入框留空保留旧值。
+- **不改 schema.sql**：多组配置存 `settings` 表的
+  `github_oauth_profiles` / `nodeloc_oauth_profiles` 两个 JSON key。D1 95% 时
+  本轮**零 DDL**，CI 的 `schema_change` 判定为 false，部署继续跳过远程 D1 初始化。
+  运行时读取走统一 settingsCache，缓存命中 0 rows read。
+
+**后台怎么配**：站点设置 → 第三方登录（NodeLoc / GitHub）→「备用网址 · 多套应用」
+→ 加一行填域名 + 该域名在 provider 建的 Client ID / Secret；回调地址自动生成
+并列出清单，复制到 GitHub OAuth Apps / NodeLoc 应用管理页登记即可。
+
+**如实说的限制**：GitHub / NodeLoc 侧「一个应用只能登记固定回调 URI」是
+provider 的约束，代码无法代劳 —— 每个备用网址**确实需要各建一个应用**。
+如果某 provider 支持一个应用登记多个回调 URI，也可以只配默认单套 +
+不填固定回调（按当前 origin 生成），但本站不再替你猜。
+
+验证：新增 `scripts/oauth-multi-host-regression.ts`，**真跑 Hono 的
+`/oauth/{github,nodeloc}/start`**（内存 D1 + 302 断言）：无多组配置时行为不变、
+备用网址 A/B 各自选中对应 `client_id` 与同域回调、未配置域名明确拒绝、
+固定回调跨域被拒、只配 profiles 时按钮与 /start 都正常、开关关闭时仍报
+disabled；配置解析 / 合并 / 脱敏 / 反向对照共 55 项。健康巡检 1130、
+全量 39 套回归 0 失败。中英文档补「备用网址与第三方登录」章节。

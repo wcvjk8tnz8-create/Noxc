@@ -1923,6 +1923,45 @@ check(/id: schema_change/.test(saverCI)
   && /if: steps\.schema_change\.outputs\.changed == 'true'/.test(saverCI)
   && /fetch-depth: 2/.test(saverCI),
   'CI 仅 schema.sql 变更才初始化 D1，本轮部署零远程 D1 操作');
+/* ── 多备用网址 OAuth（2026-12-06） ── */
+const mhOauthProfileLib = read('src/lib/oauthProfiles.ts');
+const mhGhLib = read('src/lib/github.ts');
+const mhNlLib = read('src/lib/nodeloc.ts');
+const mhGhRoute = read('src/routes/github.ts');
+const mhNlRoute = read('src/routes/nodeloc.ts');
+const mhAdminSettings = read('src/routes/admin.ts');
+const mhAdminUi = read('src/app/legacy/admin.ts');
+const mhOauthCI = read('.github/workflows/deploy.yml');
+check(/resolveCredentials/.test(mhOauthProfileLib)
+  && /callbackHostMatches/.test(mhOauthProfileLib)
+  && /u\.host\.toLowerCase\(\) !== host/.test(mhOauthProfileLib),
+  '多备用网址 OAuth：按 host 精确选组 + 回调必须同域');
+check(/githubConfig\(env: any, c\?: any\)/.test(mhGhLib)
+  && /nodelocConfig\(env: any, c\?: any\)/.test(mhNlLib)
+  && /resolveCredentials\(base, profiles, requestHost\(c\)\)/.test(mhGhLib)
+  && /resolveCredentials\(base, profiles, requestHost\(c\)\)/.test(mhNlLib),
+  'GitHub / NodeLoc 两个 config 都按当前访问域名选对应的一组凭据');
+check((mhGhRoute.match(/cfg\.switchedOn && cfg\.hostMismatch/g) || []).length === 2
+  && (mhNlRoute.match(/cfg\.switchedOn && cfg\.hostMismatch/g) || []).length === 2,
+  '/start 与 /callback 双侧都拦未配置的备用网址，不回落主域名');
+check(/body\.githubProfiles !== undefined/.test(mhAdminSettings)
+  && /body\.nodelocProfiles !== undefined/.test(mhAdminSettings)
+  && /githubPublicProfiles/.test(mhAdminSettings)
+  && /nodelocPublicProfiles/.test(mhAdminSettings),
+  '后台可保存多组凭据，设置接口只回掩码不下发明文');
+check(/nodelocProfilesBox/.test(mhAdminUi) && /githubProfilesBox/.test(mhAdminUi)
+  && /collectOAuthProfiles/.test(mhAdminUi),
+  '后台 UI 有可增删的多组行与回调地址清单');
+check(/host_mismatch:/.test(read('src/app/legacy/index.ts'))
+  && /gh_host_mismatch:/.test(read('src/app/legacy/index.ts')),
+  '登录页对「该备用网址未配置」有明确提示');
+check(!/github_oauth_profiles|nodeloc_oauth_profiles/.test(read('schema.sql')),
+  '多组配置只存 settings JSON，不改 schema.sql（本轮部署零远程 D1）');
+check(/oauth-multi-host-regression\.ts/.test(mhOauthCI),
+  '多备用网址 OAuth 专项回归进 CI');
+check(/备用网址与第三方登录/.test(read('docs-src/accounts.md'))
+  && /Alternate domains & OAuth/.test(read('docs-src/en/accounts.md')),
+  '中英文档都写了备用网址 / 多套 OAuth 应用的配置口径');
 check(/invalidatePublicConfig\(\);[\s\S]{0,600}invalidateSettings\(\);/.test(idxSrc),
   '写操作同时失效 config 与统一配置缓存，保存即生效不破');
 check(/inflight\.get\(key\)|const pending = fresh/.test(scSrc)

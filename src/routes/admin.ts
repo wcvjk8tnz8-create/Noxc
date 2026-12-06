@@ -28,9 +28,14 @@ import {
   parseReservedNlPrices, serializeReservedNlPrices,
   RESERVED_NL_KEYS, RESERVED_NL_DEFAULT_PRICE,
 } from '../lib/reservedNl.js';
-import { nodelocConfig, maskSecret, NODELOC_CALLBACK_PATH, httpsCallbackUrl } from '../lib/nodeloc.js';
-import { githubConfig, GITHUB_CALLBACK_PATH, httpsCallbackUrl as ghCallbackUrl,
+import { nodelocConfig, maskSecret, NODELOC_CALLBACK_PATH, NODELOC_PROFILES_KEY,
+         nodelocPublicProfiles, httpsCallbackUrl } from '../lib/nodeloc.js';
+import { githubConfig, GITHUB_CALLBACK_PATH, GITHUB_PROFILES_KEY,
+         githubPublicProfiles, httpsCallbackUrl as ghCallbackUrl,
          normalizeStarRepo, DEFAULT_STAR_REPO, DEFAULT_STAR_BONUS } from '../lib/github.js';
+import {
+  parseOAuthProfiles, mergeSubmittedProfiles, serializeOAuthProfiles,
+} from '../lib/oauthProfiles.js';
 import { parseRootRegLimits, serializeRootRegLimits } from '../lib/rootLimits.js';
 import { parsePausedRoots, serializePausedRoots } from '../lib/applyGate.js';
 import { invalidateSettings } from '../lib/settingsCache.js';
@@ -596,6 +601,10 @@ app.get('/settings', async (c) => {
       // 必须是 https：NodeLoc 应用管理页只登记 HTTPS 回调，逐字符一致才不会被拒
       callbackUrl: httpsCallbackUrl(c),
       redirectUri: nodeloc.redirectUri,
+      // ★ 多备用网址：每组一套 OAuth App，Secret 只回掩码
+      profiles: nodelocPublicProfiles(raw.nodeloc_oauth_profiles),
+      callbackUrls: nodelocPublicProfiles(raw.nodeloc_oauth_profiles).map((p) => p.callbackUrl),
+      profileCount: nodeloc.profileCount,
     },
 
     // GitHub 第三方登录 + Star 配额奖励：Secret 只回掩码，不下发明文
@@ -613,6 +622,10 @@ app.get('/settings', async (c) => {
       starRepo: github.starRepo,
       starBonus: github.starBonus,
       scope: github.scope,
+      // ★ 多备用网址：每组一套 OAuth App，Secret 只回掩码
+      profiles: githubPublicProfiles(c.env, raw.github_oauth_profiles),
+      callbackUrls: githubPublicProfiles(c.env, raw.github_oauth_profiles).map((p) => p.callbackUrl),
+      profileCount: github.profileCount,
     },
 
     // R2 头像公网地址（留空则用 Worker 代理 /api/avatar/<key>）
@@ -956,6 +969,18 @@ app.post('/settings', async (c) => {
     if (r && !/^https:\/\//i.test(r)) return fail(c, '回调地址必须是以 https:// 开头的绝对地址');
     await set('nodeloc_redirect_uri', r.slice(0, 300));
   }
+  /* ★ 多备用网址：每个域名单独一套 NodeLoc OAuth App。
+     Secret 输入框留空 = 保留该行已存的密钥（设置接口只回掩码）。 */
+  if (body.nodelocProfiles !== undefined) {
+    const oldRow: any = await c.env.DB.prepare(
+      'SELECT value FROM settings WHERE key = ?').bind(NODELOC_PROFILES_KEY).first();
+    const existing = parseOAuthProfiles(oldRow?.value, NODELOC_CALLBACK_PATH);
+    const merged = mergeSubmittedProfiles(existing, body.nodelocProfiles, NODELOC_CALLBACK_PATH);
+    if (merged.error) return fail(c, merged.error, 400);
+    await set(NODELOC_PROFILES_KEY, serializeOAuthProfiles(merged.profiles || []));
+    await audit(c, u.id, 'admin.nodeloc_profiles', 'site',
+      `备用网址 OAuth 组数=${(merged.profiles || []).length}`);
+  }
 
   /* GitHub 第三方登录：默认关闭，必须填齐 Client ID / Secret 并打开开关才生效。
      Secret 只在显式提交新值时写入；前端显示掩码，留空不覆盖已有密钥。 */
@@ -978,6 +1003,17 @@ app.post('/settings', async (c) => {
     const r = String(body.githubRedirectUri || '').trim();
     if (r && !/^https:\/\//i.test(r)) return fail(c, 'GitHub 回调地址必须是以 https:// 开头的绝对地址');
     await set('github_redirect_uri', r.slice(0, 300));
+  }
+  /* ★ 多备用网址：每个域名单独一套 GitHub OAuth App。 */
+  if (body.githubProfiles !== undefined) {
+    const oldRow: any = await c.env.DB.prepare(
+      'SELECT value FROM settings WHERE key = ?').bind(GITHUB_PROFILES_KEY).first();
+    const existing = parseOAuthProfiles(oldRow?.value, GITHUB_CALLBACK_PATH);
+    const merged = mergeSubmittedProfiles(existing, body.githubProfiles, GITHUB_CALLBACK_PATH);
+    if (merged.error) return fail(c, merged.error, 400);
+    await set(GITHUB_PROFILES_KEY, serializeOAuthProfiles(merged.profiles || []));
+    await audit(c, u.id, 'admin.github_profiles', 'site',
+      `备用网址 OAuth 组数=${(merged.profiles || []).length}`);
   }
   if (body.githubStarRepo !== undefined) {
     const repo = normalizeStarRepo(body.githubStarRepo);

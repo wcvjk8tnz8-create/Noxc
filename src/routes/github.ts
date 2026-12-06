@@ -26,6 +26,7 @@ import {
   githubConfig, redirectUriOf, starRepoUrl, checkStarred,
 } from '../lib/github.js';
 import { ensureOauthTables } from '../lib/oauthStore.js';
+import { callbackHostMatches } from '../lib/oauthProfiles.js';
 import { notifyLoginIp } from '../lib/notify.js';
 import { blockedEmailDomain } from '../lib/emailRule.js';
 
@@ -214,8 +215,16 @@ async function signIn(c: any, userId: number, label: string) {
 
 /** GET /start —— 发起授权（?bind=1 表示在个人资料里绑定到当前账号） */
 app.get('/start', async (c) => {
-  const cfg = await githubConfig(c.env);
+  /* ★ 按当前访问域名选对应的 OAuth 应用组：备用网址必须用自己那套
+     client_id + 回调地址，否则 code 会回到主域名、state Cookie 却在
+     备用域名上，出现「用 OAuth 登陆对应不上」。 */
+  const cfg = await githubConfig(c.env, c);
+  /* 开关已打开但该备用网址没配应用时，给「去后台补一组」的准确提示；
+     整个 OAuth 开关关着时仍报 disabled。 */
+  if (cfg.switchedOn && cfg.hostMismatch) return back(c, 'host_mismatch');
   if (!cfg.enabled) return back(c, 'disabled');
+  const redirectUri = redirectUriOf(c, cfg);
+  if (!callbackHostMatches(c, redirectUri)) return back(c, 'host_mismatch');
   const bind = c.req.query('bind') === '1';
   const u = c.get('user');
   if (bind && !u) return c.redirect('/login?oauth=gh_bind_login', 302);
@@ -232,7 +241,7 @@ app.get('/start', async (c) => {
 
   const url = new URL(GITHUB_AUTHORIZE);
   url.searchParams.set('client_id', cfg.clientId);
-  url.searchParams.set('redirect_uri', redirectUriOf(c, cfg));
+  url.searchParams.set('redirect_uri', redirectUri);
   url.searchParams.set('scope', cfg.scope);
   url.searchParams.set('state', state);
   url.searchParams.set('allow_signup', 'false');
@@ -248,14 +257,21 @@ app.get('/callback', async (c) => {
   if (!code || !state || state.length > 200) return back(c, 'bad_request');
   if (state !== cookieState(c)) return back(c, 'state_mismatch');
 
-  const cfg = await githubConfig(c.env);
+  const cfg = await githubConfig(c.env, c);
+  /* 开关已打开但该备用网址没配应用时，给「去后台补一组」的准确提示；
+     整个 OAuth 开关关着时仍报 disabled。 */
+  if (cfg.switchedOn && cfg.hostMismatch) return back(c, 'host_mismatch');
   if (!cfg.enabled) return back(c, 'disabled');
+  /* 回调侧再核一次：当前域名必须与发起时选中的那组一致，
+     且 redirect_uri 仍落在本域名上（防止改配置 / 手工打错域名）。 */
+  const redirectUri = redirectUriOf(c, cfg);
+  if (!callbackHostMatches(c, redirectUri)) return back(c, 'host_mismatch');
   const st = await consumeState(c, state);
   if (!st) return back(c, 'state_expired');
   await ensureOauthTables(c.env);
 
   let token = '';
-  try { token = await exchangeToken(cfg, code, redirectUriOf(c, cfg)); } catch { /* 网络异常统一按失败 */ }
+  try { token = await exchangeToken(cfg, code, redirectUri); } catch { /* 网络异常统一按失败 */ }
   if (!token) return back(c, 'token_failed');
   let info: any = null;
   try { info = await fetchGithubUser(token); } catch { /* 同上 */ }

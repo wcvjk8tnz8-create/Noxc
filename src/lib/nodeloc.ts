@@ -15,6 +15,10 @@
  * Client Secret 只在服务端使用，绝不下发到 /api/config 或前端。
  */
 import { readSettingFresh, pickSettings } from './settingsCache.js';
+import {
+  loadOAuthProfiles, resolveCredentials, requestHost,
+  parseOAuthProfiles, publicProfiles,
+} from './oauthProfiles.js';
 
 export const NODELOC_PROVIDER = 'nodeloc';
 export const NODELOC_AUTHORIZE = 'https://www.nodeloc.com/oauth-provider/authorize';
@@ -24,6 +28,8 @@ export const NODELOC_USERINFO = 'https://www.nodeloc.com/oauth-provider/userinfo
 /** 兼容极少数仍只认旧拼写的部署，作为兜底再试一次 */
 export const NODELOC_USERINFO_LEGACY = 'https://www.nodeloc.com/oauth-provider/userInfo';
 export const NODELOC_CALLBACK_PATH = '/oauth/nodeloc/callback';
+/** 多备用网址配置（settings 表里的 JSON，不改 schema.sql） */
+export const NODELOC_PROFILES_KEY = 'nodeloc_oauth_profiles';
 export const NODELOC_STATE_TTL_MS = 10 * 60 * 1000;
 export const NODELOC_STATE_COOKIE = 'td_oauth_state';
 /** 成功绑定 NodeLoc 后一次性奖励的域名配额 */
@@ -57,22 +63,40 @@ export type NodelocConfig = {
   /** 凭据来自 Worker 环境变量时，后台只读 */
   fromEnv: boolean;
   scope: string;
+  /** 命中的备用网址组；null = 用默认单套 */
+  profileHost: string | null;
+  /** 当前 host 没有对应配置（或默认回调指向别的域名），必须拒绝授权 */
+  hostMismatch: boolean;
+  /** 已配置的备用网址组数（后台状态展示用） */
+  profileCount: number;
 };
 
-export async function nodelocConfig(env: any): Promise<NodelocConfig> {
-  const [enabled, clientId, secret, auto, scopeEmail, redirect] = await Promise.all([
+/**
+ * @param c 传入请求上下文时按**当前访问域名**选对应的 OAuth 应用组。
+ *          不传（后台设置页 / /api/config 的布尔判断）时只用默认单套。
+ */
+export async function nodelocConfig(env: any, c?: any): Promise<NodelocConfig> {
+  const [enabled, clientId, secret, auto, scopeEmail, redirect, profiles] = await Promise.all([
     setting(env, 'nodeloc_enabled'),
     setting(env, 'nodeloc_client_id'),
     setting(env, 'nodeloc_client_secret'),
     setting(env, 'nodeloc_auto_register'),
     setting(env, 'nodeloc_scope_email'),
     setting(env, 'nodeloc_redirect_uri'),
+    loadOAuthProfiles(env, NODELOC_PROFILES_KEY, NODELOC_CALLBACK_PATH),
   ]);
   const envId = String(env?.NODELOC_CLIENT_ID || '').trim();
   const envSecret = String(env?.NODELOC_CLIENT_SECRET || '').trim();
-  const cid = pick(clientId, envId);
-  const csec = pick(secret, envSecret);
-  const configured = !!(cid && csec);
+  const base = {
+    clientId: pick(clientId, envId),
+    clientSecret: pick(secret, envSecret),
+    redirectUri: pick(redirect, env?.NODELOC_REDIRECT_URI),
+  };
+  /* ★ 按当前 host 精确选组，没配就明确拒绝，绝不回落到别的域名 */
+  const resolved = c
+    ? resolveCredentials(base, profiles, requestHost(c))
+    : { ...base, profileHost: null, hostMismatch: false };
+  const configured = !!(resolved.clientId && resolved.clientSecret);
   const switchedOn = pick(enabled, env?.NODELOC_ENABLED, '0') === '1';
   /* email 是唯一必需资料，权限恒开、不可关闭。
      旧实现允许后台关掉 nodeloc_scope_email，关掉后 userInfo 不带邮箱，
@@ -85,14 +109,22 @@ export async function nodelocConfig(env: any): Promise<NodelocConfig> {
     enabled: switchedOn && configured,
     switchedOn,
     configured,
-    clientId: cid,
-    clientSecret: csec,
+    clientId: resolved.clientId,
+    clientSecret: resolved.clientSecret,
     autoRegister: pick(auto, env?.NODELOC_AUTO_REGISTER, '1') !== '0',
     scopeEmail: scopeEmailOn,
-    redirectUri: pick(redirect, env?.NODELOC_REDIRECT_URI),
+    redirectUri: resolved.redirectUri,
     fromEnv: !String(clientId ?? '').trim() && !!envId && !String(secret ?? '').trim() && !!envSecret,
     scope: 'openid profile email',
+    profileHost: resolved.profileHost,
+    hostMismatch: resolved.hostMismatch,
+    profileCount: profiles.length,
   };
+}
+
+/** 后台设置接口用：脱敏后的多组配置（Secret 绝不下发明文） */
+export function nodelocPublicProfiles(raw: unknown) {
+  return publicProfiles(parseOAuthProfiles(raw, NODELOC_CALLBACK_PATH), maskSecret);
 }
 
 /** 公开配置只下发一个布尔值，前端据此决定是否渲染登录按钮
@@ -108,11 +140,15 @@ export async function nodelocConfig(env: any): Promise<NodelocConfig> {
 export async function nodelocEnabled(env: any): Promise<boolean> {
   try {
     const m = await pickSettings(env, [
-      'nodeloc_enabled', 'nodeloc_client_id', 'nodeloc_client_secret',
+      'nodeloc_enabled', 'nodeloc_client_id', 'nodeloc_client_secret', NODELOC_PROFILES_KEY,
     ]);
+    if (pick(m.nodeloc_enabled, env?.NODELOC_ENABLED, '0') !== '1') return false;
     const cid = pick(m.nodeloc_client_id, env?.NODELOC_CLIENT_ID);
     const csec = pick(m.nodeloc_client_secret, env?.NODELOC_CLIENT_SECRET);
-    return pick(m.nodeloc_enabled, env?.NODELOC_ENABLED, '0') === '1' && !!(cid && csec);
+    if (cid && csec) return true;
+    /* ★ 只配置了备用网址组、没填默认单套时，登录按钮照样要显示 */
+    return parseOAuthProfiles(m[NODELOC_PROFILES_KEY], NODELOC_CALLBACK_PATH)
+      .some((p) => !!p.clientId && !!p.clientSecret);
   } catch {
     return false;
   }

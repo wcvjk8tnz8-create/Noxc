@@ -237,6 +237,10 @@ export const EXTRA_DICT: Record<string, string> = {
   '单字域名使用独立的单字积分，积分优惠码不适用': 'Single-character domains use a separate short pool; DC codes do not apply',
   '单字域名使用独立的单字积分，积分优惠码（DC）不适用': 'Single-character domains use a separate short pool; DC codes do not apply',
   '积分优惠码只适用于普通积分，单字域名请使用单字积分': 'DC codes only apply to normal points; single-character domains use short-pool points',
+  '当前备用网址尚未配置对应的 OAuth 应用，请联系站长在后台「站点设置 → 备用网址 · 多套应用」添加该域名的一组凭据与回调地址':
+    'This alternate domain has no matching OAuth app yet. Ask the site owner to add one under Site settings → Alternate domains.',
+  '当前备用网址尚未配置对应的 GitHub OAuth App，请联系站长在后台「站点设置 → 备用网址 · 多套 GitHub OAuth App」添加该域名的一组凭据与回调 URL':
+    'This alternate domain has no matching GitHub OAuth App yet. Ask the site owner to add one under Site settings → Alternate domains.',
   '域名消耗积分': 'Domain cost in points', '验证码不正确': 'Incorrect verification code',
   '该邮箱已注册': 'This email is already registered',
   '该邮箱未注册': 'This email is not registered', '内容不能为空': 'Content cannot be empty',

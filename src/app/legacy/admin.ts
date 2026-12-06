@@ -20,6 +20,61 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
   
   let tab = 'pending';
   
+  /* ── 多备用网址 OAuth：每个域名一套 Client ID / Secret / 回调地址 ──
+     模板里渲染已有组（Secret 只显示掩码），保存时把整张表回传服务端，
+     留空的 Secret 由服务端按 host+clientId 找回旧值，绝不下发明文。 */
+  function oauthProfileRow(p: any, path: string): string {
+    const host = esc(p?.host || '');
+    const cid = esc(p?.clientId || '');
+    const cb = 'https://' + (p?.host || '<域名>') + path;
+    const secHint = p?.secretSet
+      ? '已配置 ' + esc(p.secretMasked || '') + '（留空不修改）'
+      : 'Client Secret';
+    return '<div data-oauth-row style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px;padding:8px;border:1px solid var(--line);border-radius:10px">'
+      + '<input class="oauth-host" type="text" autocomplete="off" placeholder="备用网址域名，如 nic.299282.xyz" style="flex:2;min-width:180px" value="' + host + '">'
+      + '<input class="oauth-cid" type="text" autocomplete="off" placeholder="Client ID" style="flex:2;min-width:150px" value="' + cid + '">'
+      + '<input class="oauth-sec" type="password" autocomplete="new-password" placeholder="' + secHint + '" style="flex:1;min-width:130px">'
+      + '<div class="dim mono oauth-cb" style="font-size:11px;flex-basis:100%;word-break:break-all">回调 ' + esc(cb) + '</div>'
+      + '<button type="button" class="btn sm danger oauth-del" style="margin-left:auto">删除</button>'
+      + '</div>';
+  }
+
+  function bindOAuthProfileBox(boxId: string, path: string): void {
+    const box = document.getElementById(boxId);
+    if (!box) return;
+    const sync = () => {
+      box.querySelectorAll('[data-oauth-row]').forEach((row: any) => {
+        const h = String(row.querySelector('.oauth-host')?.value || '').trim().toLowerCase();
+        const cb = row.querySelector('.oauth-cb');
+        if (cb) cb.textContent = '回调 https://' + (h || '<域名>') + path;
+      });
+    };
+    box.addEventListener('input', (e: any) => {
+      if (e.target?.classList?.contains('oauth-host')) sync();
+    });
+    box.addEventListener('click', (e: any) => {
+      const del = e.target?.closest?.('.oauth-del');
+      if (del) { del.closest('[data-oauth-row]')?.remove(); sync(); }
+    });
+    const add = document.getElementById(boxId.replace('Box', 'Add'));
+    if (add) (add as HTMLElement).onclick = () => {
+      box.insertAdjacentHTML('beforeend', oauthProfileRow({}, path));
+      sync();
+    };
+    sync();
+  }
+
+  function collectOAuthProfiles(boxId: string): any[] {
+    const box = document.getElementById(boxId);
+    if (!box) return [];
+    return Array.from(box.querySelectorAll('[data-oauth-row]')).map((row: any) => ({
+      host: String(row.querySelector('.oauth-host')?.value || '').trim(),
+      clientId: String(row.querySelector('.oauth-cid')?.value || '').trim(),
+      clientSecret: String(row.querySelector('.oauth-sec')?.value || '').trim(),
+      redirectUri: '',
+    }));
+  }
+
   const HEADS = {
     pending: ['域名', '申请人', '用途', '时间', '操作'],
     subs: ['域名', '申请人', '状态', '记录', '时间', '操作'],
@@ -899,6 +954,17 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
               <div style="margin-top:8px"><span class="dim">自定义回调地址（可选）</span><input id="sNodelocRedirectUri" type="text" autocomplete="off" placeholder="留空则使用上方地址" value="${esc(s.nodeloc_redirect_uri || '')}"></div>
               <div class="hint">关闭自动建号后，访客需先用邮箱注册，再到「个人资料 → 第三方账号」绑定。状态：<span>${d.nodeloc?.ready ? '已就绪' : '未就绪（需开启并填齐 Client ID / Secret）'}</span>${d.nodeloc?.fromEnv ? ' · 凭据来自 Worker 环境变量，后台只读' : ''}</div>
               <div class="hint">Secret 只保存在服务端，页面只显示掩码。</div>
+              <div class="field" style="margin-top:12px;border-top:1px dashed var(--line);padding-top:10px">
+                <label>备用网址 · 多套 NodeLoc 应用</label>
+                <div class="hint">站点有多个访问域名（主域名 / 备用网址）时，<b>每个域名要在 NodeLoc 各建一个应用</b>，回调 URI 分别登记为 <span class="mono">https://&lt;该域名&gt;/oauth/nodeloc/callback</span>。登录时按当前访问域名自动选对应的一套，state Cookie 与回调落在同一域名，不会再「对应不上」。<b>用户身份仍按 NodeLoc 的稳定 id 归并</b>，换网址不会变成两个账号。</div>
+                <div id="nodelocProfilesBox" style="margin-top:8px">
+                  ${(d.nodeloc?.profiles || []).map((p: any) => oauthProfileRow(p, '/oauth/nodeloc/callback')).join('')}
+                </div>
+                <button type="button" class="btn sm" id="nodelocProfilesAdd">+ 添加备用网址</button>
+                <div class="hint" style="margin-top:8px">当前已配置的回调地址清单（复制到 NodeLoc 应用管理页）：<br>${(d.nodeloc?.callbackUrls || []).length
+                  ? (d.nodeloc?.callbackUrls || []).map((u: string) => '<span class="mono">' + esc(u) + '</span>').join('<br>')
+                  : '<span class="dim">暂无（未配置时，默认仍用上方主域名回调）</span>'}</div>
+              </div>
             </div>
             <div class="field">
               <label>第三方登录 · GitHub</label>
@@ -913,6 +979,17 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
                 <div><span class="dim">Star 后奖励配额</span><input id="sGithubStarBonus" type="number" min="0" max="100" step="1" value="${esc(s.github_star_bonus ?? '5')}"></div>
               </div>
               <div class="hint">用户绑定 GitHub 后，在个人资料里点「领取 Star 奖励」；后端实时向 GitHub 校验确实点了 Star，每个本地账号只能领一次，奖励直接加到域名配额上。绑定本身不加配额。</div>
+              <div class="field" style="margin-top:12px;border-top:1px dashed var(--line);padding-top:10px">
+                <label>备用网址 · 多套 GitHub OAuth App</label>
+                <div class="hint">多个访问域名请<b>在 GitHub → OAuth Apps 各建一个应用</b>，回调 URL 分别填 <span class="mono">https://&lt;该域名&gt;/oauth/github/callback</span>。按当前域名自动选组，回调与 state Cookie 同域；<b>GitHub user id 不变</b>，换网址仍是同一个本地账号。</div>
+                <div id="githubProfilesBox" style="margin-top:8px">
+                  ${(d.github?.profiles || []).map((p: any) => oauthProfileRow(p, '/oauth/github/callback')).join('')}
+                </div>
+                <button type="button" class="btn sm" id="githubProfilesAdd">+ 添加备用网址</button>
+                <div class="hint" style="margin-top:8px">当前已配置的回调地址清单（复制到 GitHub OAuth App）：<br>${(d.github?.callbackUrls || []).length
+                  ? (d.github?.callbackUrls || []).map((u: string) => '<span class="mono">' + esc(u) + '</span>').join('<br>')
+                  : '<span class="dim">暂无（未配置时，默认仍用上方主域名回调）</span>'}</div>
+              </div>
               <div style="margin-top:8px">
                 <label class="check"><input type="checkbox" id="sGithubAutoRegister" ${String(s.github_auto_register ?? '1') !== '0' ? 'checked' : ''}> 首次用 GitHub 登录时自动创建本地账号</label>
               </div>
@@ -1155,6 +1232,10 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
           : '可在上方输入框手动填写模型名，然后保存。';
       };
 
+      /* 多备用网址 OAuth：绑定增删行与回调地址实时预览 */
+      bindOAuthProfileBox('nodelocProfilesBox', '/oauth/nodeloc/callback');
+      bindOAuthProfileBox('githubProfilesBox', '/oauth/github/callback');
+
       const preview = () => {
         tb.querySelector('.logo-preview').src = document.getElementById('sLogo').value.trim() || '/img/logo.jpg';
       };
@@ -1183,6 +1264,7 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
               nodelocClientSecret: document.getElementById('sNodelocClientSecret').value,
               nodelocRedirectUri: document.getElementById('sNodelocRedirectUri').value,
             }),
+            ...(document.getElementById('nodelocProfilesBox') ? { nodelocProfiles: collectOAuthProfiles('nodelocProfilesBox') } : {}),
             nodelocAutoRegister: (document.getElementById('sNodelocAutoRegister') as HTMLInputElement).checked,
             githubEnabled: (document.getElementById('sGithubEnabled') as HTMLInputElement).checked,
             ...(d.github?.fromEnv ? {} : {
@@ -1191,6 +1273,7 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
             }),
             githubAutoRegister: (document.getElementById('sGithubAutoRegister') as HTMLInputElement).checked,
             githubRedirectUri: document.getElementById('sGithubRedirectUri').value,
+            ...(document.getElementById('githubProfilesBox') ? { githubProfiles: collectOAuthProfiles('githubProfilesBox') } : {}),
             githubStarRepo: document.getElementById('sGithubStarRepo').value,
             githubStarBonus: document.getElementById('sGithubStarBonus').value,
             rootRegLimits: (function(){
