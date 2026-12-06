@@ -1,225 +1,195 @@
 <!doctype html>
-<html lang="zh-Hant-HK">
+<html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="light dark" />
-<meta name="description" content="Noxc Store — 免費子域名打頭陣，DNS、DDNS、開發者 API、能量兌換同第三方域名接入，一頁睇晒。" />
+<meta name="description" content="Free Domains + Free VPS. Launch your project in minutes. Start with a free subdomain, then grow with the services around it." />
 <link rel="icon" href="data:," />
-<title>Noxc Store · 免費域名，由此開始</title>
-<link rel="preconnect" href="https://fonts.googleapis.com" />
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=Oswald:wght@500;600;700&display=swap" rel="stylesheet" />
+<title>Store · Free Domains + Free VPS</title>
 <style>
 /* ══════════════════════════════════════════════════════════════════════
-   Noxc Store · 自包含獨立頁
+   Noxc Store — 排版 1:1 對齊 store.9v4.com
    ──────────────────────────────────────────────────────────────────────
-   資訊架構模仿 store.9v4.com：頂欄 → Find your domain → Everything after
-   the dot → 產品卡矩陣 → CTA → 多欄 footer + 「Free domain first.」
-   視覺語言參考使用者提供的「做很多東西」單頁 HTML：2px 粗描邊、偏移硬陰影、
-   奶油米／墨黑、橙紅・綠・金・藍四色標籤、Oswald 數字、卡片牆與篩選 chips。
-   **只參考，不複製**它的 DOM、文案或 16 個小工具；本站卡片全部換成 Noxc 真實能力。
+   依使用者提供嘅 store.9v4.com 全文重做，結構逐段對齊：
+     頂欄 (Home / Domains / Products / Health / News / Help)
+     → Hero「Free Domains + Free VPS. Launch your project in minutes.」
+     → Find your domain（Domain name + Root domain + Check + Check multiple）
+     → Everything after the dot + 6 張產品卡
+     → Ready to explore? Browse all products
+     → 四欄 footer + Free domain first. Everything else follows.
 
-   零依賴、零請求：不載入 SPA、不 fetch /api/*、不查 D1、不寫庫。
-   只連 Google Fonts（可離線回退系統字體）。所有互動都在本頁完成。
+   同上一版嘅分別：**唔再係**「做很多東西」嗰份 HTML 嘅復古粗描邊 /
+   硬陰影 / 奶油米 / Oswald / 篩選 chips / 隨機傳送 / 雙語切換 / 10 張卡。
+   呢版係乾淨、克制、現代嘅 store 排版：細邊框、大圓角、大字重標題、
+   左文案右搵名嘅雙欄 Hero、3×2 卡陣、底部 CTA 同四欄 footer。
+
+   零請求鐵律不變：唔載入 SPA、唔 fetch /api/*、唔查 D1、唔寫 Cookie、
+   唔讀寫登入憑據。零外部資源：連 Google Fonts 都唔載，字體直接用系統字體棧。
+   所有互動都喺瀏覽器本機完成。
+
+   註：真實站嘅 CSS 攞唔到（沙盒出網被策略擋、頁面解析只返到文字），
+   所以唔扮像素級復刻，只按抓到嘅文字結構同排版關係 1:1 對齊。
    ══════════════════════════════════════════════════════════════════════ */
 :root{
   color-scheme: light dark;
-  --bg:#F1EDE1; --card:#FFFDF6; --ink:#23201A; --soft:#6E6553; --field:#F7F3E8;
-  --accent:#E8541F; --accent-deep:#C24315; --green:#1E7A4C; --gold:#F0B429; --blue:#2B6CB0;
-  --shadow:#23201A; --line-w:2px; --r-card:14px; --r-ctl:10px;
-  --font-body:"Noto Sans TC",-apple-system,BlinkMacSystemFont,"PingFang HK","Microsoft JhengHei",system-ui,sans-serif;
-  --font-num:"Oswald","Noto Sans TC",-apple-system,system-ui,sans-serif;
-}
-html[data-theme="dark"]{
-  --bg:#14110A; --card:#1F1A10; --ink:#F2ECDB; --soft:#B3A78C; --field:#181410;
-  --accent:#FF6B38; --accent-deep:#FF8455; --green:#3BAE74; --gold:#F5BE3B; --blue:#63A0DE;
-  --shadow:#000000;
+  --bg:#ffffff; --surface:#ffffff; --surface-2:#f7f8fa;
+  --ink:#111318; --body:#4b5563; --muted:#6b7280;
+  --line:#e5e7eb; --line-strong:#d1d5db;
+  --accent:#2563eb; --accent-soft:#eff4ff; --accent-ink:#1d4ed8;
+  --shadow:0 1px 2px rgba(16,24,40,.04), 0 8px 24px rgba(16,24,40,.05);
+  --shadow-lg:0 2px 4px rgba(16,24,40,.04), 0 18px 44px rgba(16,24,40,.08);
+  --r:16px; --r-sm:10px;
+  /* 零外部請求：Inter 只喺本機已安裝時選用，否則回退系統字體 */
+  --font:"Inter","Noto Sans TC",-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang HK","Microsoft JhengHei",system-ui,sans-serif;
 }
 @media (prefers-color-scheme: dark){
-  html:not([data-theme="light"]){
-    --bg:#14110A; --card:#1F1A10; --ink:#F2ECDB; --soft:#B3A78C; --field:#181410;
-    --accent:#FF6B38; --accent-deep:#FF8455; --green:#3BAE74; --gold:#F5BE3B; --blue:#63A0DE;
-    --shadow:#000000;
+  :root{
+    --bg:#0d1117; --surface:#151b23; --surface-2:#1b222c;
+    --ink:#f2f4f7; --body:#b6c0cd; --muted:#8b97a6;
+    --line:#27303c; --line-strong:#35404e;
+    --accent:#6b9bff; --accent-soft:#14203a; --accent-ink:#9dbaff;
+    --shadow:0 1px 2px rgba(0,0,0,.3), 0 8px 24px rgba(0,0,0,.28);
+    --shadow-lg:0 2px 4px rgba(0,0,0,.3), 0 18px 44px rgba(0,0,0,.4);
   }
 }
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%;scroll-behavior:smooth}
-body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--font-body);line-height:1.6;-webkit-font-smoothing:antialiased}
-::selection{background:var(--gold);color:#23201A}
-a{color:var(--accent-deep);font-weight:700;text-decoration-thickness:2px;text-underline-offset:3px}
-.wrap{max-width:1180px;margin:0 auto;padding:0 clamp(14px,3.5vw,32px) 56px}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--font);
+  line-height:1.6;-webkit-font-smoothing:antialiased}
+::selection{background:var(--accent-soft);color:var(--accent-ink)}
+a{color:inherit;text-decoration:none}
+a:hover{color:var(--accent)}
+.wrap{max-width:1180px;margin:0 auto;padding:0 clamp(18px,4vw,40px)}
 [hidden]{display:none !important}
+:focus-visible{outline:3px solid var(--accent);outline-offset:3px;border-radius:6px}
 
-/* ── 頂欄 ── */
-.nav{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;justify-content:space-between;
-  padding:16px 0;border-bottom:3px solid var(--ink)}
-.brand{display:flex;align-items:baseline;gap:10px;text-decoration:none;color:var(--ink)}
-.brand b{font-family:var(--font-num);font-size:1.65rem;font-weight:700;letter-spacing:.02em}
-.brand i{font-style:normal;font-size:.72rem;font-weight:900;letter-spacing:.18em;
-  background:var(--ink);color:var(--bg);border-radius:999px;padding:.12rem .6rem;text-transform:uppercase}
-.nav-links{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:.9rem;font-weight:700}
-.nav-links a{color:var(--ink);text-decoration:none}
-.nav-links a:hover{color:var(--accent-deep);text-decoration:underline}
-.nav-tools{display:flex;gap:8px}
+/* ── 頂欄：logo + Home Domains Products Health News Help ── */
+.nav{display:flex;align-items:center;justify-content:space-between;gap:20px;
+  height:72px;border-bottom:1px solid var(--line)}
+.brand{display:inline-flex;align-items:center;gap:9px;font-weight:800;font-size:1.2rem;letter-spacing:-.03em}
+.brand .mark{width:28px;height:28px;border-radius:8px;background:var(--ink);color:var(--bg);
+  display:inline-flex;align-items:center;justify-content:center;font-size:.95rem;font-weight:800}
+.nav-links{display:flex;align-items:center;gap:clamp(12px,2.2vw,30px);font-size:.92rem;font-weight:600;color:var(--body)}
+.nav-links a:hover{color:var(--accent)}
+.nav-cta{display:inline-flex;align-items:center;gap:8px;font-size:.88rem;font-weight:700;
+  border:1px solid var(--line-strong);border-radius:999px;padding:.5rem 1rem;white-space:nowrap}
+.nav-cta:hover{border-color:var(--accent);color:var(--accent)}
 
-/* ── 通用控制 ── */
-.btn{font:inherit;font-weight:700;font-size:.95rem;cursor:pointer;
-  border:var(--line-w) solid var(--ink);border-radius:var(--r-ctl);
-  background:var(--card);color:var(--ink);padding:.55rem 1rem;box-shadow:3px 3px 0 var(--shadow);
-  transition:transform .08s ease,box-shadow .08s ease;
-  display:inline-flex;align-items:center;gap:.45rem;justify-content:center;text-decoration:none;
-  user-select:none;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
-.btn:hover{transform:translate(-1px,-1px);box-shadow:4px 4px 0 var(--shadow)}
-.btn:active{transform:translate(2px,2px);box-shadow:1px 1px 0 var(--shadow)}
-.btn:disabled{opacity:.45;cursor:not-allowed;transform:none;box-shadow:3px 3px 0 var(--shadow)}
-.btn-primary{background:var(--accent);color:#fff}
-.btn-green{background:var(--green);color:#fff}
-.btn-gold{background:var(--gold);color:#23201A}
-.btn-sm{padding:.35rem .7rem;font-size:.85rem;box-shadow:2px 2px 0 var(--shadow)}
-.btn-row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
-input[type="text"],input[type="number"],select,textarea{
-  font:inherit;color:var(--ink);background:var(--field);
-  border:var(--line-w) solid var(--ink);border-radius:8px;padding:.5rem .65rem;max-width:100%}
-input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-visible,a:focus-visible{
-  outline:3px solid var(--gold);outline-offset:2px}
-.field-row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
-label.f-label{font-weight:700;font-size:.9rem}
-.muted{color:var(--soft);font-size:.88rem}
+/* ── Hero：左文案 / 右 Find your domain ── */
+.hero{display:grid;grid-template-columns:1.05fr .95fr;gap:clamp(28px,5vw,72px);
+  align-items:center;padding:clamp(52px,8vw,104px) 0 clamp(48px,7vw,88px)}
+.hero h1{margin:0;font-size:clamp(2.6rem,6vw,4.6rem);line-height:1.06;
+  font-weight:800;letter-spacing:-.045em}
+.hero h1 .accent{color:var(--accent)}
+.hero .tagline{margin:18px 0 0;font-size:clamp(1.15rem,2.2vw,1.5rem);font-weight:600;color:var(--ink)}
+.hero .lede{margin:14px 0 0;font-size:1rem;color:var(--body);max-width:38em}
+.hero .badge{display:inline-flex;align-items:center;gap:8px;font-size:.75rem;font-weight:700;
+  letter-spacing:.1em;text-transform:uppercase;color:var(--accent-ink);
+  background:var(--accent-soft);border:1px solid var(--line);border-radius:999px;
+  padding:.4rem .8rem;margin-bottom:22px}
+.hero .badge .dot{width:7px;height:7px;border-radius:50%;background:var(--accent)}
 
-/* ── 頁頂 ── */
-.top{display:flex;flex-wrap:wrap;gap:18px 28px;align-items:flex-end;justify-content:space-between;
-  padding:34px 0 24px;border-bottom:2px dashed var(--soft)}
-h1{margin:0;font-size:clamp(2.1rem,6.4vw,3.4rem);line-height:1.15;font-weight:900;letter-spacing:.01em}
-h1 .hl{background:var(--gold);color:#23201A;padding:0 .18em;border:var(--line-w) solid var(--ink);
-  border-radius:12px;box-shadow:4px 4px 0 var(--shadow);display:inline-block;transform:rotate(-1.5deg)}
-.sub{margin:.55rem 0 0;color:var(--soft);font-size:1.02rem;max-width:38em}
-.top-right{display:flex;flex-direction:column;gap:10px;align-items:flex-end}
-.top-hint{font-size:.86rem;color:var(--soft);margin:0}
+/* Find your domain 卡 */
+.finder{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);
+  box-shadow:var(--shadow-lg);padding:clamp(20px,3vw,28px)}
+.finder h2{margin:0 0 4px;font-size:1.3rem;font-weight:750;letter-spacing:-.02em}
+.finder .sub{margin:0 0 20px;font-size:.9rem;color:var(--muted)}
+.f-label{display:block;font-size:.78rem;font-weight:700;letter-spacing:.04em;
+  text-transform:uppercase;color:var(--muted);margin-bottom:7px}
+.input,select{font:inherit;color:var(--ink);background:var(--surface-2);
+  border:1px solid var(--line-strong);border-radius:var(--r-sm);
+  padding:.78rem .9rem;width:100%;min-width:0}
+.input::placeholder{color:var(--muted)}
+.field{margin-bottom:14px}
+.finder-row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.btn{font:inherit;font-weight:700;font-size:.95rem;cursor:pointer;border:1px solid transparent;
+  border-radius:var(--r-sm);padding:.8rem 1.1rem;display:inline-flex;align-items:center;
+  justify-content:center;gap:8px;transition:transform .1s ease,box-shadow .1s ease;
+  -webkit-tap-highlight-color:transparent;touch-action:manipulation}
+.btn:active{transform:translateY(1px)}
+.btn-primary{background:var(--accent);color:#fff;width:100%;box-shadow:0 4px 14px rgba(37,99,235,.22)}
+.btn-primary:hover{filter:brightness(1.07)}
+.btn-ghost{background:transparent;color:var(--body);border-color:var(--line-strong)}
+.btn-ghost:hover{border-color:var(--accent);color:var(--accent)}
+.finder .multi{display:block;text-align:center;margin-top:14px;font-size:.86rem;
+  font-weight:600;color:var(--muted)}
+.finder .multi:hover{color:var(--accent)}
+.finder-out{margin-top:16px;padding:14px 16px;border:1px dashed var(--line-strong);
+  border-radius:var(--r-sm);background:var(--surface-2)}
+.finder-out .k{font-size:.72rem;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.finder-out .name{font-size:clamp(1.05rem,2.5vw,1.4rem);font-weight:750;letter-spacing:-.02em;
+  word-break:break-all;margin-top:4px}
+.finder-out .name em{font-style:normal;color:var(--accent)}
+.finder-out .hint{font-size:.82rem;color:var(--muted);margin-top:6px}
+.finder-out .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.finder-out .btn{padding:.5rem .8rem;font-size:.85rem;width:auto;flex:1 1 auto}
 
-/* ── Hero：Find your domain ── */
-.hero{background:var(--card);border:var(--line-w) solid var(--ink);border-radius:var(--r-card);
-  box-shadow:6px 6px 0 var(--shadow);padding:clamp(18px,3vw,28px);margin:26px 0 34px}
-.eyebrow{display:inline-block;font:700 .78rem/1 var(--font-num);letter-spacing:.18em;text-transform:uppercase;
-  background:var(--ink);color:var(--bg);border-radius:999px;padding:.4rem .8rem}
-.hero h2{margin:14px 0 4px;font-size:clamp(1.5rem,3.4vw,2.1rem);font-weight:900}
-.hero .lede{margin:0 0 18px;color:var(--soft)}
-.search-row{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch}
-.search-row input[type="text"]{flex:1 1 220px;min-width:0;font-family:var(--font-num);font-size:1.25rem;font-weight:600}
-.search-row select{font-family:var(--font-num);font-size:1.05rem;font-weight:600;min-width:150px}
-.search-row .btn{font-size:1.05rem}
-.domain-out{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;
-  margin-top:16px;padding:14px 16px;background:var(--field);
-  border:var(--line-w) solid var(--ink);border-radius:12px}
-.domain-out .name{font-family:var(--font-num);font-size:clamp(1.4rem,4vw,2rem);font-weight:700;word-break:break-all}
-.domain-out .name em{font-style:normal;color:var(--accent-deep)}
-.suffix-chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
-.suffix-chips button{font:inherit;font-weight:700;font-size:.82rem;cursor:pointer;
-  border:var(--line-w) solid var(--ink);border-radius:999px;background:var(--card);color:var(--ink);
-  padding:.25rem .7rem;box-shadow:2px 2px 0 var(--shadow)}
-.suffix-chips button:hover{transform:translate(-1px,-1px)}
-.suffix-chips button[aria-pressed="true"]{background:var(--ink);color:var(--bg)}
-
-/* ── 分區標題 ── */
-.sec-head{margin:0 0 16px}
-.sec-head h2{margin:0;font-family:var(--font-num);font-size:clamp(1.8rem,4.6vw,2.7rem);
-  font-weight:700;letter-spacing:.01em;line-height:1.15}
-.sec-head h2 span{display:block;font-family:var(--font-body);font-size:.95rem;font-weight:700;
-  letter-spacing:.04em;color:var(--soft);margin-top:4px}
-.sec-lede{margin:0 0 20px;color:var(--soft);max-width:46em}
-
-/* ── 篩選 ── */
-.chips{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 22px}
-.chip{font:inherit;font-weight:700;cursor:pointer;border:var(--line-w) solid var(--ink);border-radius:999px;
-  background:var(--card);color:var(--ink);padding:.42rem 1rem;box-shadow:2px 2px 0 var(--shadow);
-  transition:transform .08s ease,box-shadow .08s ease}
-.chip:hover{transform:translate(-1px,-1px);box-shadow:3px 3px 0 var(--shadow)}
-.chip[aria-pressed="true"]{background:var(--ink);color:var(--bg)}
-.chip b{font-family:var(--font-num);font-weight:600;margin-left:.15em;opacity:.75}
-
-/* ── 卡牆 ── */
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:24px}
-.card{background:var(--card);border:var(--line-w) solid var(--ink);border-radius:var(--r-card);
-  box-shadow:6px 6px 0 var(--shadow);padding:18px 18px 20px;display:flex;flex-direction:column;gap:14px;
-  min-width:0;scroll-margin:24px}
-.wide{grid-column:span 2}
-.full{grid-column:1 / -1}
-@media (max-width:700px){.wide,.full{grid-column:span 1}}
-.card.flash{outline:4px solid var(--accent);outline-offset:5px;animation:flashP 1s ease-in-out 2}
-@keyframes flashP{50%{outline-offset:9px;outline-color:var(--gold)}}
-.card-head{display:flex;align-items:center;gap:10px;border-bottom:2px dashed var(--soft);padding-bottom:10px;flex-wrap:wrap}
-.num{font-family:var(--font-num);font-weight:700;font-size:1.5rem;color:var(--soft);letter-spacing:.02em}
-.ctag{font-size:.72rem;font-weight:900;letter-spacing:.12em;border:var(--line-w) solid var(--ink);
-  border-radius:999px;padding:.1rem .6rem;color:#fff}
-.c-domain{background:var(--accent)}
-.c-tool{background:var(--green)}
-.c-dev{background:var(--blue)}
-.c-account{background:var(--gold);color:#23201A}
-.card h3{margin:0;font-size:1.22rem;font-weight:900}
-.card-body{display:flex;flex-direction:column;gap:12px;flex:1}
-.screen{font-family:var(--font-num);background:var(--field);border:var(--line-w) solid var(--ink);
-  border-radius:12px;padding:.8rem 1rem;text-align:center;overflow:hidden;word-break:break-all}
-.seg{display:flex;border:var(--line-w) solid var(--ink);border-radius:10px;overflow:hidden;
-  box-shadow:2px 2px 0 var(--shadow)}
-.seg button{flex:1;font:inherit;font-weight:700;cursor:pointer;background:var(--card);color:var(--ink);
-  border:0;border-left:var(--line-w) solid var(--ink);padding:.5rem .3rem;font-size:.85rem}
-.seg button:first-child{border-left:0}
-.seg button[aria-pressed="true"]{background:var(--ink);color:var(--bg)}
-.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;font-size:.9rem}
-.kv dt{color:var(--soft);font-weight:700}
-.kv dd{margin:0;font-family:var(--font-num);font-weight:600}
-.steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px;counter-reset:s}
-.steps li{position:relative;padding-left:2.4rem;font-size:.92rem}
-.steps li::before{counter-increment:s;content:counter(s);position:absolute;left:0;top:0;
-  width:1.7rem;height:1.7rem;border:var(--line-w) solid var(--ink);border-radius:8px;
-  background:var(--gold);color:#23201A;font:700 .9rem/1.55 var(--font-num);text-align:center}
-pre.code{margin:0;padding:14px;font:500 .82rem/1.65 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
-  background:var(--field);border:var(--line-w) solid var(--ink);border-radius:12px;
-  overflow-x:auto;white-space:pre;color:var(--ink)}
-.tagline{font-family:var(--font-num);font-size:1.05rem;font-weight:600}
-.pill-list{display:flex;flex-wrap:wrap;gap:8px}
-.pill-list span{font:700 .82rem/1 var(--font-num);border:var(--line-w) solid var(--ink);
-  border-radius:999px;padding:.35rem .7rem;background:var(--field)}
-.big-out{font-family:var(--font-num);font-size:2.3rem;font-weight:700;line-height:1.1}
-.big-out small{font-size:.95rem;font-weight:600;color:var(--soft)}
-.status-line{display:flex;align-items:center;gap:10px;font-weight:700}
-.status-dot{width:12px;height:12px;border-radius:50%;background:var(--green);
-  border:var(--line-w) solid var(--ink);flex:0 0 12px}
+/* ── Everything after the dot ── */
+.section{padding:clamp(40px,6vw,72px) 0}
+.section-head{max-width:44em;margin-bottom:clamp(28px,4vw,44px)}
+.section-head h2{margin:0;font-size:clamp(2rem,4.6vw,3.2rem);line-height:1.1;
+  font-weight:800;letter-spacing:-.04em}
+.section-head p{margin:14px 0 0;font-size:1.05rem;color:var(--body)}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);
+  padding:clamp(20px,2.6vw,28px);box-shadow:var(--shadow);
+  display:flex;flex-direction:column;gap:12px;min-height:210px;
+  transition:transform .15s ease,box-shadow .15s ease,border-color .15s ease}
+.card:hover{transform:translateY(-3px);box-shadow:var(--shadow-lg);border-color:var(--line-strong)}
+.card .ico{width:40px;height:40px;border-radius:11px;background:var(--accent-soft);
+  color:var(--accent-ink);display:flex;align-items:center;justify-content:center;flex:0 0 40px}
+.card .ico svg{width:21px;height:21px}
+.card h3{margin:0;font-size:1.16rem;font-weight:750;letter-spacing:-.02em}
+.card p{margin:0;font-size:.93rem;color:var(--body);flex:1}
+.card .more{font-size:.85rem;font-weight:700;color:var(--accent)}
 
 /* ── CTA ── */
-/* 固定深底淺字：唔跟 --ink/--bg 反相，否則暗色下會變成一塊突兀嘅白板 */
-.cta{margin-top:36px;padding:clamp(22px,4vw,38px);text-align:center;
-  background:#23201A;color:#F2ECDB;border:var(--line-w) solid #23201A;
-  border-radius:var(--r-card);box-shadow:6px 6px 0 var(--shadow)}
-.cta h2{margin:0 0 8px;font-family:var(--font-num);font-size:clamp(1.8rem,4.6vw,2.6rem);font-weight:700}
-.cta p{margin:0 0 18px;opacity:.85}
-.cta .btn{background:var(--gold);color:#23201A}
+.cta{display:flex;flex-wrap:wrap;gap:18px 28px;align-items:center;justify-content:space-between;
+  padding:clamp(26px,4vw,44px);border-radius:var(--r);
+  background:var(--surface-2);border:1px solid var(--line);margin-bottom:clamp(48px,7vw,80px)}
+.cta h2{margin:0;font-size:clamp(1.5rem,3.2vw,2.2rem);font-weight:800;letter-spacing:-.03em}
+.cta p{margin:6px 0 0;color:var(--body);font-size:.98rem}
+.cta .btn-primary{width:auto;padding:.85rem 1.6rem}
 
-/* ── Footer ── */
-.foot-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:26px;margin-top:42px;
-  padding-top:22px;border-top:3px solid var(--ink)}
-.foot-brand b{font-family:var(--font-num);font-size:1.5rem;font-weight:700}
-.foot-brand p{margin:.4rem 0 0;color:var(--soft);font-size:.9rem;max-width:22em}
-.foot-col h4{margin:0 0 8px;font-size:.8rem;letter-spacing:.14em;text-transform:uppercase;color:var(--soft)}
-.foot-col a{display:block;font-size:.9rem;text-decoration:none;color:var(--ink)}
-.foot-col a:hover{text-decoration:underline}
-.foot-end{margin-top:28px;padding-top:14px;border-top:2px dashed var(--soft);
-  display:flex;flex-wrap:wrap;gap:8px 20px;justify-content:space-between;
-  font-size:.85rem;color:var(--soft)}
+/* ── Footer：品牌 + Product / Support / Legal ── */
+footer{border-top:1px solid var(--line);padding:clamp(40px,5vw,64px) 0 28px}
+.foot-grid{display:grid;grid-template-columns:1.6fr repeat(3,1fr);gap:clamp(24px,4vw,48px)}
+.foot-brand .brand{margin-bottom:12px}
+.foot-brand p{margin:0;font-size:.95rem;color:var(--body);max-width:20em;line-height:1.7}
+.foot-col h4{margin:0 0 14px;font-size:.76rem;font-weight:750;letter-spacing:.12em;
+  text-transform:uppercase;color:var(--muted)}
+.foot-col a{display:block;font-size:.92rem;color:var(--body);margin-bottom:9px}
+.foot-col a:hover{color:var(--accent)}
+.foot-end{margin-top:clamp(36px,5vw,56px);padding-top:20px;border-top:1px solid var(--line);
+  font-size:.85rem;color:var(--muted);display:flex;flex-wrap:wrap;gap:8px 20px;justify-content:space-between}
 
 /* ── toast ── */
+/* 空態要真隱藏：長頁截圖時 fixed 元素會被畫去頁面中間，
+   否則會見到一粒無內容嘅黑色膠囊。 */
 #toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,80px);
-  background:var(--ink);color:var(--bg);font-weight:700;font-size:.95rem;
-  border:2px solid var(--ink);border-radius:999px;padding:.6rem 1.4rem;
-  box-shadow:4px 4px 0 rgba(0,0,0,.25);z-index:50;transition:transform .25s ease;
-  pointer-events:none;max-width:90vw;text-align:center}
-#toast.show{transform:translate(-50%,0)}
+  background:var(--ink);color:var(--bg);font-weight:650;font-size:.9rem;
+  border-radius:999px;padding:.65rem 1.3rem;box-shadow:var(--shadow-lg);
+  z-index:50;transition:transform .25s ease,opacity .2s ease;
+  opacity:0;visibility:hidden;pointer-events:none;max-width:90vw;text-align:center}
+#toast.show{transform:translate(-50%,0);opacity:1;visibility:visible}
 
-@media (max-width:480px){
-  .top-right{align-items:flex-start}
-  .search-row input[type="text"]{flex-basis:100%}
-  .nav-links{font-size:.82rem}
+@media (max-width:900px){
+  .hero{grid-template-columns:1fr;gap:36px;padding-top:52px}
+  .grid{grid-template-columns:repeat(2,1fr)}
+  .foot-grid{grid-template-columns:1.4fr repeat(3,1fr)}
 }
+@media (max-width:640px){
+  .nav{height:auto;min-height:64px;flex-wrap:wrap;padding:12px 0;gap:12px}
+  .nav-links{order:3;width:100%;gap:14px;flex-wrap:wrap;font-size:.85rem}
+  .grid{grid-template-columns:1fr}
+  .foot-grid{grid-template-columns:repeat(2,1fr)}
+  .foot-brand{grid-column:1 / -1}
+  .finder-row{grid-template-columns:1fr}
+  .cta{flex-direction:column;align-items:flex-start}
+  .cta .btn-primary{width:100%}
+}
+@media (max-width:380px){.foot-grid{grid-template-columns:1fr}}
 @media (prefers-reduced-motion: reduce){
   html{scroll-behavior:auto}
   *,*::before,*::after{animation-duration:.01ms !important;transition-duration:.01ms !important}
@@ -230,282 +200,160 @@ pre.code{margin:0;padding:14px;font:500 .82rem/1.65 ui-monospace,SFMono-Regular,
 <div class="wrap">
 
   <!-- ══ 頂欄 ══ -->
-  <nav class="nav" aria-label="主導航">
-    <a class="brand" href="/"><b>Noxc</b><i data-zh="Store" data-en="Store">Store</i></a>
+  <nav class="nav" aria-label="Main navigation">
+    <a class="brand" href="/"><span class="mark">S</span>Store</a>
     <div class="nav-links">
-      <a href="/" data-zh="首頁" data-en="Home">首頁</a>
-      <a href="/register" data-zh="域名" data-en="Domains">域名</a>
-      <a href="#products" data-zh="產品" data-en="Products">產品</a>
-      <a href="/whois.html" data-zh="健康" data-en="Health">健康</a>
-      <a href="/docs/" data-zh="幫助" data-en="Help">幫助</a>
+      <a href="/">Home</a>
+      <a href="/register">Domains</a>
+      <a href="#products">Products</a>
+      <a href="/whois.html">Health</a>
+      <a href="/docs/">News</a>
+      <a href="/docs/">Help</a>
     </div>
-    <div class="nav-tools">
-      <button class="btn btn-sm" id="themeBtn" type="button" aria-label="切換深淺色">◐ 深淺色</button>
-      <button class="btn btn-sm" id="langBtn" type="button" aria-label="切換語言">繁 / EN</button>
-    </div>
+    <a class="nav-cta" href="/register">Get a free domain →</a>
   </nav>
 
-  <!-- ══ 頁頂 ══ -->
-  <header class="top">
+  <!-- ══ Hero ══ -->
+  <header class="hero">
     <div>
-      <h1><span data-zh="免費" data-en="Free">免費</span><span class="hl" data-zh="域名" data-en="domains">域名</span><span data-zh="，由此開始" data-en=" first.">，由此開始</span></h1>
-      <p class="sub" data-zh="一個免費子域名打頭陣，DNS、DDNS、開發者 API、能量兌換同第三方域名接入，之後嘅嘢慢慢加。即撳即用，唔使裝嘢。"
-         data-en="Start with a free subdomain, then grow into DNS, DDNS, the developer API, energy exchange and third-party domains. Nothing to install.">一個免費子域名打頭陣，DNS、DDNS、開發者 API、能量兌換同第三方域名接入，之後嘅嘢慢慢加。即撳即用，唔使裝嘢。</p>
+      <span class="badge"><span class="dot"></span>Free domain first</span>
+      <h1>Free Domains <span class="accent">+ Free VPS.</span></h1>
+      <p class="tagline">Launch your project in minutes.</p>
+      <p class="lede">Type your domain name, choose a TLD, check availability, and add it to your cart in one click.</p>
     </div>
-    <div class="top-right">
-      <button class="btn btn-primary" id="randomBtn" type="button">
-        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="2.5" y="2.5" width="19" height="19" rx="5" fill="none" stroke="currentColor" stroke-width="2.5"/><circle cx="9" cy="9" r="1.9" fill="currentColor"/><circle cx="15" cy="9" r="1.9" fill="currentColor"/><circle cx="9" cy="15" r="1.9" fill="currentColor"/><circle cx="15" cy="15" r="1.9" fill="currentColor"/><circle cx="12" cy="12" r="1.9" fill="currentColor"/></svg>
-        <span data-zh="唔知揀咩？" data-en="Surprise me">唔知揀咩？</span>
-      </button>
-      <p class="top-hint" data-zh="撳一下，帶你去隨機一項服務" data-en="Jump to a random service">撳一下，帶你去隨機一項服務</p>
-    </div>
+
+    <section class="finder" aria-labelledby="findHead">
+      <h2 id="findHead">Find your domain</h2>
+      <p class="sub">Type your domain name, choose a root domain, check availability.</p>
+      <form id="domainForm" autocomplete="off">
+        <div class="field">
+          <label class="f-label" for="domainInput">Domain name</label>
+          <input class="input" type="text" id="domainInput" value="my-project" maxlength="63" placeholder="my-project" />
+        </div>
+        <div class="field finder-row">
+          <div>
+            <label class="f-label" for="rootSelect">Root domain</label>
+            <select id="rootSelect">
+              <option>.hiv-info.com</option>
+              <option>.ug.cx</option>
+              <option>.94v.net</option>
+              <option>.ww.fyi</option>
+            </select>
+          </div>
+          <div>
+            <label class="f-label" for="tldHint">TLD</label>
+            <input class="input" type="text" id="tldHint" value=".hiv-info.com" readonly />
+          </div>
+        </div>
+        <button class="btn btn-primary" type="submit">Check →</button>
+      </form>
+      <a class="multi" href="/register">Check multiple root domains →</a>
+      <div class="finder-out" aria-live="polite">
+        <div class="k">Your domain</div>
+        <div class="name" id="domainName">my-project<em>.hiv-info.com</em></div>
+        <div class="hint" id="domainHint">This page builds the name locally — no availability lookup is made here.</div>
+        <div class="row">
+          <a class="btn btn-ghost" id="registerLink" href="/register">Check availability →</a>
+          <button class="btn btn-ghost" type="button" id="copyBtn">Copy</button>
+        </div>
+      </div>
+    </section>
   </header>
 
-  <!-- ══ Hero · Find your domain ══ -->
-  <section class="hero" aria-labelledby="findHead">
-    <span class="eyebrow">Find your domain</span>
-    <h2 id="findHead" data-zh="搵個啱心水嘅名" data-en="Find a name that fits">搵個啱心水嘅名</h2>
-    <p class="lede" data-zh="輸入前綴、揀個後綴，即時組出完整域名。呢一頁唔會幫你查冊，按「去註冊」先連去正式查詢同登記。"
-       data-en="Type a prefix, pick a suffix and get the full name. This page does not query the registry — use Register to check availability.">輸入前綴、揀個後綴，即時組出完整域名。呢一頁唔會幫你查冊，按「去註冊」先連去正式查詢同登記。</p>
-    <form class="search-row" id="domainForm" autocomplete="off">
-      <label class="f-label" for="prefix" style="align-self:center" data-zh="前綴" data-en="Prefix">前綴</label>
-      <input type="text" id="prefix" value="my-project" maxlength="63" placeholder="my-project" aria-label="子域名前綴" />
-      <select id="suffix" aria-label="後綴"></select>
-      <button class="btn btn-primary" type="submit" data-zh="組個名 →" data-en="Build it →">組個名 →</button>
-      <button class="btn btn-sm" type="button" id="randPrefix" data-zh="隨機" data-en="Random">隨機</button>
-    </form>
-    <div class="domain-out" aria-live="polite">
-      <div class="name" id="domainName">my-project<em>.meoy.top</em></div>
-      <div class="btn-row">
-        <a class="btn btn-green btn-sm" id="registerLink" href="/register">去註冊</a>
-        <button class="btn btn-sm" id="copyDomain" type="button" data-zh="複製" data-en="Copy">複製</button>
-      </div>
-    </div>
-    <div class="suffix-chips" id="suffixChips" role="group" aria-label="熱門後綴"></div>
-  </section>
-
   <!-- ══ Everything after the dot ══ -->
-  <div class="sec-head" id="products">
-    <h2>Everything after the dot<span data-zh="點之後嘅一切" data-en="Everything else follows">點之後嘅一切</span></h2>
-  </div>
-  <p class="sec-lede" data-zh="由一個免費子域名開始，周邊嘅服務慢慢加：改記錄、出金鑰、接 API、駁自己嘅域名，全部喺同一個控制台。"
-     data-en="Start with a free subdomain, then grow with the services around it: records, keys, API, your own domains — all in one dashboard.">由一個免費子域名開始，周邊嘅服務慢慢加：改記錄、出金鑰、接 API、駁自己嘅域名，全部喺同一個控制台。</p>
+  <main class="section" id="products">
+    <div class="section-head">
+      <h2>Everything after the dot</h2>
+      <p>Start with a free subdomain, then grow with the services around it.</p>
+    </div>
 
-  <div class="chips" role="group" aria-label="篩選服務">
-    <button class="chip" data-f="all" aria-pressed="true" data-zh="全部" data-en="All">全部 <b data-c="all"></b></button>
-    <button class="chip" data-f="domain" aria-pressed="false" data-zh="域名" data-en="Domains">域名 <b data-c="domain"></b></button>
-    <button class="chip" data-f="tool" aria-pressed="false" data-zh="工具" data-en="Tools">工具 <b data-c="tool"></b></button>
-    <button class="chip" data-f="dev" aria-pressed="false" data-zh="開發" data-en="Developers">開發 <b data-c="dev"></b></button>
-    <button class="chip" data-f="account" aria-pressed="false" data-zh="帳戶" data-en="Account">帳戶 <b data-c="account"></b></button>
-  </div>
+    <div class="grid">
+      <article class="card">
+        <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 7h3a3 3 0 0 1 3 3v4a3 3 0 0 1-3 3h-3"/><path d="M9 17H6a3 3 0 0 1-3-3v-4a3 3 0 0 1 3-3h3"/><path d="M8 12h8"/></svg></span>
+        <h3>DDNS key</h3>
+        <p>Generate a personal DDNS key and keep your record pointed at a changing IP from any router, NAS or script.</p>
+        <a class="more" href="/dashboard">Open →</a>
+      </article>
 
-  <main class="grid" id="cardGrid">
+      <article class="card">
+        <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 14h5M8 17h8"/></svg></span>
+        <h3>DNS records</h3>
+        <p>Manage A, AAAA, CNAME, TXT and MX records for every subdomain from a straightforward dashboard.</p>
+        <a class="more" href="/dashboard">Open →</a>
+      </article>
 
-    <!-- 01 -->
-    <article class="card" data-cat="domain">
-      <div class="card-head"><span class="num">01</span><span class="ctag c-domain">DOMAIN</span><h3 data-zh="免費子域名" data-en="Free subdomains">免費子域名</h3></div>
-      <div class="card-body">
-        <p class="muted" style="margin:0" data-zh="揀前綴、揀後綴、提交申請。管理員審核或自動開通之後，即刻有自己嘅網址。"
-           data-en="Pick a prefix and a suffix, submit, and your address is live once approved.">揀前綴、揀後綴、提交申請。管理員審核或自動開通之後，即刻有自己嘅網址。</p>
-        <div class="pill-list" id="rootPills"></div>
-        <dl class="kv">
-          <dt data-zh="紀錄類型" data-en="Record types">紀錄類型</dt><dd>A · AAAA · CNAME · MX · TXT</dd>
-          <dt data-zh="收費" data-en="Price">收費</dt><dd data-zh="免費" data-en="Free">免費</dd>
-        </dl>
-        <div class="btn-row"><a class="btn btn-primary btn-sm" href="/register" data-zh="註冊域名 →" data-en="Register →">註冊域名 →</a></div>
-      </div>
-    </article>
+      <article class="card">
+        <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m8 9-3 3 3 3M16 9l3 3-3 3M14 5l-4 14"/></svg></span>
+        <h3>Developer API</h3>
+        <p>A predictable REST API for availability, orders and DNS. Automate your whole workflow.</p>
+        <a class="more" href="/docs/">Read the docs →</a>
+      </article>
 
-    <!-- 02 -->
-    <article class="card" data-cat="tool">
-      <div class="card-head"><span class="num">02</span><span class="ctag c-tool">TOOL</span><h3 data-zh="DDNS 金鑰" data-en="DDNS key">DDNS 金鑰</h3></div>
-      <div class="card-body">
-        <p class="muted" style="margin:0" data-zh="出一把本機隨機金鑰，畀路由器、NAS 或 script 喺 IP 轉動時自動更新紀錄。下面呢把只喺瀏覽器產生，唔會傳出去。"
-           data-en="Generate a local random key for your router, NAS or script to keep a record pointed at a changing IP. Nothing leaves this page.">出一把本機隨機金鑰，畀路由器、NAS 或 script 喺 IP 轉動時自動更新紀錄。下面呢把只喺瀏覽器產生，唔會傳出去。</p>
-        <div class="screen" id="ddnsKey">ddns_ —</div>
-        <div class="btn-row">
-          <button class="btn btn-green btn-sm" id="ddnsGen" type="button" data-zh="產生新金鑰" data-en="Generate">產生新金鑰</button>
-          <button class="btn btn-sm" id="ddnsCopy" type="button" data-zh="複製" data-en="Copy">複製</button>
-        </div>
-        <p class="muted" style="margin:0" data-zh="正式金鑰請喺控制台產生；呢度係示範用嘅隨機字串。" data-en="Create the real key in the dashboard; this is a local demo string.">正式金鑰請喺控制台產生；呢度係示範用嘅隨機字串。</p>
-      </div>
-    </article>
+      <article class="card">
+        <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg></span>
+        <h3>Free VPS</h3>
+        <p>Pair your subdomain with a free VPS and deploy your project the same day you register it.</p>
+        <a class="more" href="#products">Browse all products →</a>
+      </article>
 
-    <!-- 03 -->
-    <article class="card" data-cat="tool">
-      <div class="card-head"><span class="num">03</span><span class="ctag c-tool">TOOL</span><h3 data-zh="DNS 記錄速查" data-en="DNS records">DNS 記錄速查</h3></div>
-      <div class="card-body">
-        <div class="seg" role="group" aria-label="記錄類型" id="recSeg">
-          <button data-r="A" aria-pressed="true">A</button>
-          <button data-r="AAAA" aria-pressed="false">AAAA</button>
-          <button data-r="CNAME" aria-pressed="false">CNAME</button>
-          <button data-r="MX" aria-pressed="false">MX</button>
-          <button data-r="TXT" aria-pressed="false">TXT</button>
-        </div>
-        <div class="screen" id="recExample">@ → 1.1.1.1</div>
-        <p class="muted" id="recDesc" style="margin:0">把名稱指向一組 IPv4 地址，最常用。</p>
-        <dl class="kv"><dt data-zh="建議 TTL" data-en="Suggested TTL">建議 TTL</dt><dd id="recTtl">300 s</dd></dl>
-        <div class="btn-row"><a class="btn btn-sm" href="/dashboard" data-zh="管理記錄 →" data-en="Manage →">管理記錄 →</a></div>
-      </div>
-    </article>
+      <article class="card">
+        <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 15v2"/></svg></span>
+        <h3>SSL certificates</h3>
+        <p>Secure every subdomain with free certificates issued automatically for your names.</p>
+        <a class="more" href="/register">Get a domain →</a>
+      </article>
 
-    <!-- 04 -->
-    <article class="card wide" data-cat="dev">
-      <div class="card-head"><span class="num">04</span><span class="ctag c-dev">DEV</span><h3 data-zh="開發者 API" data-en="Developer API">開發者 API</h3></div>
-      <div class="card-body">
-        <p class="muted" style="margin:0" data-zh="可用性、訂單、DNS 紀錄都有 REST 接口，方便寫進 CI/CD 或者自己嘅 script。以下係結構示意，實際路徑以服務文檔為準。"
-           data-en="A predictable REST API for availability, orders and DNS. Snippet below shows the shape; see the docs for live paths.">可用性、訂單、DNS 紀錄都有 REST 接口，方便寫進 CI/CD 或者自己嘅 script。以下係結構示意，實際路徑以服務文檔為準。</p>
-        <pre class="code" id="apiSnippet">curl -s https://&lt;site&gt;/api/subdomains \
-  -H "Cookie: sh_session=…" \
-  -H "Content-Type: application/json" \
-  -d '{"name":"hello","root":"meoy.top"}'</pre>
-        <div class="btn-row">
-          <button class="btn btn-sm" id="apiCopy" type="button" data-zh="複製片段" data-en="Copy snippet">複製片段</button>
-          <a class="btn btn-primary btn-sm" href="/docs/" data-zh="睇文檔 →" data-en="Read the docs →">睇文檔 →</a>
-        </div>
-      </div>
-    </article>
-
-    <!-- 05 -->
-    <article class="card" data-cat="domain">
-      <div class="card-head"><span class="num">05</span><span class="ctag c-domain">DOMAIN</span><h3 data-zh="第三方域名接入" data-en="Bring your own domain">第三方域名接入</h3></div>
-      <div class="card-body">
-        <p class="muted" style="margin:0" data-zh="帶自己嘅 gTLD 域名入嚟，固定託管到 SEUS DNS，站長批准之後就成為根域名。"
-           data-en="Bring a gTLD you own, host it on SEUS DNS, and the operator approves it as a root domain.">帶自己嘅 gTLD 域名入嚟，固定託管到 SEUS DNS，站長批准之後就成為根域名。</p>
-        <ol class="steps">
-          <li data-zh="填二級域名（xxx.com，唔接受 xxx.example.com）" data-en="Enter a second-level gTLD (xxx.com, not xxx.example.com)">填二級域名（xxx.com，唔接受 xxx.example.com）</li>
-          <li data-zh="加 TXT 驗證，證明個域名係你嘅" data-en="Add the TXT record to prove ownership">加 TXT 驗證，證明個域名係你嘅</li>
-          <li data-zh="改 NS 去 SEUS，再用 API 連接" data-en="Point NS at SEUS, then connect via API">改 NS 去 SEUS，再用 API 連接</li>
-          <li data-zh="等站長批准，之後即可派發子域名" data-en="Wait for approval, then start issuing names">等站長批准，之後即可派發子域名</li>
-        </ol>
-        <div class="btn-row"><a class="btn btn-sm" href="/external-domains" data-zh="打開接入頁 →" data-en="Open the page →">打開接入頁 →</a></div>
-      </div>
-    </article>
-
-    <!-- 06 -->
-    <article class="card" data-cat="account">
-      <div class="card-head"><span class="num">06</span><span class="ctag c-account">ACCOUNT</span><h3 data-zh="NodeLoc 能量兌換" data-en="NodeLoc energy">NodeLoc 能量兌換</h3></div>
-      <div class="card-body">
-        <p class="muted" style="margin:0" data-zh="能量換積分、積分換能量，雙向都得。下面只係本機試算，實際比例同限額以站點設定為準。"
-           data-en="Energy to points and back. Local estimate only — live rates and limits come from site settings.">能量換積分、積分換能量，雙向都得。下面只係本機試算，實際比例同限額以站點設定為準。</p>
-        <div class="field-row">
-          <label class="f-label" for="nlInput">NL</label>
-          <input type="number" id="nlInput" value="100" min="0" max="1000000" inputmode="numeric" style="width:7em" />
-          <label class="f-label" for="rateInput" data-zh="每 NL" data-en="per NL">每 NL</label>
-          <input type="number" id="rateInput" value="1" min="0" max="100000" step="0.1" inputmode="decimal" style="width:6em" />
-          <span class="muted" data-zh="積分" data-en="points">積分</span>
-        </div>
-        <div class="screen big-out" id="nlOut">100 <small>pts</small></div>
-        <div class="btn-row"><a class="btn btn-sm" href="/energy" data-zh="去兌換 →" data-en="Open exchange →">去兌換 →</a></div>
-      </div>
-    </article>
-
-    <!-- 07 -->
-    <article class="card" data-cat="account">
-      <div class="card-head"><span class="num">07</span><span class="ctag c-account">ACCOUNT</span><h3 data-zh="保留域名 · NL 定價" data-en="Reserved names">保留域名 · NL 定價</h3></div>
-      <div class="card-body">
-        <p class="muted" style="margin:0" data-zh="站長可以自訂每個保留名用幾多 NL 兌換。呢度試算，真正落單會由服務端再核一次價。"
-           data-en="The operator sets the NL price per reserved label. This is an estimate; the server re-checks the price at checkout.">站長可以自訂每個保留名用幾多 NL 兌換。呢度試算，真正落單會由服務端再核一次價。</p>
-        <div class="field-row">
-          <label class="f-label" for="resName" data-zh="名稱" data-en="Label">名稱</label>
-          <input type="text" id="resName" value="www" maxlength="63" style="width:8em" />
-          <label class="f-label" for="resPrice">NL</label>
-          <input type="number" id="resPrice" value="100" min="0" max="1000000" style="width:7em" />
-        </div>
-        <div class="screen big-out" id="resOut">100 <small>NL</small></div>
-        <p class="muted" id="resNote" style="margin:0">保留名：www · 以站點設定為準</p>
-      </div>
-    </article>
-
-    <!-- 08 -->
-    <article class="card" data-cat="tool">
-      <div class="card-head"><span class="num">08</span><span class="ctag c-tool">TOOL</span><h3 data-zh="WHOIS · 域名健康" data-en="WHOIS & health">WHOIS · 域名健康</h3></div>
-      <div class="card-body">
-        <p class="muted" style="margin:0" data-zh="輸入完整域名，一鍵帶去 WHOIS 查詢頁睇註冊資料同狀態。"
-           data-en="Type a full name and jump straight to the WHOIS lookup page.">輸入完整域名，一鍵帶去 WHOIS 查詢頁睇註冊資料同狀態。</p>
-        <div class="field-row">
-          <input type="text" id="whoisInput" value="meoy.top" placeholder="example.meoy.top" style="flex:1 1 160px;min-width:0" />
-        </div>
-        <div class="btn-row">
-          <a class="btn btn-green btn-sm" id="whoisLink" href="/whois.html">查 WHOIS →</a>
-          <button class="btn btn-sm" id="whoisCopy" type="button" data-zh="複製域名" data-en="Copy name">複製域名</button>
-        </div>
-        <div class="status-line"><span class="status-dot"></span><span data-zh="查詢頁由站點直接提供，唔經呢頁" data-en="Lookup is served by the site, not this page">查詢頁由站點直接提供，唔經呢頁</span></div>
-      </div>
-    </article>
-
-    <!-- 09 -->
-    <article class="card" data-cat="domain">
-      <div class="card-head"><span class="num">09</span><span class="ctag c-domain">DOMAIN</span><h3 data-zh="HTTPS 憑證" data-en="HTTPS certificates">HTTPS 憑證</h3></div>
-      <div class="card-body">
-        <p class="muted" style="margin:0" data-zh="子域名經平台邊緣自動簽發憑證，唔使自己申請、唔使續期。自訂域名綁定之後同樣由平台處理。"
-           data-en="Certificates are issued automatically at the edge for subdomains — no requests, no renewals. Custom domains are covered too.">子域名經平台邊緣自動簽發憑證，唔使自己申請、唔使續期。自訂域名綁定之後同樣由平台處理。</p>
-        <dl class="kv">
-          <dt data-zh="簽發" data-en="Issuance">簽發</dt><dd data-zh="自動" data-en="Automatic">自動</dd>
-          <dt data-zh="續期" data-en="Renewal">續期</dt><dd data-zh="自動" data-en="Automatic">自動</dd>
-          <dt data-zh="額外收費" data-en="Extra cost">額外收費</dt><dd data-zh="無" data-en="None">無</dd>
-        </dl>
-        <div class="status-line"><span class="status-dot"></span><span data-zh="隨域名一齊生效" data-en="Active with your domain">隨域名一齊生效</span></div>
-      </div>
-    </article>
-
-    <!-- 10 -->
-    <article class="card" data-cat="dev">
-      <div class="card-head"><span class="num">10</span><span class="ctag c-dev">DEV</span><h3 data-zh="NS 委派 · AnyNS" data-en="NS delegation">NS 委派 · AnyNS</h3></div>
-      <div class="card-body">
-        <p class="muted" style="margin:0" data-zh="根域名可以委派到 AnyNS 或者 SEUS。下面係接駁時要填嘅名稱伺服器示意，實際清單以委派頁返回為準。"
-           data-en="Root domains can be delegated to AnyNS or SEUS. Names below are illustrative — use the list returned by the delegation page.">根域名可以委派到 AnyNS 或者 SEUS。下面係接駁時要填嘅名稱伺服器示意，實際清單以委派頁返回為準。</p>
-        <div class="pill-list" id="nsPills"></div>
-        <div class="btn-row">
-          <button class="btn btn-sm" id="nsCopy" type="button" data-zh="複製清單" data-en="Copy list">複製清單</button>
-          <a class="btn btn-sm" href="/docs/" data-zh="委派說明 →" data-en="Delegation guide →">委派說明 →</a>
-        </div>
-        <p class="muted" style="margin:0" data-zh="寫入記錄唔等於即時生效，註冊商 NS 未改之前全球 DNS 唔會查佢。" data-en="Adding a record is not live until the registrar NS is changed.">寫入記錄唔等於即時生效，註冊商 NS 未改之前全球 DNS 唔會查佢。</p>
-      </div>
-    </article>
-
+      <article class="card">
+        <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg></span>
+        <h3>Virtual hosting</h3>
+        <p>Publish your first site with managed virtual hosting and point your domain at it in one click.</p>
+        <a class="more" href="#products">Browse all products →</a>
+      </article>
+    </div>
   </main>
 
   <!-- ══ CTA ══ -->
   <section class="cta">
-    <h2 data-zh="Ready to explore?" data-en="Ready to explore?">Ready to explore?</h2>
-    <p data-zh="Browse all products，或者先註冊一個免費域名試吓。" data-en="Browse all products, or start with a free domain first.">Browse all products，或者先註冊一個免費域名試吓。</p>
-    <div class="btn-row" style="justify-content:center">
-      <a class="btn" href="/register" data-zh="拎個免費域名" data-en="Get a free domain">拎個免費域名</a>
-      <a class="btn" href="/docs/" data-zh="睇全部服務" data-en="Browse all services">睇全部服務</a>
+    <div>
+      <h2>Ready to explore?</h2>
+      <p>Browse all products, or start with a free domain first.</p>
     </div>
+    <a class="btn btn-primary" href="#products">Browse all products →</a>
   </section>
 
   <!-- ══ Footer ══ -->
-  <footer class="foot-grid">
-    <div class="foot-brand">
-      <b>Noxc</b>
-      <p data-zh="Free domain first. Everything else follows." data-en="Free domain first. Everything else follows.">Free domain first. Everything else follows.</p>
+  <footer>
+    <div class="foot-grid">
+      <div class="foot-brand">
+        <a class="brand" href="/"><span class="mark">S</span>Store</a>
+        <p>Free domain first. Everything else follows.</p>
+      </div>
+      <div class="foot-col">
+        <h4>Product</h4>
+        <a href="/register">Free subdomains</a>
+        <a href="/docs/">Catalog</a>
+        <a href="/whois.html">Domain health</a>
+        <a href="/dashboard">My services</a>
+        <a href="/energy">Wallet</a>
+      </div>
+      <div class="foot-col">
+        <h4>Support</h4>
+        <a href="/docs/">Help centre</a>
+        <a href="/docs/">Announcements</a>
+        <a href="/report">Report abuse</a>
+        <a href="/dashboard">Order history</a>
+      </div>
+      <div class="foot-col">
+        <h4>Legal</h4>
+        <a href="/terms">Terms of service</a>
+        <a href="/terms">Privacy policy</a>
+      </div>
     </div>
-    <div class="foot-col">
-      <h4 data-zh="產品" data-en="Product">產品</h4>
-      <a href="/register" data-zh="免費子域名" data-en="Free subdomains">免費子域名</a>
-      <a href="/external-domains" data-zh="第三方域名接入" data-en="Bring your own domain">第三方域名接入</a>
-      <a href="/whois.html" data-zh="域名健康" data-en="Domain health">域名健康</a>
-      <a href="/dashboard" data-zh="我的服務" data-en="My services">我的服務</a>
-      <a href="/energy" data-zh="能量兌換" data-en="Energy exchange">能量兌換</a>
-    </div>
-    <div class="foot-col">
-      <h4 data-zh="支援" data-en="Support">支援</h4>
-      <a href="/docs/" data-zh="幫助中心" data-en="Help centre">幫助中心</a>
-      <a href="/report" data-zh="舉報濫用" data-en="Report abuse">舉報濫用</a>
-      <a href="/dashboard" data-zh="申請紀錄" data-en="Order history">申請紀錄</a>
-    </div>
-    <div class="foot-col">
-      <h4 data-zh="條款" data-en="Legal">條款</h4>
-      <a href="/terms" data-zh="服務條款" data-en="Terms of service">服務條款</a>
-      <a href="/terms" data-zh="私隱政策" data-en="Privacy policy">私隱政策</a>
+    <div class="foot-end">
+      <span>© 2026 Store. All rights reserved.</span>
+      <span>Self-contained · zero API calls · no database writes</span>
     </div>
   </footer>
-  <div class="foot-end">
-    <span>© 2026 Noxc. <span data-zh="版權所有" data-en="All rights reserved">版權所有</span>.</span>
-    <span data-zh="本頁自包含 · 零接口請求 · 唔寫資料庫" data-en="Self-contained · zero API calls · no database writes">本頁自包含 · 零接口請求 · 唔寫資料庫</span>
-  </div>
 </div>
 
 <div id="toast" role="status" aria-live="polite"></div>
@@ -513,9 +361,8 @@ pre.code{margin:0;padding:14px;font:500 .82rem/1.65 ui-monospace,SFMono-Regular,
 <script>
 (function(){
 "use strict";
-/* ── 小幫手（寫法參考提供的單頁 HTML，邏輯全部重寫） ── */
+/* ── helpers ── */
 function $(id){return document.getElementById(id);}
-function $$(sel){return Array.prototype.slice.call(document.querySelectorAll(sel));}
 var toastEl=$("toast"),toastT=null;
 function showToast(msg){
   toastEl.textContent=msg;toastEl.classList.add("show");
@@ -523,236 +370,56 @@ function showToast(msg){
   toastT=setTimeout(function(){
     toastEl.classList.remove("show");
     setTimeout(function(){toastEl.textContent="";},300);
-  },1700);
+  },1900);
 }
 function copyText(s){
   function fb(){
     var ta=document.createElement("textarea");ta.value=s;
     ta.style.position="fixed";ta.style.opacity="0";
     document.body.appendChild(ta);ta.select();
-    try{document.execCommand("copy");showToast("已複製");}
-    catch(e){showToast("複製唔到，請手動複製");}
+    try{document.execCommand("copy");showToast("Copied");}
+    catch(e){showToast("Copy failed — select it manually");}
     ta.remove();
   }
   if(navigator.clipboard&&navigator.clipboard.writeText){
-    navigator.clipboard.writeText(s).then(function(){showToast("已複製");},fb);
+    navigator.clipboard.writeText(s).then(function(){showToast("Copied");},fb);
   }else{fb();}
 }
-var reduceMotion=window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-/* ── 深淺色（系統跟隨 + 手動覆蓋，記喺本機） ── */
-var THEME_KEY="noxc-store-theme";
-var savedTheme=null;
-try{savedTheme=localStorage.getItem(THEME_KEY);}catch(e){}
-if(savedTheme==="dark"||savedTheme==="light")document.documentElement.setAttribute("data-theme",savedTheme);
-function syncThemeBtn(){
-  var isDark=document.documentElement.getAttribute("data-theme")==="dark"||
-    (!document.documentElement.getAttribute("data-theme")&&
-     window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches);
-  $("themeBtn").textContent=isDark?"☀ 淺色":"◐ 深色";
-  $("themeBtn").setAttribute("aria-label",isDark?"切換到淺色":"切換到深色");
-}
-$("themeBtn").addEventListener("click",function(){
-  var isDark=document.documentElement.getAttribute("data-theme")==="dark"||
-    (!document.documentElement.getAttribute("data-theme")&&
-     window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches);
-  var next=isDark?"light":"dark";
-  document.documentElement.setAttribute("data-theme",next);
-  try{localStorage.setItem(THEME_KEY,next);}catch(e){}
-  syncThemeBtn();
-});
-syncThemeBtn();
-
-/* ── 繁 / EN ── */
-var LANG_KEY="noxc-store-lang",en=false;
-$$("[data-zh]").forEach(function(el){el.dataset.zh=el.textContent;});
-try{en=localStorage.getItem(LANG_KEY)==="en";}catch(e){}
-function applyLang(){
-  $$("[data-zh]").forEach(function(el){
-    var target=en?(el.dataset.en||el.dataset.zh):el.dataset.zh;
-    /* chips 入面有 <b> 計數，唔好抹走 */
-    if(el.tagName==="BUTTON"&&el.querySelector("b")){
-      var b=el.querySelector("b");
-      el.textContent=target+" ";
-      el.appendChild(b);
-    }else{
-      el.textContent=target;
-    }
-  });
-  document.documentElement.lang=en?"en":"zh-Hant-HK";
-  $("langBtn").textContent=en?"EN / 繁":"繁 / EN";
-  document.title=en?"Noxc Store · Free domain first":"Noxc Store · 免費域名，由此開始";
-  /* 依賴語言嘅動態文案 */
-  renderDnsInfo();renderReserved();renderWhois();
-}
-$("langBtn").addEventListener("click",function(){
-  en=!en;try{localStorage.setItem(LANG_KEY,en?"en":"zh");}catch(e){}
-  applyLang();
-});
-/* applyLang() 會呼叫下方幾個 render*，要等 REC / RESERVED 等資料表
-   初始化完先跑，統一放喺 IIFE 最尾，避免 var 提升但值未賦。 */
-
-/* ── 後綴清單（與站點現有根域名一致；純展示，唔查 API） ── */
-var SUFFIXES=["meoy.top","v-1.top","299282.xyz","nic.299282.xyz"];
-var sel=$("suffix"),chipsBox=$("suffixChips");
-SUFFIXES.forEach(function(s,i){
-  var o=document.createElement("option");o.value=s;o.textContent="."+s;sel.appendChild(o);
-  var b=document.createElement("button");
-  b.type="button";b.textContent="."+s;b.dataset.suffix=s;
-  b.setAttribute("aria-pressed",i===0?"true":"false");
-  b.addEventListener("click",function(){
-    sel.value=s;$$("#suffixChips button").forEach(function(x){x.setAttribute("aria-pressed",x===b?"true":"false");});
-    buildDomain();
-  });
-  chipsBox.appendChild(b);
-});
-$("rootPills").innerHTML=SUFFIXES.map(function(s){return "<span>."+s+"</span>";}).join("");
-$("nsPills").innerHTML=["a.ns.fs5.net","b.ns.fs5.net","ns1.anyns.io","ns2.anyns.io"]
-  .map(function(s){return "<span>"+s+"</span>";}).join("");
-
-/* ── Hero：組域名（純本機，零請求） ── */
-var WORD_A=["my","neo","cool","tiny","blue","hello","orbit","pixel","quiet","sunny","delta","nova"];
-var WORD_B=["project","lab","site","box","hub","cloud","notes","dev","page","space","wall","api"];
-function cleanPrefix(v){
+/* ── Find your domain：純本機組名，零查冊請求 ── */
+function clean(v){
   return String(v||"").toLowerCase().trim()
     .replace(/[^a-z0-9-]/g,"-").replace(/-+/g,"-")
     .replace(/^-|-$/g,"").slice(0,63);
 }
-function buildDomain(){
-  var p=cleanPrefix($("prefix").value);
-  var s=sel.value||SUFFIXES[0];
-  if(!p){$("domainName").textContent="—";$("registerLink").removeAttribute("href");return;}
-  var full=p+"."+s;
+function buildName(){
+  var p=clean($("domainInput").value);
+  var root=$("rootSelect").value;
+  if(!p){$("domainName").textContent="—";return null;}
+  var full=p+root;
   $("domainName").innerHTML="";
-  var a=document.createElement("span");a.textContent=p;
-  var em=document.createElement("em");em.textContent="."+s;
-  $("domainName").appendChild(a);$("domainName").appendChild(em);
-  $("registerLink").setAttribute("href","/register?q="+encodeURIComponent(p)+"&root="+encodeURIComponent(s));
+  $("domainName").appendChild(document.createTextNode(p));
+  var em=document.createElement("em");em.textContent=root;
+  $("domainName").appendChild(em);
+  $("registerLink").href="/register?q="+encodeURIComponent(p)+"&root="+encodeURIComponent(root.replace(/^\./,""));
   return full;
 }
+$("rootSelect").addEventListener("change",function(){
+  $("tldHint").value=this.value;buildName();
+});
+$("domainInput").addEventListener("input",buildName);
 $("domainForm").addEventListener("submit",function(e){
   e.preventDefault();
-  var full=buildDomain();
-  if(!full){showToast(en?"Enter a prefix first":"先輸入前綴");$("prefix").focus();return;}
-  showToast(en?"Name ready: "+full:"組好咗："+full);
+  var full=buildName();
+  if(!full){showToast("Type a domain name first");$("domainInput").focus();return;}
+  /* 呢頁唔查冊：如實講清楚，唔冒充即時可用性 */
+  $("domainHint").textContent="Name ready. Availability is checked on the register page, not here.";
+  showToast("Name ready: "+full);
 });
-$("prefix").addEventListener("input",buildDomain);
-sel.addEventListener("change",function(){
-  $$("#suffixChips button").forEach(function(x){x.setAttribute("aria-pressed",x.dataset.suffix===sel.value?"true":"false");});
-  buildDomain();
+$("copyBtn").addEventListener("click",function(){
+  var full=buildName();if(full)copyText(full);
 });
-$("randPrefix").addEventListener("click",function(){
-  var a=WORD_A[Math.floor(Math.random()*WORD_A.length)];
-  var b=WORD_B[Math.floor(Math.random()*WORD_B.length)];
-  $("prefix").value=cleanPrefix(a+"-"+b+"-"+Math.floor(Math.random()*90+10));
-  buildDomain();
-});
-$("copyDomain").addEventListener("click",function(){
-  var full=buildDomain();if(full)copyText(full);
-});
-buildDomain();
-
-/* ── 篩選 ＆ 隨機傳送 ── */
-var cards=$$("#cardGrid .card");
-var counts={all:cards.length,domain:0,tool:0,dev:0,account:0};
-cards.forEach(function(c){if(counts[c.dataset.cat]!=null)counts[c.dataset.cat]++;});
-$$("[data-c]").forEach(function(b){b.textContent=counts[b.dataset.c]||0;});
-$$(".chip").forEach(function(ch){
-  ch.addEventListener("click",function(){
-    $$(".chip").forEach(function(o){o.setAttribute("aria-pressed",o===ch?"true":"false");});
-    var f=ch.dataset.f;
-    cards.forEach(function(c){c.style.display=(f==="all"||c.dataset.cat===f)?"":"none";});
-  });
-});
-$("randomBtn").addEventListener("click",function(){
-  var vis=cards.filter(function(c){return c.style.display!=="none";});
-  if(!vis.length)return;
-  var c=vis[Math.floor(Math.random()*vis.length)];
-  c.scrollIntoView({behavior:reduceMotion?"auto":"smooth",block:"center"});
-  c.classList.remove("flash");void c.offsetWidth;c.classList.add("flash");
-  setTimeout(function(){c.classList.remove("flash");},2300);
-});
-
-/* ── 02 DDNS 金鑰（本機隨機，唔傳出去） ── */
-function genKey(){
-  var bytes=new Uint8Array(16),out="";
-  if(window.crypto&&window.crypto.getRandomValues){window.crypto.getRandomValues(bytes);}
-  else{for(var i=0;i<16;i++)bytes[i]=Math.floor(Math.random()*256);}
-  for(var j=0;j<bytes.length;j++)out+=bytes[j].toString(16).padStart(2,"0");
-  $("ddnsKey").textContent="ddns_"+out;
-}
-genKey();
-$("ddnsGen").addEventListener("click",function(){genKey();showToast(en?"New local key":"產生咗新金鑰");});
-$("ddnsCopy").addEventListener("click",function(){copyText($("ddnsKey").textContent);});
-
-/* ── 03 DNS 記錄速查 ── */
-var REC={
-  "A":{zh:"把名稱指向一組 IPv4 地址，最常用。",en:"Points a name at an IPv4 address.",ex:"@ → 1.1.1.1",ttl:"300 s"},
-  "AAAA":{zh:"同上，但係 IPv6 地址。",en:"Same as A, but for IPv6.",ex:"@ → 2606:4700:4700::1111",ttl:"300 s"},
-  "CNAME":{zh:"把名稱別名指向另一個域名；根域名唔可以用。",en:"Aliases a name to another name; not valid at the apex.",ex:"www → example.com",ttl:"600 s"},
-  "MX":{zh:"郵件交換紀錄，要填優先級同郵件主機。",en:"Mail exchange, with priority and mail host.",ex:"@ → 10 mail.example.com",ttl:"3600 s"},
-  "TXT":{zh:"放驗證字串、SPF、DKIM 等純文字。",en:"Verification strings, SPF, DKIM and other text.",ex:"@ → v=spf1 -all",ttl:"600 s"}
-};
-function renderDnsInfo(){
-  /* $() 係 getElementById，唔食 CSS 選擇器；要用 querySelector */
-  var active=document.querySelector("#recSeg button[aria-pressed='true']");
-  var k=active?active.dataset.r:"A",d=REC[k]||REC.A;
-  $("recExample").textContent=d.ex;$("recDesc").textContent=en?d.en:d.zh;$("recTtl").textContent=d.ttl;
-}
-$$("#recSeg button").forEach(function(b){
-  b.addEventListener("click",function(){
-    $$("#recSeg button").forEach(function(o){o.setAttribute("aria-pressed",o===b?"true":"false");});
-    renderDnsInfo();
-  });
-});
-
-/* ── 04 API 片段 ── */
-$("apiCopy").addEventListener("click",function(){copyText($("apiSnippet").textContent);});
-
-/* ── 06 能量試算 ── */
-function renderEnergy(){
-  var nl=Math.max(0,parseFloat($("nlInput").value)||0);
-  var rate=Math.max(0,parseFloat($("rateInput").value)||0);
-  var pts=Math.round(nl*rate*100)/100;
-  $("nlOut").innerHTML="";
-  $("nlOut").appendChild(document.createTextNode(String(pts)+" "));
-  var sm=document.createElement("small");sm.textContent="pts";$("nlOut").appendChild(sm);
-}
-$("nlInput").addEventListener("input",renderEnergy);
-$("rateInput").addEventListener("input",renderEnergy);
-renderEnergy();
-
-/* ── 07 保留名試算 ── */
-var RESERVED=["www","mail","api","admin","blog","shop","ftp","ns","mx","cdn"];
-function renderReserved(){
-  var n=cleanPrefix($("resName").value);
-  var price=Math.max(0,parseFloat($("resPrice").value)||0);
-  var hit=RESERVED.indexOf(n)>=0;
-  $("resOut").innerHTML="";
-  $("resOut").appendChild(document.createTextNode(String(hit?price:0)+" "));
-  var sm=document.createElement("small");sm.textContent="NL";$("resOut").appendChild(sm);
-  $("resNote").textContent=hit
-    ?(en?"Reserved label: "+n+" · server re-checks the price":"保留名："+n+" · 以站點設定為準")
-    :(en?"Not a reserved label — normally free":"唔係保留名，一般免費");
-}
-$("resName").addEventListener("input",renderReserved);
-$("resPrice").addEventListener("input",renderReserved);
-
-/* ── 08 WHOIS ── */
-function renderWhois(){
-  var v=String($("whoisInput").value||"").trim();
-  $("whoisLink").setAttribute("href","/whois.html"+(v?"?name="+encodeURIComponent(v):""));
-}
-$("whoisInput").addEventListener("input",renderWhois);
-$("whoisCopy").addEventListener("click",function(){copyText(String($("whoisInput").value||"").trim());});
-
-/* ── 10 NS 清單 ── */
-$("nsCopy").addEventListener("click",function(){
-  copyText($$("#nsPills span").map(function(s){return s.textContent;}).join("\n"));
-});
-
-/* 所有資料表 / DOM 綁定完成後，先套用已儲存嘅語言 */
-applyLang();
+buildName();
 })();
 </script>
 </body>

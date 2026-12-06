@@ -1,18 +1,23 @@
 /**
  * Noxc Store 獨立頁專項回歸（CI 步驟：Store 獨立頁回歸）
  *
- * 背景：使用者要求「模仿 store.9v4.com」，並提供一份「做很多東西」單頁 HTML
- * 作相近參考。本案做法：
- *   · 資訊架構模仿 store.9v4.com（頂欄 → Find your domain → Everything after
- *     the dot → 產品卡矩陣 → CTA → 多欄 footer + Free domain first.）
- *   · 視覺語言參考提供的單頁 HTML（2px 粗描邊、偏移硬陰影、奶油米／墨黑、
- *     橙紅・綠・金・藍標籤、Oswald 數字、卡片牆、篩選 chips、明暗雙主題）
- *   · **只參考不複製**：無它的 DOM / 文案 / 16 個小工具，卡片全換成 Noxc 真實能力
+ * 背景：使用者提供 store.9v4.com 全文，要求「我要 store.9v4.com 那種排版」。
+ * 上一版係「store 骨架 + 做很多東西復古粗描邊」嘅混合體，呢版推倒重做，
+ * **嚴格按抓到嘅文字結構 1:1 對齊**：
+ *   頂欄(Home/Domains/Products/Health/News/Help)
+ *   → Hero「Free Domains + Free VPS. Launch your project in minutes.」
+ *   → Find your domain（Domain name + Root domain + Check + Check multiple）
+ *   → Everything after the dot + 6 張產品卡
+ *   → Ready to explore? Browse all products
+ *   → 四欄 footer + Free domain first. Everything else follows.
  *
- * 鐵律（D1 每日讀取額度已耗盡、站點暫停訪問至 08:00）：
- *   呢一頁必須**零 API 請求、零 D1、零 SPA**，可以喺隔離環境直接開。
- *   所有互動（組域名、DDNS 金鑰、DNS 速查、試算、篩選、語言、深淺色）
- *   全部喺瀏覽器本機完成。
+ * 視覺改為乾淨克制嘅現代 store 排版：細邊框、大圓角、左文案右搵名雙欄 Hero、
+ * 3×2 卡陣、底部 CTA。**唔再**有上一版嘅 2px 粗描邊 / 偏移硬陰影 /
+ * 奶油米 / Oswald / 篩選 chips / 隨機傳送 / 繁EN 切換 / 10 張卡。
+ *
+ * 零請求鐵律唔變（D1 每日讀取額度已耗盡、站點暫停訪問至 08:00）：
+ *   唔載入 SPA、唔 fetch /api/*、唔查 D1、唔寫 Cookie、唔讀寫登入憑據。
+ *   全部互動喺瀏覽器本機完成，可以離線直接開。
  *
  * 運行：npx tsx scripts/store-page-regression.ts
  */
@@ -32,140 +37,149 @@ const style = (html.match(/<style>([\s\S]*?)<\/style>/) || ['', ''])[1];
 
 /* ─── A. 自包含 / 零請求（最重要） ─── */
 {
-  check(/<!doctype html>/i.test(html) && /<html lang="zh-Hant-HK">/.test(html),
-    '單檔案 HTML，語系沿用香港繁中（與參考頁一致）');
+  check(/<!doctype html>/i.test(html) && /<html lang="en">/.test(html), '單檔案 HTML，語系跟 store 原文用 en');
   check(!/<script[^>]+src=/i.test(html), '無任何外部 <script src>（零第三方 JS）');
   check((html.match(/<script>/g) || []).length === 1, '只有一段內聯 JS');
   const cssLinks = [...html.matchAll(/<link[^>]+rel=["']stylesheet["'][^>]*>/gi)].map((m) => m[0]);
-  check(cssLinks.length > 0 && cssLinks.every((l) => /fonts\.googleapis\.com/.test(l)),
-    '外部樣式表只有 Google Fonts（實測 ' + cssLinks.length + ' 條）');
+  check(cssLinks.length === 0 && !/fonts\.googleapis|fonts\.gstatic|preconnect/.test(html),
+    '零外部樣式表 / 零字體請求，字體用系統字體棧（比只連 Google Fonts 更徹底）');
   check(!/\bfetch\s*\(/.test(script) && !/XMLHttpRequest/.test(script)
     && !/navigator\.sendBeacon/.test(script) && !/WebSocket/.test(script),
     'JS 零網路請求（無 fetch / XHR / beacon / WS）');
   check(!/\/api\//.test(script), 'JS 腳本裡零 /api/ 呼叫');
-  const codeBlock = (html.match(/<pre class="code"[^>]*>([\s\S]*?)<\/pre>/) || ['', ''])[1];
-  check(/\/api\/subdomains/.test(codeBlock), '/api/ 只出現喺靜態 curl 示意片段，唔係真請求');
   check(!/import\s+.*from|require\s*\(/.test(script), '無模組載入（唔依賴 Vite / SPA）');
-  check(!/localStorage\.setItem\([^)]*token|session|cookie/i.test(script),
-    '本機只記主題 / 語言偏好，唔掱任何登入憑據');
-  check(!/document\.cookie/.test(script), '唔讀寫 Cookie');
-  check(/零接口請求|zero API calls/.test(html), '頁面自己聲明零接口請求');
+  check(!/document\.cookie/.test(script) && !/localStorage/.test(script),
+    '唔讀寫 Cookie / localStorage');
+  check(/Self-contained · zero API calls · no database writes/.test(html),
+    '頁面自己聲明零接口請求、唔寫資料庫');
+  check(/no availability lookup is made here|Availability is checked on the register page/.test(html + script),
+    'Check 按鈕如實講明「呢頁唔查冊」，唔冒充即時可用性');
 }
 
-/* ─── B. 資訊架構：模仿 store.9v4.com ─── */
+/* ─── B. 頂欄：1:1 對齊 store.9v4.com ─── */
 {
-  const must = [
-    ['Find your domain', 'hero  eyebrow'],
-    ['Everything after the dot', '產品分區標題'],
-    ['Free domain first. Everything else follows.', 'footer 標語'],
-    ['Ready to explore?', 'CTA 標題'],
-    ['Browse all products', 'CTA / hero 文案'],
+  const nav = (html.match(/<nav class="nav"[\s\S]*?<\/nav>/) || ['', ''])[0];
+  for (const item of ['Home', 'Domains', 'Products', 'Health', 'News', 'Help']) {
+    check(new RegExp('>' + item + '<').test(nav), `頂欄導覽：${item}`);
+  }
+  check(/class="brand"/.test(nav) && />S<\/span>Store</.test(nav),
+    '品牌標記 S + Store（對齊原文 SStore）');
+  check(/class="nav-cta"/.test(nav), '頂欄右側 CTA');
+  check((nav.match(/<a /g) || []).length >= 7, '頂欄連結數與原文一致');
+}
+
+/* ─── C. Hero：左文案 + 右 Find your domain ─── */
+{
+  const hero = (html.match(/<header class="hero"[\s\S]*?<\/header>/) || ['', ''])[0];
+  for (const kw of [
+    'Free Domains', '+ Free VPS.', 'Launch your project in minutes.',
+    'Type your domain name, choose a TLD, check availability, and add it to your cart in one click.',
+    'Find your domain', 'Domain name', 'Root domain', 'Check',
+    'Check multiple root domains',
+  ]) check(hero.includes(kw), `Hero 文案：${kw.slice(0, 42)}`);
+  check(/class="hero"/.test(hero) && /grid-template-columns:1\.05fr \.95fr/.test(style),
+    'Hero 係左文案 / 右搵名嘅雙欄排版');
+  for (const tld of ['.hiv-info.com', '.ug.cx', '.94v.net', '.ww.fyi']) {
+    check(hero.includes(tld), `Root domain 選項：${tld}`);
+  }
+  check((hero.match(/<option>/g) || []).length === 4, '後綴下拉 4 個選項（同原文一致）');
+  check(/id="domainForm"/.test(hero) && /type="submit"/.test(hero), '搵名表單 + Check 按鈕');
+  check(/aria-live="polite"/.test(hero), '結果區有 aria-live，無障礙');
+}
+
+/* ─── D. Everything after the dot：6 張卡逐字對齊 ─── */
+{
+  const main = (html.match(/<main class="section"[\s\S]*?<\/main>/) || ['', ''])[0];
+  check(main.includes('Everything after the dot'), '分區標題 Everything after the dot');
+  check(main.includes('Start with a free subdomain, then grow with the services around it.'),
+    '分區副標題逐字對齊');
+  const cards = [...main.matchAll(/<article class="card">([\s\S]*?)<\/article>/g)].map((m) => m[1]);
+  check(cards.length === 6, `產品卡 6 張（實測 ${cards.length}）`);
+  const EXPECTED: [string, string][] = [
+    ['DDNS key', 'Generate a personal DDNS key and keep your record pointed at a changing IP from any router, NAS or script.'],
+    ['DNS records', 'Manage A, AAAA, CNAME, TXT and MX records for every subdomain from a straightforward dashboard.'],
+    ['Developer API', 'A predictable REST API for availability, orders and DNS. Automate your whole workflow.'],
+    ['Free VPS', 'Pair your subdomain with a free VPS and deploy your project the same day you register it.'],
+    ['SSL certificates', 'Secure every subdomain with free certificates issued automatically for your names.'],
+    ['Virtual hosting', 'Publish your first site with managed virtual hosting and point your domain at it in one click.'],
   ];
-  for (const [kw, label] of must) check(html.includes(kw), `模仿 store 骨架：${label}（${kw}）`);
-  check(/<nav class="nav"/.test(html) && /class="nav-links"/.test(html), '頂欄導覽列');
-  check(/id="domainForm"/.test(html) && /id="suffix"/.test(html) && /id="registerLink"/.test(html),
-    'hero 有前綴輸入 + 後綴選擇 + 註冊入口');
-  check(/class="foot-grid"/.test(html) && (html.match(/class="foot-col"/g) || []).length === 3,
-    '多欄 footer（品牌 + 產品 / 支援 / 條款）');
-  check(/class="cta"/.test(html), '底部 CTA 區塊');
-  const cards = (html.match(/<article class="card/g) || []).length;
-  check(cards === 10, `產品卡 10 張（實測 ${cards}）`);
-  check(/data-f="all"/.test(html) && /data-f="domain"/.test(html) && /data-f="tool"/.test(html)
-    && /data-f="dev"/.test(html) && /data-f="account"/.test(html),
-    '五類篩選 chips');
-  check(/class="chips"/.test(html) && /class="chip"/.test(html), '篩選 chips 元件');
-  check(/id="toast"/.test(html) && /showToast/.test(script), 'toast 提示（沿用參考頁嘅做法）');
+  EXPECTED.forEach(([title, desc], i) => {
+    const c = cards[i] || '';
+    check(c.includes(`<h3>${title}</h3>`), `第 ${i + 1} 張卡標題：${title}`);
+    check(c.includes(desc), `第 ${i + 1} 張卡描述逐字對齊`);
+    check(/class="ico"/.test(c) && /<svg /.test(c), `第 ${i + 1} 張卡有線條圖示`);
+  });
+  check(/grid-template-columns:\s*repeat\(3,1fr\)/.test(style), '卡陣 3 欄（6 張 = 3×2）');
+  check(/class="card:hover|card:hover/.test(style), '卡片 hover 微微浮起');
 }
 
-/* ─── C. 視覺語言：參考提供嘅單頁 HTML，但唔複製 ─── */
+/* ─── E. CTA + Footer 四欄 ─── */
 {
-  const refs: [RegExp, string][] = [
-    [/--bg:\s*#F1EDE1/, '奶油米底'],
-    [/--ink:\s*#23201A/, '墨黑字'],
-    [/--accent:\s*#E8541F/, '橙紅主色'],
-    [/--green:\s*#1E7A4C/, '綠'],
-    [/--gold:\s*#F0B429/, '金'],
-    [/--blue:\s*#2B6CB0/, '藍'],
-    [/--line-w:\s*2px/, '2px 粗描邊'],
-    [/box-shadow:\s*6px 6px 0 var\(--shadow\)/, '偏移硬陰影'],
-    [/--font-num:"Oswald"/, 'Oswald 數字'],
-    [/Noto\+Sans\+TC/, 'Noto Sans TC 字體'],
-    [/prefers-color-scheme:\s*dark/, '明暗雙主題'],
-    [/prefers-reduced-motion:\s*reduce/, '尊重減少動態偏好'],
-    [/grid-template-columns:\s*repeat\(auto-fill,\s*minmax\(300px,\s*1fr\)\)/, '卡片牆'],
-    [/class="card-head"[\s\S]{0,200}class="num"/, '卡片編號'],
-    [/class="ctag/, '分類膠囊標籤'],
-    [/\.chip\[aria-pressed="true"\]/, 'chips 選中態'],
-    [/\.btn:active\{transform:translate\(2px,2px\)/, '按鈕按落位移'],
+  const cta = (html.match(/<section class="cta"[\s\S]*?<\/section>/) || ['', ''])[0];
+  check(cta.includes('Ready to explore?'), 'CTA 標題 Ready to explore?');
+  check(cta.includes('Browse all products'), 'CTA 動作 Browse all products');
+
+  const foot = (html.match(/<footer>[\s\S]*?<\/footer>/) || ['', ''])[0];
+  check(foot.includes('Free domain first. Everything else follows.'), 'footer 標語逐字對齊');
+  check(/© 2026 Store\. All rights reserved\./.test(foot), '版權行逐字對齊');
+  const COLS: [string, string[]][] = [
+    ['Product', ['Free subdomains', 'Catalog', 'Domain health', 'My services', 'Wallet']],
+    ['Support', ['Help centre', 'Announcements', 'Report abuse', 'Order history']],
+    ['Legal', ['Terms of service', 'Privacy policy']],
   ];
-  for (const [re, label] of refs) check(re.test(style) || re.test(html), `參考視覺：${label}`);
-  check(/html\[data-theme="dark"\]/.test(style), '手動深淺色覆蓋（localStorage 記憶）');
-  check(/@media \(max-width:700px\)/.test(style) && /@media \(max-width:480px\)/.test(style),
-    '手機 / 窄屏斷點');
-  const title = (html.match(/<title>([\s\S]*?)<\/title>/) || ['', ''])[1];
-  const h1 = (html.match(/<h1>([\s\S]*?)<\/h1>/) || ['', ''])[1];
-  check(/只參考，不複製/.test(html) && !/做很多東西/.test(title + h1),
-    '檔案頭聲明「只參考，不複製」，且 title / h1 無抄參考頁標題（註釋提及來源除外）');
-  check(!/開心膠囊|井字棋|掟骰|擲毫|畫板|BMI/.test(html),
-    '無複製參考頁嘅 16 個小工具 / 遊戲內容');
-  /* 與站點 Material 3 藍黑主題並存，但呢頁係獨立復古風格，兩者唔衝突 */
-  check(/--bg:\s*#F1EDE1/.test(style) && !/--md-primary/.test(style),
-    '獨立頁自帶色板，唔依賴站點 M3 令牌（可離線 / 隔離開啟）');
+  for (const [head, items] of COLS) {
+    const col = (foot.match(new RegExp('<h4>' + head + '</h4>([\\s\\S]*?)</div>')) || ['', ''])[1];
+    check(!!col, `footer 分欄：${head}`);
+    for (const it of items) check(col.includes(it), `  ${head} → ${it}`);
+  }
+  check(/grid-template-columns:1\.6fr repeat\(3,1fr\)/.test(style),
+    'footer 品牌 + 三欄（共四欄）');
 }
 
-/* ─── D. 內容：全部係 Noxc 真實能力，唔作大 ─── */
+/* ─── F. 視覺：乾淨現代，唔再係上一版復古混合體 ─── */
 {
-  const real: [string, string][] = [
-    ['免費子域名', '免費子域名'], ['DDNS 金鑰', 'DDNS'],
-    ['DNS 記錄速查', 'DNS 記錄'], ['開發者 API', 'API'],
-    ['第三方域名接入', '第三方域名'], ['NodeLoc 能量兌換', '能量兌換'],
-    ['保留域名 · NL 定價', '保留域名 NL 定價'], ['WHOIS · 域名健康', 'WHOIS'],
-    ['HTTPS 憑證', 'HTTPS'], ['NS 委派 · AnyNS', 'NS 委派'],
-  ];
-  for (const [kw, label] of real) check(html.includes(kw), `真實能力：${label}`);
-  check(!/Free VPS|Virtual hosting|Wallet|add it to your cart/i.test(html),
-    '無抄 store.9v4.com 本站冇嘅產品（VPS / 虛擬主機 / Wallet / 購物車）');
-  const links = [...html.matchAll(/href="(\/[^"#]*)"/g)].map((m) => m[1]);
-  const known = new Set(['/','/register','/dashboard','/docs/','/energy','/external-domains',
-    '/whois.html','/report','/terms','/login']);
-  const unknown = [...new Set(links.filter((u) => ![...known].some((k) => u === k || u.startsWith(k + '?'))))];
-  check(unknown.length === 0, '所有連結都指向站內既有路由' + (unknown.length ? '：' + unknown.join(',') : ''));
-  check(/gTLD/.test(html) && /TXT/.test(html) && /SEUS/.test(html) && /站長批准/.test(html),
-    '第三方域名流程寫明 gTLD → TXT → SEUS → 站長批准');
-  check(/註冊商 NS 未改之前全球 DNS 唔會查佢/.test(html),
-    'NS 委派卡保留「寫入記錄唔等於生效」嘅如實說明');
-  check(/實際比例同限額以站點設定為準|server re-checks the price/.test(html),
-    '試算工具明確標註「以站點設定為準」，唔冒充即時資料');
+  check(/--line:#e5e7eb/.test(style) && /--r:16px/.test(style), '細邊框 + 大圓角');
+  check(/--shadow:0 1px 2px/.test(style), '柔和陰影（唔係偏移硬陰影）');
+  check(!/--bg:#F1EDE1|--ink:#23201A|--accent:#E8541F|--gold:#F0B429/.test(style),
+    '已移除奶油米 / 墨黑 / 橙紅 / 金嘅復古色板');
+  check(!/6px 6px 0 var\(--shadow\)|--line-w:2px|--font-num:"Oswald"/.test(style),
+    '已移除 2px 粗描邊 / 偏移硬陰影 / Oswald 數字');
+  check(!/class="chips"|class="chip"|randomBtn|langBtn|themeBtn/.test(html),
+    '已移除篩選 chips / 隨機傳送 / 繁EN / 手動深淺色切換');
+  /* 只掃可見內容：檔案頭註釋會提到「做很多東西」作版本說明，唔算抄內容 */
+  const visible = (html.match(/<body>[\s\S]*?<\/body>/) || ['', ''])[0]
+    .replace(/<!--[\s\S]*?-->/g, '').replace(/<script>[\s\S]*?<\/script>/g, '');
+  check(!/開心膠囊|井字棋|掟骰|擲毫|畫板|BMI|做很多東西|做很多東西|免費.*由此開始/.test(visible),
+    '可見內容無上一版「做很多東西」嘅工具 / 標題 / 自編文案');
+  check(/prefers-color-scheme:\s*dark/.test(style), '跟隨系統深淺色（頂欄唔加多餘掣）');
+  check(/prefers-reduced-motion:\s*reduce/.test(style), '尊重減少動態偏好');
+  check(/@media \(max-width:900px\)|@media \(max-width:640px\)|@media \(max-width:380px\)/.test(style),
+    '900 / 640 / 380 三級響應式斷點');
+  check(/Inter/.test(style), '現代無襯線字體');
 }
 
-/* ─── E. 互動邏輯（靜態錨點） ─── */
+/* ─── G. 互動（本機、零請求） ─── */
 {
-  const fns = ['showToast','copyText','syncThemeBtn','applyLang','cleanPrefix','buildDomain',
-    'genKey','renderDnsInfo','renderEnergy','renderReserved','renderWhois'];
-  for (const f of fns) check(new RegExp('function\\s+' + f + '\\s*\\(').test(script), `互動函式 ${f}()`);
-  check(/noxc-store-theme/.test(script) && /noxc-store-lang/.test(script),
-    '主題 / 語言偏好本機記憶');
-  check(/getRandomValues/.test(script) && /ddns_/.test(script), 'DDNS 金鑰用 crypto 本機產生');
-  check(/document\.querySelector\("#recSeg button\[aria-pressed='true'\]"\)/.test(script),
-    'DNS 速查用 querySelector 攞選中態（$() 只食 id，唔好再退回錯寫法）');
-  check(/\[data-zh\]/.test(script) && /dataset\.en/.test(script), '繁 / EN 雙語切換');
-  check(/classList\.(add|remove)\("flash"\)/.test(script) && /scrollIntoView/.test(script),
-    '隨機傳送 + highlight');
-  check(/reduceMotion/.test(script), '隨機傳送尊重減少動態偏好');
-  check(/encodeURIComponent/.test(script), '組連結有 URL 編碼');
+  for (const f of ['showToast', 'copyText', 'clean', 'buildName']) {
+    check(new RegExp('function\\s+' + f + '\\s*\\(').test(script), `互動函式 ${f}()`);
+  }
+  check(/addEventListener\("change"/.test(script) && /addEventListener\("input"/.test(script)
+    && /addEventListener\("submit"/.test(script), '後綴切換 / 輸入 / 送出都有綁定');
+  check(/encodeURIComponent/.test(script), '註冊連結有 URL 編碼');
+  check(/replace\(\/\[\^a-z0-9-\]\/g/.test(script), '前綴清洗（唔准非法字元）');
 }
 
-/* ─── F. CI / 文檔 ─── */
+/* ─── H. CI / 文檔 ─── */
 {
   const yml = read('.github/workflows/deploy.yml');
   check(/store-page-regression\.ts/.test(yml), '專項回歸掛進 CI');
   check(yml.includes('if [ -f scripts/store-page-regression.ts ]'),
     'CI 步驟帶檔案存在判斷（刪頁漏刪步驟都唔會掛）');
-  check(/README\.md/.test(read('README.md')) && /Z\.21/.test(read('README.md')),
-    'README 文末 Z.21 記錄呢頁嘅定位同上線清單');
+  check(/Z\.21/.test(read('README.md')) && /1:1 對齊|排版 1:1/.test(read('README.md')),
+    'README 文末 Z.21 記錄 1:1 排版與上線清單');
 }
 
 for (const m of ok) console.log('  ✓ ' + m);
 for (const m of bad) console.error('  ✗ ' + m);
-console.log(`Store 獨立頁回歸：${ok.length} 通過，${bad.length} 失敗`);
+console.log(`Store 獨立頁回歸（store.9v4.com 排版）：${ok.length} 通過，${bad.length} 失敗`);
 if (bad.length) process.exit(1);

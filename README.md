@@ -2481,38 +2481,50 @@ App 专用接口 `/api/app/v1/*` 与浏览器授权登录保留兼容，不删�
 - 早上只删页面文案、不删挂载行 → 看起来恢复了，接口仍被 503。
 
 
-### Z.21 · Noxc Store 独立页（模仿 store.9v4.com / 参考单页 HTML）
+### Z.21 · Noxc Store 独立页（排版 1:1 对齐 store.9v4.com）
 
-**定位**：`public/store.html`，一个**自包含单文件**的独立商店页，不替换首页、
-不动 Material 3 蓝黑主题、不改 Worker 代码。
+**定位**：`public/store.html`，自包含单文件独立商店页，不替换首页、不动
+Material 3 蓝黑主题、不改 Worker 代码。
 
-- **信息架构模仿 `store.9v4.com`**：顶栏 → Find your domain →
-  Everything after the dot → 10 张产品卡 → Ready to explore? → 多栏 footer
-  + `Free domain first. Everything else follows.`
-- **视觉语言参考使用者提供的「做很多东西」单页 HTML**：2px 粗描边、偏移硬阴影、
-  奶油米／墨黑、橙红・绿・金・蓝分类标签、Oswald 数字、卡片墙、筛选 chips、
-  明暗双主题、toast、reduced-motion。**只参考，不复制**它的 DOM、文案或 16 个小工具；
-  卡片全部换成 Noxc 真实能力（免费子域名 / DDNS / DNS 速查 / 开发者 API /
-  第三方域名接入 / 能量兑换 / 保留域名 NL 定价 / WHOIS / HTTPS / NS 委派）。
-  回归会扫描，出现参考页的工具名或标题即判失败。
-- 没有抄 store.9v4.com 本站不具备的产品（Free VPS、Virtual hosting、购物车、钱包）。
+**版本演进**：
+- 第一版（已弃）：store 骨架 + 使用者提供嘅「做很多东西」单页 HTML 视觉
+  （2px 粗描边 / 硬阴影 / 奶油米 / Oswald / 筛选 chips / 10 张卡 / 繁EN / 随机传送）
+- **现行版**：使用者补上 store.9v4.com 全文后明确「我要 store.9v4.com 那种排版」，
+  推倒重做，**严格按抓到的文字结构 1:1 对齐**：
+  顶栏 `Home / Domains / Products / Health / News / Help`
+  → Hero「Free Domains + Free VPS. Launch your project in minutes.」
+  → Find your domain（Domain name + Root domain 4 选 + Check + Check multiple root domains）
+  → Everything after the dot + **6 张卡**（DDNS key / DNS records / Developer API /
+    Free VPS / SSL certificates / Virtual hosting，标题与描述逐字对齐）
+  → Ready to explore? Browse all products
+  → 四栏 footer（Product / Support / Legal）+ `Free domain first. Everything else follows.`
+  视觉改为干净克制的现代排版：细边框、大圆角、左文案右搵名双栏 Hero、3×2 卡阵、
+  柔和阴影、跟随系统深浅色。回归会扫描，出现上一版复古元素或「做很多东西」内容即判失败。
+
+**如实说明**：真实站的 CSS 拿不到（沙盒出网被策略挡、页面解析只返回文字），
+所以不假装像素级复刻，只按抓到的**文字结构与排版关系** 1:1 对齐。
+
+**内容风险（待使用者确认）**：`Free VPS`、`Virtual hosting`、`Wallet`、
+`add it to your cart` 目前 Noxc 并没有这些服务 / 购物车。这一版按使用者给的原文
+逐字保留以对齐排版，未擅自改成站点真实能力；上线前需要决定是标注
+「Coming soon」还是换成实际服务。
 
 **零请求铁律**（2026-12-05 D1 每日读取额度耗尽、站点暂停至 08:00 期间尤其重要）：
-不加载 SPA、不 `fetch` 任何 `/api/*`、不查 D1、不写 Cookie、不读写登录凭据；
-只连 Google Fonts（断网自动回退系统字体）。所有交互都在浏览器本机完成：
-组域名、随机前缀、DDNS 金钥（`crypto.getRandomValues`）、DNS 类型速查、
-能量／保留名试算、WHOIS 链接、筛选、繁 / EN、深浅色、随机传送。
-试算工具一律标明「以站点设置为准」，不冒充即时资料。
+不加载 SPA、不 `fetch` 任何 `/api/*`、不查 D1、不写 Cookie / localStorage、
+不读写登录凭据；连 Google Fonts 都不加载，字体直接用系统字体栈（零外部资源）。
+Find your domain 只在浏览器本机组装域名，`Check` 如实说明「本页不查册，
+去注册页查可用性」，不冒充即时资料。
 
 **上线清单（2026-12-06 早上，铲除 Z.20 暂停闸门之后一起做）**：
 1. 先按 Z.20 完整铲除暂停访问闸门（**第一件事**）
-2. Worker 加 `/store` 直达路由 → 内部取 `/store.html`；或直接用 `/store.html`
-3. 首页 / 导航加「Store」入口（可选）
-4. 连同 `scripts/store-page-regression.ts` 与 CI 步骤一起推送
-5. 强清一次缓存验证明暗与 390 / 320px 实拍
+2. 确认 Free VPS / Virtual hosting / Wallet 的处理（标注或替换）
+3. Worker 加 `/store` 直达路由 → 内部取 `/store.html`；或直接用 `/store.html`
+4. 首页 / 导航加「Store」入口（可选）
+5. 连同 `scripts/store-page-regression.ts` 与 CI 步骤一起推送
+6. 强清一次缓存验证明暗与 390 / 320px 实拍
 
 **常见错误**：
-- 把 `$()`（只接 id）当 `querySelector` 用 → DNS 速查永远停在 A，回归有防回流断言。
+- 把 `$()`（只接 id）当 `querySelector` 用 → 上一版 DNS 速查踩过，回归有防回流断言。
 - 让独立页 `fetch('/api/config')` 查后缀 → 暂停期直接烧 D1，违背零请求铁律。
-- 把 CTA 写成 `background:var(--ink)` → 暗色主题下反相成一块突兀白板，已固定深底浅字。
-- 把 `Free VPS` 之类本站没有的服务写进卡片 → 回归会拦。
+- 把上一版的 chips / 双语 / 随机传送加回来 → 破坏 1:1 排版，回归会拦。
+- `Check` 按钮假装查可用性 → 本页零请求，必须如实导流到注册页。
