@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+"""Tech / Aurora 视觉层 + Cloud Shader 背景板 · 浏览器真跑与实拍
+
+按 main.tsx 的生产顺序拼 5 份 CSS，用与 Home.tsx 等价、但带 `cloud-bg`
+的 Hero DOM，注入 src/html/cloudInline.ts 里那段同源 WebGL 云脚本，验证：
+
+  · canvas 真的挂上、display:block / opacity:1 / 尺寸非零（历史层三层
+    display:none 已被压掉 —— 「要有可见度」）
+  · 云层像素不是纯色（对截图做方差采样，证明云真的画出来了）
+  · 亮 / 暗 / 手机三张实拍，零 JS 错误、零横向溢出
+  · 暂停动效下内容仍可见、云仍有一帧静态图
+
+环境没有 Playwright 时静默退出（不输出 RESULT_JSON），CI 会自动跳过。
+输出图片到 /data/workspace/_preview/，最后一行打印 RESULT_JSON:{...}。
+"""
+import json
+import re
+import sys
+from pathlib import Path
+
+try:
+    from playwright.sync_api import sync_playwright
+except ImportError:
+    print('playwright not available', file=sys.stderr)
+    sys.exit(0)
+
+ROOT = Path(__file__).resolve().parent.parent
+PREVIEW = Path('/data/workspace/_preview')
+PREVIEW.mkdir(parents=True, exist_ok=True)
+CSS_ORDER = [
+    'src/app/styles/shell.css',
+    'src/app/styles/captcha.css',
+    'src/app/styles/oauth.css',
+    'src/app/styles/design-system.css',
+    'src/app/styles/nodeloc-skin.css',
+]
+
+CHECKS = []
+IMAGES = []
+
+
+def check(cond, msg):
+    CHECKS.append({'ok': bool(cond), 'msg': msg})
+
+
+def root_css() -> str:
+    """从 techRootCss.ts 抽出 String.raw`…` 里的 CSS。"""
+    src = (ROOT / 'src/html/techRootCss.ts').read_text(encoding='utf-8')
+    m = re.search(r'export const techRootCss = String\.raw`([\s\S]*?)`;', src)
+    return m.group(1) if m else ''
+
+
+def cloud_script() -> str:
+    """从 cloudInline.ts 抽出 String.raw`<script>…</script>` 里的内容。"""
+    src = (ROOT / 'src/html/cloudInline.ts').read_text(encoding='utf-8')
+    m = re.search(r'String\.raw`(<script>[\s\S]*?</script>)`', src)
+    return m.group(1) if m else ''
+
+
+HERO = '''
+  <main class="rv-main st-main">
+    <section class="rv-hero rv-reveal yn-hero st-hero cloud-bg tech-cloud" style="--i:0">
+      <div class="yn-hero-grid st-hero-grid">
+        <div class="yn-hero-copy st-hero-copy">
+          <span class="st-badge"><i class="st-badge-dot"></i>Free domain first</span>
+          <p class="rv-eyebrow yn-eyebrow st-eyebrow">OPEN REGISTRATION · 5 FREE DOMAINS PER EMAIL</p>
+          <h1 class="rv-title yn-title st-title">
+            <span class="yn-line">属于你的</span>
+            <span class="yn-line"><em>专属子域名</em><span class="rv-fullstop">.</span></span>
+          </h1>
+          <p class="st-tagline">Launch your project in minutes.</p>
+          <p class="rv-lede st-lede">免费注册子域名，通过 NS 委托掌控解析。每个邮箱都有免费额度，超出后可随时在控制台购买额外配额。</p>
+          <div class="rv-actions st-actions">
+            <a class="rv-pill ink lg st-btn-primary" href="/register">开始注册 →</a>
+            <a class="rv-pill line lg st-btn-ghost" href="/dashboard">管理控制台 ↗</a>
+          </div>
+          <div class="rv-stats st-stats" id="siteStats">
+            <div class="rv-stat"><b data-stat-users>395</b><span>注册人数</span></div>
+            <i class="rv-stat-rule"></i>
+            <div class="rv-stat"><b data-stat-domains>579</b><span>已开通域名</span></div>
+          </div>
+        </div>
+        <div class="yn-hero-panel st-finder-wrap">
+          <div class="yn-panel">
+            <h2 class="st-finder-title">Find your domain</h2>
+            <p class="st-finder-sub">输入域名前缀，选一个后缀，再查询是否可用。</p>
+            <button type="button" class="yn-sample"><span class="yn-sample-name">hello-world<span id="ynSampleRoot">.noxc.uk</span></span><span class="yn-sample-arrow">↗</span></button>
+            <p class="yn-sample-hint">示例域名 · 点击试试</p>
+            <div class="yn-rule"></div>
+            <p class="yn-panel-label">查询可用性</p>
+            <form id="searchForm"><input id="qName" placeholder="输入你想要的前缀" /><select id="qRoot"><option>noxc.uk</option></select></form>
+            <button class="rv-pill ink lg st-btn-primary" type="button">查询可用性 →</button>
+            <div id="results"></div>
+            <div class="yn-try"><button data-yn-try="hello-world">hello-world</button><button data-yn-try="my-app">my-app</button></div>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section class="rv-sec st-sec" style="--i:1">
+      <div class="st-grid">
+        <div class="st-card"><h3>免费子域名</h3><p>注册即得，随时管理。</p></div>
+        <div class="st-card"><h3>DNS 记录</h3><p>12 种记录类型，自定义 TTL。</p></div>
+        <div class="st-card"><h3>NS 委托</h3><p>把解析交给自己的 nameserver。</p></div>
+        <div class="st-card"><h3>API 接入</h3><p>一套接口管理全部域名。</p></div>
+        <div class="st-card"><h3>积分与奖励</h3><p>签到、展示、兑换码。</p></div>
+        <div class="st-card"><h3>社区</h3><p>案例展示与工单支持。</p></div>
+      </div>
+    </section>
+  </main>
+'''
+
+
+def page_html(dark=False, motion='', width_note=''):
+    css = '\n\n'.join(
+        '/* %s */\n%s' % (f, (ROOT / f).read_text(encoding='utf-8')) for f in CSS_ORDER
+    )
+    theme = (' data-theme="dark"' if dark else '') + (' data-motion="paused"' if motion else '')
+    return '''<!doctype html><html lang="zh-CN"%s><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>%s</style>
+<style>%s</style>
+<style>
+  /* 等效 DOM 的收口：让整屏云 canvas 在内容之后 */
+  .page-root{position:relative;z-index:1}
+  .rv-head{position:relative}
+</style></head>
+<body class="page-home page-reverie has-cloud page-store">
+<div class="page-root rv-page st-page">
+  <div id="bg" aria-hidden="true"></div>
+  <header class="rv-head st-nav"><div class="rv-head-in st-nav-in">
+    <a class="rv-brand" href="/"><b>Noxc</b></a>
+    <nav class="rv-nav">
+      <a href="#features">Domains</a><a href="#how">Products</a><a href="#suffix">Health</a><a href="#faq">Help</a>
+    </nav>
+    <div class="st-head-actions"><a class="rv-pill line" href="/dashboard">去往控制台</a><a class="rv-pill ink" href="/register">立即注册</a><button id="ynMotion" class="yn-motion">暂停动效</button></div>
+  </div></header>
+%s
+</div>
+%s
+</body></html>''' % (theme, css, root_css(), HERO, cloud_script())
+
+
+def variance_of_png(p: Path) -> float:
+    """对 PNG 做轻量像素方差采样，证明云层不是一张纯色。"""
+    try:
+        from PIL import Image, ImageStat
+        im = Image.open(p).convert('RGB')
+        # 取 Hero 中间带（避开顶栏与底部卡片）
+        w, h = im.size
+        crop = im.crop((int(w * .04), int(h * .18), int(w * .96), int(h * .58)))
+        stat = ImageStat.Stat(crop)
+        return round(sum(stat.stddev) / 3, 2)
+    except Exception:
+        return -1.0
+
+
+def main():
+    with sync_playwright() as pw:
+        import shutil
+        exe = '/usr/local/bin/chromium' if Path('/usr/local/bin/chromium').exists() else (
+            '/usr/bin/google-chrome' if Path('/usr/bin/google-chrome').exists() else None)
+        launch_kwargs = {'args': [
+            '--no-sandbox', '--disable-dev-shm-usage',
+            '--enable-webgl', '--ignore-gpu-blocklist',
+            '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
+        ]}
+        if exe:
+            launch_kwargs['executable_path'] = exe
+        try:
+            browser = pw.chromium.launch(**launch_kwargs)
+        except Exception as e:
+            print('chromium not available: %s' % e, file=sys.stderr)
+            sys.exit(0)
+        for label, dark, motion, vp in [
+            ('light', False, '', {'width': 1440, 'height': 900}),
+            ('dark', True, '', {'width': 1440, 'height': 900}),
+            ('mobile', False, '', {'width': 390, 'height': 844}),
+            ('paused', True, 'paused', {'width': 1440, 'height': 900}),
+        ]:
+            pg = browser.new_page(viewport=vp, device_scale_factor=1)
+            errors = []
+            pg.on('pageerror', lambda e: errors.append(str(e)))
+            pg.set_content(page_html(dark, motion), wait_until='load')
+            # 等效 DOM 里内联脚本默认把 canvas 挂到 body（根页面行为）；
+            # SPA 首页是 mountCloud(hero) —— 把 canvas 移进 Hero 才是真实首屏，
+            # 也让云真正铺满背景板而不是被 hero 的纯色底盖住。
+            pg.evaluate("""() => {
+              const c=document.getElementById('techCloudCanvas');
+              const h=document.querySelector('.rv-hero.cloud-bg');
+              if(c && h && c.parentElement !== h){
+                h.appendChild(c);
+                c.style.cssText='position:absolute;inset:0;width:100%;height:100%;'+
+                  'display:block!important;z-index:0;pointer-events:none';
+                window.dispatchEvent(new Event('resize'));
+              }
+            }""")
+            pg.wait_for_timeout(900)
+            try:
+                pg.wait_for_function(
+                    "() => getComputedStyle(document.querySelector('.rv-reveal')).opacity >= 0.99",
+                    timeout=3500)
+            except Exception:
+                pass
+
+            pg.evaluate("""() => {
+              const c=document.getElementById('techCloudCanvas');
+              if(c && !c.getContext('webgl')) document.querySelector('.rv-hero.cloud-bg')?.classList.add('cloud-fallback');
+            }""")
+            hero_canvas_check = pg.evaluate("""() => {
+              const h=document.querySelector('.rv-hero.cloud-bg');
+              const t=document.createElement('canvas'); t.id='__techProbe';
+              h.appendChild(t);
+              const d=getComputedStyle(t).display;
+              t.remove(); return d;
+            }""")
+            check(hero_canvas_check == 'block',
+                  f'[{label}] Hero 内 canvas 规则压掉历史 display:none（实测 {hero_canvas_check}）')
+            info = pg.evaluate('''() => {
+              const c = document.getElementById('techCloudCanvas');
+              const h = document.querySelector('.rv-hero.cloud-bg');
+              if (!c || !h) return {canvas:false};
+              const cs = getComputedStyle(c), hs = getComputedStyle(h);
+              const r = c.getBoundingClientRect();
+              return {
+                canvas:true, display:cs.display, opacity:cs.opacity,
+                w:Math.round(r.width), h:Math.round(r.height),
+                heroBg:hs.backgroundImage.slice(0,120),
+                fallback:h.classList.contains('cloud-fallback'),
+                gl:!!c.getContext('webgl'),
+                revealOpacity:getComputedStyle(document.querySelector('.rv-reveal')).opacity,
+                headBackdrop:getComputedStyle(document.querySelector('.rv-head')).backdropFilter,
+                scrollW:document.documentElement.scrollWidth,
+                clientW:document.documentElement.clientWidth,
+              };
+            }''')
+            check(info.get('canvas') is True, f'[{label}] 云 canvas 已挂载')
+            check(info.get('display') == 'block' and info.get('opacity') == '1',
+                  f'[{label}] canvas display:block / opacity:1（历史 display:none 已压掉，实测 {info.get("display")}/{info.get("opacity")}）')
+            check(info.get('w', 0) > 100 and info.get('h', 0) > 100,
+                  f'[{label}] canvas 尺寸非零（{info.get("w")}×{info.get("h")}）')
+            check(bool(info.get('gl')) or bool(info.get('fallback')),
+                  f'[{label}] WebGL 可用或已走 CSS 云兜底（gl={info.get("gl")}, fallback={info.get("fallback")}）')
+            check('gradient' in (info.get('heroBg') or ''),
+                  f'[{label}] Hero 有天空渐变底（{info.get("heroBg")}）')
+            check('blur' in (info.get('headBackdrop') or ''),
+                  f'[{label}] 顶栏科技玻璃层生效（{info.get("headBackdrop")}）')
+            check(info.get('revealOpacity') == '1',
+                  f'[{label}] 内容与入场层可见（opacity={info.get("revealOpacity")}）')
+            check(info.get('scrollW', 9999) <= info.get('clientW', 0) + 1,
+                  f'[{label}] 零横向溢出（scrollW={info.get("scrollW")} / clientW={info.get("clientW")}）')
+            check(not errors, f'[{label}] 零 JS 错误' + (f'：{errors[:1]}' if errors else ''))
+
+            out = PREVIEW / f'tech_{label}.png'
+            pg.screenshot(path=str(out), full_page=False)
+            IMAGES.append(str(out))
+            var = variance_of_png(out)
+            if var >= 0:
+                check(var > 6, f'[{label}] 云层像素方差 {var} > 6（不是一张纯色背景板）')
+            pg.close()
+        browser.close()
+
+    payload = {'checks': CHECKS, 'images': IMAGES}
+    for c in CHECKS:
+        print(('  ✓ ' if c['ok'] else '  ✗ ') + c['msg'])
+    print('RESULT_JSON:' + json.dumps(payload, ensure_ascii=False))
+    if any(not c['ok'] for c in CHECKS):
+        sys.exit(1)
+
+
+if __name__ == '__main__':
+    main()

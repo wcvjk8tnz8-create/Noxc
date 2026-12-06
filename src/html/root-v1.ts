@@ -1,5 +1,7 @@
 /** v-1.top 根域名落地页（自包含，供静态托管导出或 Worker 按 Host 直出） */
 import { reverieRootCss } from './reverieRootCss.js';
+import { techRootCss } from './techRootCss.js';
+import { CLOUD_INLINE_SCRIPT } from './cloudInline.js';
 import { ANNOUNCEMENT_CSS, ANNOUNCEMENT_BODY, ANNOUNCEMENT_JS } from './announcement.js';
 
 export const v1TopHtml = String.raw`<!doctype html>
@@ -220,6 +222,9 @@ body{
 </style>
 <style id="td-reverie">
 ${reverieRootCss}
+</style>
+<style id="td-tech">
+${techRootCss}
 </style>
 ${ANNOUNCEMENT_CSS}
 </head>
@@ -470,6 +475,7 @@ document.querySelectorAll("[data-lang]").forEach(function(b){
 </script>
 
 <!-- 切页过渡（Miku 遮罩 / 气泡 / 300ms 延后跳转）已移除：点链接立即跳，不再预热素材。 -->
+${CLOUD_INLINE_SCRIPT}
 </body>
 </html>
 `;

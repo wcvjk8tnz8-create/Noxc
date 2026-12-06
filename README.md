@@ -2568,3 +2568,59 @@ energyRoutes` + 计数型内存 D1，**28 项全绿**，含反向对照（禁用
 12 个带 Cookie 接口实测总 D1 调用从 ≥12 降到 **3 次**（1 次配置全表 + 1 次 JOIN +
 1 次欠款集合）。CI 已加同名步骤；D1 一 / 二轮、能量 307、App 129、健康巡检 1105
 及全量 34 套回归同步通过。
+
+### Z.23 · 全界面科技感重做与 Cloud Shader 背景板（2026-12-06）
+
+**需求**：参考 [Anime.js](https://animejs.com/)（stagger / timeline）、
+[MotionSites](https://motionsites.org/zh)（把布局·字体·颜色·动效写成规则）、
+[Showreel](https://showreel.design/)（转场节奏）、
+[Aceternity UI](https://ui.aceternity.com/)（spotlight / moving border / glare /
+**Cloud Shader**）、[Uiverse](https://uiverse.io/)（glass / neon）、
+[React Bits](https://www.reactbits.dev/)（dot field / soft aurora / glow）、
+[yunamo.com](https://yunamo.com)（名字驱动的冷调科技气质），**所有界面重做**，
+首页背景板用 Cloud Shader 思路且「要有可见度」，风格炫酷有科技感。
+用户上一轮已定过铁律：**「我叫你参考没叫你抄」** —— 这次同样只借气质。
+
+**能访问的都访问了**：yunamo.com 只返回标题（SPA 抓不到打包 CSS）、animejs.com
+是文档站、Aceternity 的 Cloud Shader 是付费 registry 组件，只拿到公开 props
+（`speed` / `count` 1–6 / `cloudColor` / `skyTopColor` / `skyBottomColor`）与
+「soft procedural clouds that drift across the sky」的效果描述。**没有复制任何
+源码、DOM、类名，也没有新增任何 npm 依赖**；云是自写值噪声 + FBM 双层 GLSL。
+
+** Cloud Shader 之前是关着的**：`src/app/lib/cloudShader.ts` 早就存在，但被
+三层历史 CSS 关掉（`shell.css` 的 `.cloud-bg canvas {display:none}`、
+`.cloud-bg {background: hsl(var(--background))}`、`body.page-home canvas
+{display:none}`），`App.tsx` 也停了调用。这次：
+
+| 位置 | 改法 |
+|---|---|
+| `src/app/lib/cloudShader.ts` | 复活并强化：Aceternity 参数语义、双层 FBM、收紧 smoothstep + 云边高光、不透明 `alpha:false`；配色读 `--tech-*` 令牌 |
+| `src/app/pages/Home.tsx` | Hero 挂 `cloud-bg tech-cloud`，`useEffect` 挂载 / 切页 `stop()`，App 不重复挂两个 rAF |
+| `src/app/styles/nodeloc-skin.css` 12.7 | 更高特异性逐条压掉 `display:none`，canvas `display:block / opacity:1 / z-index:0` |
+| `src/app/styles/nodeloc-skin.css` 12.9 | 无 WebGL 时用五团 CSS 径向云兜底，**背景板仍然明显可见** |
+| `src/html/cloudInline.ts` + `techRootCss.ts` | 两个根域名静态落地页（Worker 直出 / 静态导出）也各有同源 WebGL 云与科技样式 |
+
+「要有可见度」不依赖动效开关：`html[data-motion="paused"]` 与
+`prefers-reduced-motion` 下**只画一帧静态云**，不循环 rAF，但云仍清晰成片。
+
+**全站视觉层**（`nodeloc-skin.css` 第 12 段，整段删掉即可回滚）：
+细网格 + 三团极光辉光、顶栏玻璃与底边电光扫描线、卡片发光边与 hover 光斑、
+主按钮电光渐变、标题渐变文字、Anime.js 式 stagger 入场、控制台侧栏与输入收口。
+`public/store.html`、`docs-src/.vitepress/theme/custom.css`、两个根域名页同步。
+主色仍是 Z.19 定的 **亮色蓝+浅蓝 / 暗色蓝+黑**，只加质感，不换色系。
+
+**铁律守住了**：5 层样式架构不变、形态层零颜色字面量（21 个 `--tech-*` 令牌
+全部只在 `design-system.css` 定义，暗色由 `html[data-theme="dark"]` 覆盖）、
+旧 id / class 契约一个未改、iPad Pro 1366 顶栏两行 Grid 修复未被覆盖、
+零 fetch / 零 D1 / 零外部资源、暂停动效下内容立刻可见。
+
+**验证**：`scripts/tech-visual-regression.ts` **57 项全绿**（含反向对照：删掉
+第 12 段后 canvas 可见规则确实消失、改掉 `alpha:false` 会被断言捕获）；
+浏览器实拍 `scripts/tech-render.py` 输出亮 / 暗 / 手机三张，检查 WebGL 云层
+真的画出来且非纯色；Material 皮肤 118、Store 180、健康巡检 1108、
+全量 35 套回归 0 失败。
+
+**历史口径被本轮取代**（回归已同步改写，不是删断言）：
+Z.7 / Z.9 里「禁止毛玻璃」「首页不挂云 shader」「零品牌蓝字面量」是上一版
+「安静阅读室」的约定；用户这次明确要玻璃质感与可见云层，玻璃层与
+`--tech-*` 渐变蓝改为允许，但**切页延后过渡 / Miku 遮罩仍然禁止**。

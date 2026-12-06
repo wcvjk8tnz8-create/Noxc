@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { mountHome } from '../legacy/home';
+import { mountCloudShader } from '../lib/cloudShader';
 import { refreshRuntime, cleanupPage, readUserCache, authProbe } from '../lib/runtime';
 import { ICON_PATHS, type IconName } from '../lib/icons';
 import { currentLang } from '../lib/i18n';
@@ -92,6 +93,10 @@ export default function HomePage() {
     const tryBtns = Array.from(ref.current?.querySelectorAll('[data-yn-try]') || []);
     tryBtns.forEach((b) => b.addEventListener('click', onTry));
 
+    /* 首页 Hero 的云层背景板：纯前端 WebGL，零 fetch / 零 D1。
+       切页时 stop() 取消 rAF、ResizeObserver 与延迟 boot，不留后台循环。 */
+    const stopCloud = mountCloudShader();
+
     authProbe().then((u) => { if (alive) setAuthed(!!(u && u.id)); });
     /* 卡片里的示例域名跟着当前后缀走：mountHome 会异步填充 qRoot，
        用 MutationObserver 等它落地，用户切换后缀时也同步，不发任何请求。 */
@@ -115,6 +120,7 @@ export default function HomePage() {
     })();
     return () => {
       alive = false; cleanupPage();
+      stopCloud();
       document.documentElement.classList.remove('page-store');
       motionBtn?.removeEventListener('click', onMotion);
       tryBtns.forEach((b) => b.removeEventListener('click', onTry));
@@ -167,7 +173,15 @@ export default function HomePage() {
 
       <main className="rv-main st-main">
         {/* ══ Hero：左文案 / 右 Find your domain ══ */}
-        <section className="rv-hero rv-reveal yn-hero st-hero" style={{ '--i': 0 } as CSSProperties}>
+        {/* Cloud Shader 背景板：程序化 FBM 云铺满 Hero，canvas 不透明。
+            参数语义对齐 Aceternity（speed / count / colors），配色读 --tech-* 令牌，
+            暂停动效时仍保留一帧清晰静态云 —— 「要有可见度」不依赖开关。 */}
+        <section
+          className="rv-hero rv-reveal yn-hero st-hero cloud-bg tech-cloud"
+          data-cloud-speed="0.85"
+          data-cloud-count="6"
+          style={{ '--i': 0 } as CSSProperties}
+        >
           <div className="yn-hero-grid st-hero-grid">
 
             <div className="yn-hero-copy st-hero-copy">

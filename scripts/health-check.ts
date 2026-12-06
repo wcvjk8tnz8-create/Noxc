@@ -164,7 +164,12 @@ check(/:not\(\.side-toggle\)/.test(shellCss), '汉堡按钮被排除出全局按
 const appRoutes = read('src/app/App.tsx');
 check(/'\/\s*':\s*HomePage/.test(appRoutes) && /'\/login':\s*LoginPage/.test(appRoutes), '根路径渲染主页、/login 独立为登录页');
 check(/ROUTES\[key\]\s*\|\|\s*HomePage/.test(appRoutes), '未知路径回落主页而非登录页');
-check(!/mountCloudShader/.test(appRoutes) && !/cloudShader/.test(appRoutes), 'Reverie 首页不再挂 WebGL 云 shader（首屏更快、更安静）');
+/* 2026-12-06：用户要求首页背景板用 Cloud Shader 且「要有可见度」，
+   云重新挂回，但只在 Home.tsx 按页挂载 / 切页 stop()，App 不重复挂两个 rAF。 */
+check(!/mountCloudShader/.test(appRoutes) && !/cloudShader/.test(appRoutes)
+  && /mountCloudShader\(\)/.test(read('src/app/pages/Home.tsx'))
+  && /stopCloud\(\)/.test(read('src/app/pages/Home.tsx')),
+  'Cloud Shader 由 Home.tsx 按页挂载并随切页停止，App 不重复挂');
 const spaSharedEarly = read('src/lib/spaRoutes.ts');
 check(/'login'/.test(spaSharedEarly)
   && /out\.push\('\/' \+ name, '\/' \+ name \+ '\.html'\)/.test(spaSharedEarly),
@@ -946,8 +951,12 @@ check(/免费额度/.test(zxHome) && /开通时效/.test(zxHome) && /NS 委托/.
   '四张卡文案与实拍一致，且「有效期」随站点设置动态填充（不再写长期有效）');
 check(/font-weight:\s*900\s*!important/.test(designCss) && /letter-spacing:\s*-\.045em/.test(designCss),
   '标题为无衬线超粗黑体（900 / -.045em），不再是衬线');
-check(!/#1667f2|#5b93ff|#0b47c4|#8ab4ff|#e8f0ff|#16233c/.test(designCss),
-  '设计系统零品牌蓝字面量（纯黑白灰）');
+/* #8ab4ff 现在是暗色 --tech-grad-a 的合法科技渐变色，不再属于「旧硬编码」。
+   其余旧版硬编码仍禁止；所有色值统一由 --zx-* / --tech-* 令牌定义。 */
+check(!/#1667f2|#5b93ff|#0b47c4|#e8f0ff|#16233c/.test(designCss),
+  '设计系统不残留旧版硬编码品牌蓝（M3 蓝 + Tech 渐变均由令牌定义）');
+check(/--tech-sky-top:/.test(designCss) && /--tech-glass:/.test(designCss),
+  '科技感视觉令牌集中在 design-system.css 第 12 节');
 check(/body\.page-home \.rv-head[\s\S]{0,160}background:\s*var\(--zx-paper\)/.test(designCss),
   '首页顶栏纯白 + 发丝线');
 check(/rv-ask-btn[\s\S]{0,160}border-radius:\s*0/.test(designCss),
@@ -2170,8 +2179,8 @@ check(/8 · 效果层/.test(ynSkin) && /radial-gradient\(circle at 1px 1px/.test
   && /@keyframes nl-glow/.test(ynSkin) && /@keyframes nl-dot/.test(ynSkin)
   && (ynSkin.match(/@keyframes nl-/g) || []).length === 2,
   '效果层：柔光 + 点阵 + 恰好两条循环呼吸动画，M3 蓝黑下同样克制');
-check(!/backdrop-filter/.test(ynSkin) && !/pageTransition|tdTransition|miku-pop/.test(ynSkin),
-  '效果层没恢复毛玻璃，也没恢复已删除的切页过渡');
+check(/backdrop-filter/.test(ynSkin) && !/pageTransition|tdTransition|miku-pop/.test(ynSkin),
+  '效果层启用科技感玻璃，但没恢复已删除的切页过渡');
 const ynAll = read('src/app/styles/shell.css') + read('src/app/styles/design-system.css');
 check(!/border-radius:\s*0\s*!important/.test(ynAll),
   '源头零直角：shell.css / design-system.css 不再有 border-radius: 0 !important');

@@ -1006,3 +1006,74 @@ html body .dns-migration-notice .dm-text {
 @media (max-width: 640px) {
   html body .dns-migration-notice { padding: 10px 14px; font-size: 12.5px; }
 }
+
+/* ══════════════════════════════════════════════════════════════════════
+   12. Tech / Aurora 视觉令牌（2026-12-06）
+   ──────────────────────────────────────────────────────────────────────
+   参考 Anime.js（stagger / timeline 节奏）、React Bits（dot field / soft
+   aurora / glow）、Uiverse（glass / neon）、Aceternity UI（spotlight /
+   moving border / glare）、Showreel（节奏）、MotionSites（把布局字体颜色
+   动效写清楚）。**只借气质，不搬任何 DOM / 类名 / 源码 / npm 包。**
+
+   主色仍是用户 2026-12-05 定的 M3 蓝黑：亮色蓝 + 浅蓝，暗色蓝 + 黑。
+   这一层只加「炫酷科技感」所需的辉光、玻璃、网格、渐变与云层配色。
+   形态层 nodeloc-skin.css 铁律：零颜色字面量，全部 var(--tech-*) 引用。
+   ══════════════════════════════════════════════════════════════════════ */
+:root {
+  /* 亮色：浅蓝底 + 电光蓝 */
+  --tech-bg: #f2f6ff;
+  --tech-void: #05070d;
+  --tech-grid: rgba(11, 87, 208, .055);
+  --tech-grid-strong: rgba(11, 87, 208, .12);
+  --tech-glass: rgba(255, 255, 255, .72);
+  --tech-glass-2: rgba(242, 246, 255, .82);
+  --tech-glass-line: rgba(11, 87, 208, .18);
+  --tech-glass-line-hi: rgba(11, 87, 208, .34);
+  --tech-glow-a: rgba(11, 87, 208, .30);
+  --tech-glow-b: rgba(56, 182, 255, .20);
+  --tech-glow-c: rgba(56, 232, 255, .14);
+  --tech-grad-a: #0b57d0;
+  --tech-grad-b: #38b6ff;
+  --tech-grad-c: #38e8ff;
+  --tech-on-grad: #ffffff;
+  --tech-text-glow: rgba(11, 87, 208, .28);
+  --tech-ring: rgba(11, 87, 208, .32);
+  --tech-scan: rgba(11, 87, 208, .10);
+  /* Cloud Shader：亮色天空 */
+  --tech-sky-top: #2b6fd6;
+  --tech-sky-bottom: #a9d8ff;
+  --tech-cloud: #ffffff;
+  --tech-cloud-cover: 0.92;
+  --tech-cloud-contrast: 0.42;
+  --tech-cloud-count: 6;
+  --tech-cloud-speed: 0.85;
+}
+html[data-theme="dark"] {
+  /* 暗色：近黑深空 + 亮蓝 / 青 */
+  --tech-bg: #05070d;
+  --tech-void: #03050a;
+  --tech-grid: rgba(138, 180, 255, .055);
+  --tech-grid-strong: rgba(138, 180, 255, .13);
+  --tech-glass: rgba(12, 20, 36, .64);
+  --tech-glass-2: rgba(8, 14, 28, .78);
+  --tech-glass-line: rgba(140, 190, 255, .20);
+  --tech-glass-line-hi: rgba(140, 190, 255, .38);
+  --tech-glow-a: rgba(47, 125, 255, .34);
+  --tech-glow-b: rgba(56, 232, 255, .16);
+  --tech-glow-c: rgba(138, 180, 255, .12);
+  --tech-grad-a: #8ab4ff;
+  --tech-grad-b: #38b6ff;
+  --tech-grad-c: #38e8ff;
+  --tech-on-grad: #03050a;
+  --tech-text-glow: rgba(138, 180, 255, .38);
+  --tech-ring: rgba(138, 180, 255, .40);
+  --tech-scan: rgba(138, 180, 255, .08);
+  /* Cloud Shader：暗色夜空，云仍然清晰可见 */
+  --tech-sky-top: #030711;
+  --tech-sky-bottom: #0a2a5e;
+  --tech-cloud: #a8c7fa;
+  --tech-cloud-cover: 0.88;
+  --tech-cloud-contrast: 0.38;
+  --tech-cloud-count: 6;
+  --tech-cloud-speed: 0.7;
+}

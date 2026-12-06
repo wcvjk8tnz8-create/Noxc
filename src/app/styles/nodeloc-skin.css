@@ -1771,3 +1771,244 @@ html:has(body.page-store) {
   background-image: none !important;
   background-attachment: scroll !important;
 }
+
+
+/* ══════════════════════════════════════════════════════════════════════
+   12. Tech / Aurora —— 全站科技感视觉层（2026-12-06）
+   ──────────────────────────────────────────────────────────────────────
+   参考（仅借气质，不搬 DOM / 类名 / 源码 / 依赖）：
+     Anime.js        stagger 入场 + timeline 节奏
+     React Bits      dot field / soft aurora / glow / pixel trail
+     Uiverse         glass / neon / hover micro-interactions
+     Aceternity UI   spotlight / moving border / glare / cloud shader
+     Showreel        段落转场的节奏感
+     MotionSites     把布局·字体·颜色·动效写成一套可复述的规则
+     yunamo.com      名字驱动的冷调科技气质
+
+   铁律：
+     · 本段零颜色字面量，全部 var(--tech-*) / var(--zx-*)；色值只在
+       design-system.css 定义，暗色主题由 html[data-theme="dark"] 覆盖。
+     · 不改任何 DOM / id / class 契约；不改顶栏 iPad 两行 Grid 结构；
+       不强制改 position / display / overflow（唯独云 canvas 例外），
+       避免历史层里绝对定位的下拉、tooltip、装饰被压歪。
+     · 静态质感（网格 / 辉光 / 玻璃 / 发光边）常驻；动态部分在
+       html[data-motion="paused"] 与 prefers-reduced-motion 下一律停，
+       但云层仍会渲染一帧静态画面 —— 「要有可见度」不依赖动效开关。
+     · 整段删掉即可回滚到上一版外观。
+   ══════════════════════════════════════════════════════════════════════ */
+
+/* ── 12.1 全站底：细网格 + 三团极光辉光（静态，零请求） ── */
+html body {
+  background-color: var(--tech-bg) !important;
+  background-image:
+    radial-gradient(64% 48% at 10% -10%, var(--tech-glow-a), transparent 72%),
+    radial-gradient(52% 42% at 94% 4%, var(--tech-glow-b), transparent 74%),
+    radial-gradient(70% 50% at 50% 108%, var(--tech-glow-c), transparent 76%),
+    linear-gradient(var(--tech-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--tech-grid) 1px, transparent 1px) !important;
+  background-size: auto, auto, auto, 46px 46px, 46px 46px !important;
+  background-attachment: fixed, fixed, fixed, fixed, fixed !important;
+}
+/* 首页 store 骨架：之前为收点阵把 <html> 背景清空，这里补回科技底，
+   不恢复旧壁纸图片（零外部资源），只补网格与辉光。 */
+html.page-store,
+html:has(body.page-store) {
+  background-color: var(--tech-bg) !important;
+  background-image:
+    radial-gradient(64% 48% at 10% -10%, var(--tech-glow-a), transparent 72%),
+    linear-gradient(var(--tech-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--tech-grid) 1px, transparent 1px) !important;
+  background-size: auto, 46px 46px, 46px 46px !important;
+  background-attachment: fixed !important;
+}
+
+/* ── 12.2 顶栏：玻璃 + 底边电光扫描线（position 保持 sticky，不动布局） ── */
+html body .rv-head,
+html body .topbar,
+html body .st-nav {
+  background-color: var(--tech-glass) !important;
+  background-image: linear-gradient(90deg, transparent, var(--tech-ring), var(--tech-grad-c), transparent) !important;
+  background-size: 100% 1px !important;
+  background-position: 0 100% !important;
+  background-repeat: no-repeat !important;
+  -webkit-backdrop-filter: blur(18px) saturate(1.25) !important;
+  backdrop-filter: blur(18px) saturate(1.25) !important;
+  border-bottom: 1px solid var(--tech-glass-line) !important;
+  box-shadow: 0 10px 34px var(--tech-glow-c) !important;
+}
+
+/* ── 12.3 卡片 / 面板：玻璃 + 发光边 + hover 光斑（Aceternity spotlight 气质）
+       只用 background-image / box-shadow / border，绝不加伪元素铺满，
+       也不会把卡片里的 absolute 下拉强制成 relative。 ── */
+html body .card,
+html body .pane,
+html body .st-card,
+html body .yn-panel,
+html body .rv-col,
+html body .rv-ask,
+html body .modal .box {
+  background-color: var(--tech-glass) !important;
+  -webkit-backdrop-filter: blur(16px) saturate(1.2) !important;
+  backdrop-filter: blur(16px) saturate(1.2) !important;
+  border: 1px solid var(--tech-glass-line) !important;
+  box-shadow: 0 1px 0 var(--tech-glass-line-hi), 0 18px 48px var(--tech-glow-c) !important;
+}
+html body .card:hover,
+html body .pane:hover,
+html body .st-card:hover,
+html body .yn-panel:hover,
+html body .rv-col:hover,
+html body .rv-ask:hover {
+  background-image: radial-gradient(70% 60% at 50% 0%, var(--tech-glow-b), transparent 72%) !important;
+  border-color: var(--tech-glass-line-hi) !important;
+  box-shadow: 0 0 0 1px var(--tech-ring), 0 20px 56px var(--tech-glow-a) !important;
+}
+
+/* ── 12.4 主按钮：电光渐变 + glow；流光只动 background-position，不动布局 ── */
+html body .rv-pill.ink,
+html body .st-btn-primary,
+html body .btn.primary,
+html body .btn-primary {
+  background-color: var(--tech-grad-a) !important;
+  background-image: linear-gradient(120deg, var(--tech-grad-a), var(--tech-grad-b), var(--tech-grad-c), var(--tech-grad-a)) !important;
+  background-size: 260% 100% !important;
+  background-position: 0% 50% !important;
+  color: var(--tech-on-grad) !important;
+  border: 1px solid var(--tech-glass-line-hi) !important;
+  box-shadow: 0 8px 26px var(--tech-glow-a), inset 0 1px 0 var(--tech-glass-line-hi) !important;
+  animation: techButtonSweep 5.2s linear infinite !important;
+}
+@keyframes techButtonSweep {
+  from { background-position: 0% 50%; }
+  to   { background-position: 200% 50%; }
+}
+html body .rv-pill.ink:hover,
+html body .st-btn-primary:hover {
+  box-shadow: 0 12px 38px var(--tech-glow-a), 0 0 0 4px var(--tech-ring) !important;
+}
+
+/* ── 12.5 标题：渐变文字 + 辉光（不改字号 / 排版） ── */
+html body.page-home .rv-title em,
+html body.page-home .yn-title em {
+  background-image: linear-gradient(100deg, var(--tech-grad-a), var(--tech-grad-b), var(--tech-grad-c)) !important;
+  -webkit-background-clip: text !important;
+  background-clip: text !important;
+  -webkit-text-fill-color: transparent !important;
+  filter: drop-shadow(0 4px 18px var(--tech-text-glow)) !important;
+}
+html body .rv-eyebrow,
+html body .st-badge { color: var(--tech-grad-a) !important; letter-spacing: .12em !important; }
+html body .st-badge {
+  background-color: var(--tech-glass) !important;
+  border: 1px solid var(--tech-glass-line-hi) !important;
+  box-shadow: 0 0 22px var(--tech-glow-b) !important;
+}
+html body .st-badge-dot,
+html body .rv-stat b,
+html body [data-stat-users],
+html body [data-stat-domains] { text-shadow: 0 0 18px var(--tech-text-glow) !important; }
+
+/* ── 12.6 stagger 入场（Anime.js Timeline / Stagger 气质，纯 CSS）
+       --i 由 Home.tsx 内联下发，是页面自己的序号，不是颜色令牌。 ── */
+html body .rv-reveal {
+  animation: techRise .62s var(--md-ease-standard) both !important;
+  animation-delay: calc(var(--i, 0) * 90ms) !important;
+}
+@keyframes techRise {
+  from { opacity: 0; transform: translateY(18px); }
+  to   { opacity: 1; transform: none; }
+}
+/* 暂停动效 / 系统减少动画：所有内容立刻可见，绝不藏文字 */
+html[data-motion="paused"] body .rv-reveal,
+html[data-motion="paused"] body .rv-pill.ink,
+html[data-motion="paused"] body .st-btn-primary {
+  animation: none !important;
+  opacity: 1 !important;
+  transform: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  html body .rv-reveal,
+  html body .rv-pill.ink,
+  html body .st-btn-primary { animation: none !important; opacity: 1 !important; transform: none !important; }
+  html body .st-card:hover { transform: none !important; }
+}
+
+/* ── 12.7 Cloud Shader 背景板：**可见**（压掉历史层三处 display:none） ──
+   历史层把 .cloud-bg canvas 藏了、把背景改成纯色、连 page-home canvas
+   都 display:none。这里用更高特异性逐条打开，且 canvas 保持不透明
+   （alpha:false），云层对比度由 shader 内部提高，不是若隐若现。 */
+html body .rv-hero.cloud-bg {
+  background-image: linear-gradient(180deg, var(--tech-sky-top), var(--tech-sky-bottom)) !important;
+  isolation: isolate !important;
+  overflow: hidden !important;
+}
+html body .rv-hero.cloud-bg canvas,
+html body.page-home .rv-hero.cloud-bg canvas,
+html body.page-home .cloud-bg canvas {
+  display: block !important;
+  opacity: 1 !important;
+  z-index: 0 !important;
+  pointer-events: none !important;
+  mix-blend-mode: normal !important;
+}
+html body .rv-hero.cloud-bg > *:not(canvas) { z-index: 1 !important; }
+/* Hero 里的玻璃面板在云底上更实一点，保证表单可读 */
+html body .rv-hero.cloud-bg .yn-panel {
+  background-color: var(--tech-glass-2) !important;
+}
+
+/* ── 12.8 控制台 / 全站其余界面：侧栏、输入、徽章、分隔线一起收口 ── */
+html body .sidebar,
+html body .side-dock {
+  background-color: var(--tech-glass-2) !important;
+  border-right: 1px solid var(--tech-glass-line) !important;
+  -webkit-backdrop-filter: blur(18px) !important;
+  backdrop-filter: blur(18px) !important;
+}
+html body .side-item.on {
+  background-color: var(--tech-ring) !important;
+  box-shadow: inset 2px 0 0 var(--tech-grad-c) !important;
+}
+html body .st-card {
+  transition: transform var(--md-dur-long) var(--md-ease-standard),
+              box-shadow var(--md-dur-long) var(--md-ease-standard),
+              border-color var(--md-dur-long) var(--md-ease-standard) !important;
+}
+html body .st-card:hover { transform: translateY(-4px) !important; }
+html[data-motion="paused"] body .st-card:hover { transform: none !important; }
+html body input:not([type="checkbox"]):not([type="radio"]),
+html body select,
+html body textarea {
+  border-color: var(--tech-glass-line) !important;
+  background-color: var(--tech-glass) !important;
+}
+html body input:focus, html body select:focus, html body textarea:focus {
+  border-color: var(--tech-grad-a) !important;
+  box-shadow: 0 0 0 3px var(--tech-ring) !important;
+}
+html body .rv-hottest,
+html body .nk-badge-hot,
+html body .chip,
+html body .rv-pill.line {
+  border-color: var(--tech-glass-line-hi) !important;
+  box-shadow: 0 0 18px var(--tech-glow-c) !important;
+}
+html body hr, html body .yn-rule {
+  background-image: linear-gradient(90deg, transparent, var(--tech-glass-line-hi), transparent) !important;
+  border: 0 !important;
+}
+
+/* ── 12.9 无 WebGL 兜底：CSS 多层柔和云团，仍然明显可见 ──
+   mountCloud() 编译失败时会给元素加 .cloud-fallback。此时不能只剩一条
+   天空渐变，否则「要有可见度」就落空了。这里用五团大尺度径向云 + 天空底，
+   静态但不透明，明暗主题各由 --tech-* 令牌自动换色。 */
+html body .rv-hero.cloud-bg.cloud-fallback {
+  background-image:
+    radial-gradient(42% 30% at 16% 76%, var(--tech-glass-2), transparent 74%),
+    radial-gradient(36% 26% at 68% 66%, var(--tech-glass-2), transparent 76%),
+    radial-gradient(48% 30% at 42% 34%, var(--tech-glass), transparent 78%),
+    radial-gradient(30% 22% at 88% 30%, var(--tech-glass), transparent 76%),
+    linear-gradient(180deg, var(--tech-sky-top), var(--tech-sky-bottom)) !important;
+  background-size: auto, auto, auto, auto, auto !important;
+}
+html[data-motion="paused"] body .rv-hero.cloud-fallback { opacity: 1 !important; }

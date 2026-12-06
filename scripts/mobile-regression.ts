@@ -110,7 +110,9 @@ check(!/#[0-9a-fA-F]{3,8}\b/.test(skinCode) && !/\brgba?\(/.test(skinCode) && !/
 check(!/--zx-(paper|ink|blue|body|muted|hair|danger|warn)\s*:/.test(skinCode),
   '形态层不重定义 --zx-* 颜色令牌');
 const used = [...skin.matchAll(/var\(\s*(--[\w-]+)/g)].map((m) => m[1]);
-const unknown = [...new Set(used)].filter((v) => !/^--(zx-|rv-|td-|lg-|nl-|md-|radius|mono|sans|yn-|safe-)/.test(v));
+/* --tech-* 是 design-system.css 第 12 节新增的科技感视觉令牌；
+   --i 是 Home.tsx 内联下发的 stagger 序号，两者都不是颜色字面量。 */
+const unknown = [...new Set(used)].filter((v) => !/^--(zx-|rv-|td-|lg-|nl-|md-|radius|mono|sans|yn-|safe-|tech-|i$)/.test(v));
 check(unknown.length === 0, 'var() 引用的都是既有令牌' + (unknown.length ? '：' + unknown.join(',') : ''));
 check(/--zx-paper:\s*#ffffff/.test(design) && /--zx-blue:\s*#0b57d0/.test(design)
   && /--zx-paper-2:\s*#f2f6ff/.test(design),

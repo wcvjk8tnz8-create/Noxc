@@ -209,6 +209,14 @@ jobs:
       - name: Material 3 风格皮肤回归（蓝黑主题 / M3 组件 / 全圆角）
         run: npx tsx scripts/nodeloc-skin-regression.ts
 
+      # 2026-12-06 科技感改版：Cloud Shader 背景板可见度 / 全站视觉层 / 参考≠抄
+      - name: 科技感视觉与 Cloud Shader 回归
+        run: npx tsx scripts/tech-visual-regression.ts
+
+      # 亮 / 暗 / 手机 / 暂停动效四张实拍，有 Chromium 才跑（无则静默跳过）
+      - name: 科技感浏览器实拍（Cloud Shader 可见度）
+        run: python3 scripts/tech-render.py
+
       # Store 独立页：纯静态自包含，零 API / 零 D1，暂停期也能单独打开。
       - name: Store 独立页回归（结构 / 视觉参考 / 零请求）
         run: |

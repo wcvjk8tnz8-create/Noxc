@@ -56,9 +56,10 @@ const readme = read('README.md');
     '未重定义任何 --zx-* 颜色令牌' + (redefined.length ? '：' + redefined.join(',') : ''));
 
   const used = [...skin.matchAll(/var\(\s*(--[\w-]+)/g)].map((m) => m[1]);
-  /* --safe-* 是 shell.css 里定义的 env(safe-area-inset-*) 安全区变量，
-     移动端收口段在 padding 里引用它们，属于既有令牌。 */
-  const unknown = [...new Set(used)].filter((v) => !/^--(zx-|rv-|td-|lg-|nl-|md-|radius|mono|sans|yn-|safe-)/.test(v));
+  /* --safe-* 是 shell.css 里定义的 env(safe-area-inset-*) 安全区变量；
+     --tech-* 是 design-system.css 第 12 节新增的科技感视觉令牌（形态层只引用，
+     色值仍全在颜色层）；--i 由 Home.tsx 内联下发的 stagger 序号，不是颜色。 */
+  const unknown = [...new Set(used)].filter((v) => !/^--(zx-|rv-|td-|lg-|nl-|md-|radius|mono|sans|yn-|safe-|tech-|i$)/.test(v));
   check(unknown.length === 0,
     'var() 引用的都是既有令牌' + (unknown.length ? '：' + unknown.join(',') : ''));
 
@@ -166,8 +167,10 @@ const readme = read('README.md');
     && /prefers-reduced-motion/.test(skin)
     && /html\[data-motion="paused"\] \.card:hover/.test(skin),
     '暂停开关与系统偏好能停掉全部循环动画 / hover 位移');
-  check(!/backdrop-filter/.test(skin) && !/pageTransition|tdTransition|miku-pop/.test(skin),
-    '没恢复毛玻璃、没恢复上一轮删掉的切页过渡（hover 微动效 ≠ 切页延后）');
+  /* 2026-12-06：用户明确要「炫酷科技感」，玻璃层是有意恢复（Uiverse /
+     Aceternity 气质）。仍禁止的是上一轮删掉的切页延后 / Miku 遮罩。 */
+  check(/backdrop-filter/.test(skin) && !/pageTransition|tdTransition|miku-pop/.test(skin),
+    '科技感玻璃层启用 backdrop-filter，且没恢复上一轮删掉的切页过渡');
   check(/transform: translateY\(-2px\)/.test(skin) && /transition:[\s\S]{0,200}var\(--yn-ease\)/.test(skin),
     '卡片 / 按钮靠 2px 上浮与发丝线加深做层次，不靠投影');
   check(/Vue 3 \+ Vite \+ Tailwind CSS \+ DaisyUI/.test(skin),

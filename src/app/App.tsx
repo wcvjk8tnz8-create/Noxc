@@ -87,10 +87,10 @@ function isInternal(href: string): boolean {
 }
 
 /**
- * Reverie 重构后首页不再挂 WebGL 云 shader：
- * 羊皮纸 + 一张画意卡靠留白说话，云层会破坏「安静的阅读室」气质，
- * 也多一次首屏 canvas 初始化（用户明确反馈过加载慢）。
- * CSS 里的 .cloud-bg / .home-grid-bg 仍作为无害的静态兜底保留。
+ * 2026-12-06 科技感改版：首页 Hero 重新挂上 WebGL 云层背景板，
+ * 由 Home.tsx 在自己的 useEffect 里挂载、切页时停止。
+ * 这里保持 App 只管路由，不在全局重复挂载，避免两个 rAF 抢同一块 canvas。
+ * 云层纯前端、零 fetch / 零 D1；暂停动效时只画一帧静态云。
  */
 export default function App() {
   const [key, setKey] = useState(() => keyOf(window.location.pathname));

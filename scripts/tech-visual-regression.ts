@@ -1,0 +1,196 @@
+/**
+ * Tech / Aurora 视觉改版 · 专项回归（CI 步骤：科技感视觉与 Cloud Shader 回归）
+ *
+ * 背景：2026-12-06 用户要求「所有界面重做」，参考 Anime.js / MotionSites /
+ * Showreel / Aceternity UI / Uiverse / React Bits / yunamo.com，首页背景板用
+ * Aceternity 的 Cloud Shader 思路且「要有可见度」，风格炫酷有科技感。
+ *
+ * 硬约束（历史踩过的坑，逐条锁住）：
+ *   · 参考 ≠ 抄：不搬 DOM / 类名 / 源码，不加任何 npm 依赖
+ *   · 形态层仍是 5 层、最后加载仍是 nodeloc-skin.css
+ *   · 形态层零颜色字面量，色值只在 design-system.css（含 --tech-*）
+ *   · 云层纯前端、零 fetch / 零 D1 / 零外部资源
+ *   · 暂停动效与 prefers-reduced-motion 下内容仍可见、云仍有一帧静态图
+ *   · 旧 class / id 契约一个不改（顶栏 iPad 两行 Grid 也保持）
+ *
+ * 运行：npx tsx scripts/tech-visual-regression.ts
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+
+const ok: string[] = [];
+const bad: string[] = [];
+const check = (v: any, m: string) => (v ? ok.push(m) : bad.push(m));
+const read = (p: string) => fs.readFileSync(path.resolve(p), 'utf8');
+
+const design = read('src/app/styles/design-system.css');
+const skin = read('src/app/styles/nodeloc-skin.css');
+const main = read('src/app/main.tsx');
+const home = read('src/app/pages/Home.tsx');
+const app = read('src/app/App.tsx');
+const cloud = read('src/app/lib/cloudShader.ts');
+const inline = read('src/html/cloudInline.ts');
+const rootCss = read('src/html/techRootCss.ts');
+const rootMeoy = read('src/html/root-meoy.ts');
+const rootV1 = read('src/html/root-v1.ts');
+const store = read('public/store.html');
+const docs = read('docs-src/.vitepress/theme/custom.css');
+const deploy = read('.github/workflows/deploy.yml');
+const readme = read('README.md');
+const pkg = read('package.json');
+
+/* ───────── A. 唯一色值源 / 5 层架构 ───────── */
+{
+  const skinCode = skin.replace(/\/\*[\s\S]*?\*\//g, '');
+  check(!/#[0-9a-fA-F]{3,8}\b/.test(skinCode)
+    && !/\brgba?\(/.test(skinCode) && !/\bhsla?\(/.test(skinCode),
+    '形态层第 12 段零颜色字面量，全部走令牌');
+  check(!/--tech-[\w-]+\s*:/.test(skinCode),
+    '形态层不定义 --tech-* 色值，只引用');
+  const tokenNames = [
+    'tech-bg', 'tech-grid', 'tech-glass', 'tech-glass-2', 'tech-glass-line',
+    'tech-glass-line-hi', 'tech-glow-a', 'tech-glow-b', 'tech-glow-c',
+    'tech-grad-a', 'tech-grad-b', 'tech-grad-c', 'tech-on-grad', 'tech-ring',
+    'tech-sky-top', 'tech-sky-bottom', 'tech-cloud',
+    'tech-cloud-cover', 'tech-cloud-contrast', 'tech-cloud-count', 'tech-cloud-speed',
+  ];
+  check(tokenNames.every((n) => new RegExp(`--${n}\\s*:`).test(design)),
+    'design-system.css 定义全部 21 个科技感令牌（含云层配色）');
+  const darkBlock = design.slice(design.indexOf('html[data-theme="dark"]'));
+  check(/--tech-bg:\s*#05070d/.test(darkBlock) && /--tech-sky-top:\s*#030711/.test(darkBlock),
+    '暗色主题由 design-system.css 独占覆盖：近黑底 + 深蓝夜空');
+  check(/--tech-bg:\s*#f2f6ff/.test(design) && /--tech-sky-top:\s*#2b6fd6/.test(design),
+    '亮色仍是蓝 + 浅蓝（沿用用户 2026-12-05 定版主色）');
+
+  const imports = [...main.matchAll(/import '([^']+\.css)'/g)].map((m) => m[1]);
+  check(imports.length === 5 && imports.at(-1) === './styles/nodeloc-skin.css'
+    && imports.indexOf('./styles/design-system.css') < imports.indexOf('./styles/nodeloc-skin.css'),
+    '5 层样式架构不变，颜色层在前、形态层最后');
+  check(/12\. Tech \/ Aurora/.test(skin), '形态层第 12 段是本轮新增，可整段删除回滚');
+}
+
+/* ───────── B. Cloud Shader：参数语义 / 高可见度 / 零请求 ───────── */
+{
+  check(/export type CloudOptions/.test(cloud)
+    && /speed\?: number/.test(cloud) && /count\?: number/.test(cloud)
+    && /cloudColor\?: string/.test(cloud) && /skyTopColor\?: string/.test(cloud)
+    && /skyBottomColor\?: string/.test(cloud),
+    '参数语义对齐 Aceternity Cloud Shader：speed / count / cloudColor / skyTopColor / skyBottomColor');
+  check(/float fbm\(/.test(cloud) && /float noise\(/.test(cloud)
+    && /uCount/.test(cloud) && /uCover/.test(cloud) && /uContrast/.test(cloud),
+    'GLSL 是自写值噪声 + FBM 双层云，含数量 / 云量 / 对比度 uniform');
+  check(/getPropertyValue\(name\)/.test(cloud) && /--tech-sky-top/.test(cloud),
+    '配色读 design-system.css 的 --tech-* 令牌，JS 里不硬编码主题色');
+  check(/alpha: false/.test(cloud) && /gl_FragColor = vec4\(col, 1\.0\)/.test(cloud),
+    'canvas 不透明，云与天空是实色而非半透明叠加');
+  check(/vec3 col = mix\(sky, lit, d\)/.test(cloud) && /smoothstep\(lo, hi, c\)/.test(cloud),
+    '收紧 smoothstep 阈值 + 云边高光，云清晰成片（不是若隐若现）');
+  check(/float aspect = uRes\.x \/ max\(uRes\.y/.test(cloud)
+    && /float aspect=uRes\.x\/max\(uRes\.y/.test(inline),
+    '两个 shader 都做宽高比校正：390px 窄屏不会把云拉成竖条纹');
+
+  /* 暂停动效：冻结时间但保留一帧静态云 */
+  check(/isMotionPaused/.test(cloud) && /dataset\.motion === 'paused'/.test(cloud)
+    && /prefers-reduced-motion/.test(cloud) && /frozen \? 0/.test(cloud),
+    '暂停动效 / 系统减少动画时冻结时间，仍画一帧静态云');
+  check(/return \(\) => \{\s*clearTimeout\(timer\)/.test(cloud)
+    && /cancelAnimationFrame\(raf\)/.test(cloud) && /ro\.disconnect\(\)/.test(cloud),
+    'stop() 取消 rAF / 延迟 boot / ResizeObserver / MutationObserver，切页不留后台循环');
+  check(!/\bfetch\(|XMLHttpRequest|import\s+.*from\s+['"](?!\.\/)/.test(cloud),
+    '云模块零网络请求、零第三方 import');
+
+  /* 首页三处都有背景板 */
+  check(/className="rv-hero rv-reveal yn-hero st-hero cloud-bg tech-cloud"/.test(home)
+    && /data-cloud-speed="0\.85"/.test(home) && /data-cloud-count="6"/.test(home),
+    'SPA 首页 Hero 挂 cloud-bg 背景板，speed / count 显式下发');
+  check(/mountCloudShader\(\)/.test(home) && /stopCloud\(\)/.test(home),
+    'Home.tsx 在 useEffect 挂载、切页 stop，App 不重复挂');
+  check(!/mountCloudShader|from '\.\/lib\/cloudShader/.test(app), 'App.tsx 不重复挂载云模块');
+  check(/CLOUD_INLINE_SCRIPT/.test(rootMeoy) && /CLOUD_INLINE_SCRIPT/.test(rootV1)
+    && /td-tech/.test(rootMeoy) && /td-tech/.test(rootV1),
+    '两个根域名静态落地页也各有云背景板与科技样式（Worker 直出 / 静态导出都覆盖）');
+  check(/techCloudCanvas/.test(inline) && /getContext\('webgl'/.test(inline)
+    && /--tech-sky-top/.test(inline),
+    '内联脚本是同源 WebGL 云，配色同样读 --tech-* 令牌');
+  check(!/https?:\/\/|<script src=|<link[^>]+href=['"]http/.test(inline + rootCss),
+    '内联云与根页 CSS 零外部资源');
+
+  /* CSS 逐条压掉历史层三处 display:none，并给无 WebGL 兜底 */
+  check(/html body \.rv-hero\.cloud-bg canvas[\s\S]{0,400}display: block !important/.test(skin)
+    && /opacity: 1 !important/.test(skin) && /z-index: 0 !important/.test(skin),
+    '形态层用更高特异性打开 canvas（display / opacity / z-index），压掉历史层 display:none');
+  check(/cloud-fallback/.test(skin) && /radial-gradient\(42% 30%/.test(skin),
+    '无 WebGL 时 CSS 五团云兜底，背景板仍然明显可见');
+  check(/html\[data-motion="paused"\] body \.rv-hero\.cloud-fallback/.test(skin),
+    '暂停动效时兜底云也不被隐藏');
+}
+
+/* ───────── C. 全站覆盖：所有界面 ───────── */
+{
+  const sections = {
+    '全站底（网格 + 极光）': /12\.1 全站底[\s\S]{0,900}background-image:/,
+    '顶栏玻璃 + 扫描线': /12\.2 顶栏[\s\S]{0,800}backdrop-filter/,
+    '卡片 / 面板发光边': /12\.3 卡片[\s\S]{0,900}box-shadow/,
+    '主按钮电光渐变': /12\.4 主按钮[\s\S]{0,700}techButtonSweep/,
+    '标题渐变文字': /12\.5 标题[\s\S]{0,700}background-clip: text/,
+    'stagger 入场': /12\.6 stagger[\s\S]{0,700}techRise/,
+    '控制台 / 侧栏 / 输入': /12\.8 控制台[\s\S]{0,1200}side-item\.on/,
+  };
+  for (const [name, re] of Object.entries(sections)) check(re.test(skin), `形态层覆盖：${name}`);
+  check(/tech-aurora/.test(store) && /prefers-color-scheme:dark/.test(store),
+    'Store 独立页也有科技感层（零请求铁律不变）');
+  check(/Tech \/ Aurora/.test(docs) && /\.VPNav/.test(docs),
+    'VitePress 文档站同步科技感，不动布局');
+  check(/Tech \/ Aurora/.test(rootCss) && /prefers-color-scheme:dark/.test(rootCss),
+    '根域名静态页科技感明暗双主题');
+
+  /* 旧契约一个不改 */
+  for (const id of ['rv-head', 'rv-hero', 'yn-hero-grid', 'yn-panel', 'qRoot', 'siteStats', 'statBreakdown', 'ynMotion', 'zx-nav-cta']) {
+    check(home.includes(id) || skin.includes(id), `旧 id / class 契约保留：${id}`);
+  }
+  check(/@media \(max-width: 1440px\)/.test(skin) && /grid-template-columns: minmax\(0, auto\)/.test(skin),
+    'iPad Pro 1366 顶栏两行 Grid 修复未被新视觉层覆盖掉');
+  check(/html\[data-motion="paused"\] body \.rv-reveal[\s\S]{0,200}opacity: 1 !important/.test(skin)
+    && /prefers-reduced-motion: reduce/.test(skin),
+    '暂停动效 / 系统减少动画下所有内容立刻可见，不藏文字');
+}
+
+/* ───────── D. 参考 ≠ 抄：零依赖、零源码搬运 ───────── */
+{
+  const forbidden = ['animejs', 'aceternity', 'react-bits', 'uiverse', 'motionsites', 'framer-motion', 'three'];
+  check(forbidden.every((n) => !new RegExp(`["']${n}["']`, 'i').test(pkg)),
+    'package.json 没新增任何参考站的依赖');
+  for (const [label, src] of [['形态层', skin], ['云模块', cloud], ['内联云', inline], ['根页 CSS', rootCss]]) {
+    check(!/import\s+.*from\s+['"](animejs|@aceternity|react-bits|uiverse)/i.test(src),
+      `${label} 没有 import 参考站源码`);
+  }
+  check(/仅借气质|不搬 DOM|参考（仅借气质/.test(skin + rootCss),
+    '源码注释明确「仅作参考、不抄结构」');
+  check(!/fetch\(['"]\/api\//.test(store) && !/fonts\.googleapis|cdn\./.test(store),
+    'Store 独立页零 API / 零外部资源铁律仍成立');
+  check(/Anime\.js/.test(readme) && /Aceternity/.test(readme) && /Cloud Shader/.test(readme),
+    'README Z.23 记录参考站清单与 Cloud Shader 口径');
+}
+
+/* ───────── E. 反向对照：断言不是恒真 ───────── */
+{
+  const stripped = skin.replace(/\/\* ═+\s*12\. Tech \/ Aurora[\s\S]*$/, '');
+  check(stripped.length > 0 && !/html body \.rv-hero\.cloud-bg canvas/.test(stripped),
+    '反向对照：删掉第 12 段后 canvas 可见规则确实消失');
+  const noTokens = design.replace(/--tech-sky-top:[^;]+;/g, '');
+  check(!/--tech-sky-top\s*:/.test(noTokens),
+    '反向对照：拿掉天空令牌后配色断言必然失败');
+  const brokenCloud = cloud.replace(/alpha: false/g, 'alpha: true');
+  check(/alpha: true/.test(brokenCloud) && !/alpha: true/.test(cloud),
+    '反向对照：不透明 flag 不是恒真，改掉会被断言捕获');
+  check(deploy.includes('tech-visual-regression.ts'), '专项回归已挂进 CI');
+  check(fs.existsSync(path.resolve('scripts/tech-render.py'))
+    && /RESULT_JSON/.test(read('scripts/tech-render.py'))
+    && deploy.includes('tech-render.py'),
+    '浏览器实拍脚本存在且挂进 CI（亮/暗/手机/暂停四张）');
+}
+
+for (const m of ok) console.log('  ✓ ' + m);
+for (const m of bad) console.error('  ✗ ' + m);
+console.log(`科技感视觉与 Cloud Shader 回归：${ok.length} 通过，${bad.length} 失败`);
+if (bad.length) process.exit(1);

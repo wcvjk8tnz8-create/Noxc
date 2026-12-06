@@ -68,3 +68,67 @@
 @media (max-width: 640px) {
   #siteAnnouncement { padding: 9px 20px; font-size: 12.5px; }
 }
+
+/* ═══════════════════════════════════════════════════════════════
+   Tech / Aurora 视觉层（2026-12-06）：只加质感，不动 VitePress 布局。
+   参考 Anime.js / React Bits / Uiverse / Aceternity UI / Showreel /
+   MotionSites / yunamo.com 的气质，不搬源码、不装依赖、零外部资源。
+   ═══════════════════════════════════════════════════════════════ */
+:root {
+  --tech-grid: rgba(11, 87, 208, .05);
+  --tech-glass: rgba(255, 255, 255, .72);
+  --tech-line: rgba(11, 87, 208, .18);
+  --tech-line-hi: rgba(11, 87, 208, .34);
+  --tech-glow-a: rgba(11, 87, 208, .26);
+  --tech-glow-b: rgba(56, 182, 255, .16);
+  --tech-grad-a: #0b57d0;
+  --tech-grad-b: #38b6ff;
+  --tech-grad-c: #38e8ff;
+}
+.dark {
+  --tech-grid: rgba(138, 180, 255, .05);
+  --tech-glass: rgba(12, 20, 36, .66);
+  --tech-line: rgba(140, 190, 255, .18);
+  --tech-line-hi: rgba(140, 190, 255, .36);
+  --tech-glow-a: rgba(47, 125, 255, .30);
+  --tech-glow-b: rgba(56, 232, 255, .14);
+  --tech-grad-a: #8ab4ff;
+  --tech-grad-b: #38b6ff;
+  --tech-grad-c: #38e8ff;
+}
+html, body {
+  background-image:
+    radial-gradient(64% 42% at 10% -8%, var(--tech-glow-a), transparent 72%),
+    radial-gradient(52% 36% at 96% 2%, var(--tech-glow-b), transparent 74%),
+    linear-gradient(var(--tech-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--tech-grid) 1px, transparent 1px);
+  background-size: auto, auto, 46px 46px, 46px 46px;
+  background-attachment: fixed, fixed, fixed, fixed;
+}
+.VPNav, .VPSidebar, .VPFooter {
+  background-color: var(--tech-glass) !important;
+  background-image: linear-gradient(90deg, transparent, var(--tech-line-hi), var(--tech-grad-c), transparent) !important;
+  background-size: 100% 1px !important;
+  background-position: 0 100% !important;
+  background-repeat: no-repeat !important;
+  -webkit-backdrop-filter: blur(18px) saturate(1.2);
+  backdrop-filter: blur(18px) saturate(1.2);
+  box-shadow: 0 10px 34px var(--tech-glow-b);
+}
+.vp-doc .custom-block, .vp-doc table, .VPHero .VPButton {
+  border-color: var(--tech-line) !important;
+  box-shadow: 0 12px 36px var(--tech-glow-b);
+}
+.vp-doc h1 {
+  background: linear-gradient(100deg, var(--tech-grad-a), var(--tech-grad-b), var(--tech-grad-c));
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+.VPButton.brand {
+  background-image: linear-gradient(120deg, var(--tech-grad-a), var(--tech-grad-b)) !important;
+  box-shadow: 0 8px 26px var(--tech-glow-a) !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .VPButton.brand { background-image: none !important; }
+}

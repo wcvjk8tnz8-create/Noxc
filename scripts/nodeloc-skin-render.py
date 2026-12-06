@@ -299,8 +299,10 @@ def main():
         check('rgba(10, 27, 51' in (tokens.get('--zx-hair') or ''), '发丝线是深墨蓝透明度')
 
         card_bg = style(pg, '.card.rv-col', 'background-color')
-        check('247, 250, 255' in card_bg or 'rgb(247' in card_bg,
-              '卡片底色为 M3 tonal elevation 浅蓝白（实测 %s）' % card_bg)
+        # 2026-12-06 起改为 Tech 玻璃质感：半透明白（暗色为半透明深蓝），
+        # 色值由 design-system.css 的 --tech-glass 令牌下发，不在形态层写死。
+        check('rgba(' in card_bg and ('255, 255, 255' in card_bg or '12, 20, 36' in card_bg),
+              '卡片为 Tech 玻璃质感（--tech-glass 半透明基底，实测 %s）' % card_bg)
 
         weight = style(pg, '.rv-title', 'font-weight')
         check(weight == '700', '标题字重收敛为 700（实测 %s）' % weight)
@@ -335,8 +337,8 @@ def main():
 
         panel_bg = style(pg, '.yn-panel', 'background-color')
         panel_border = style(pg, '.yn-panel', 'border-top-width')
-        check('238, 243, 255' in panel_bg or 'rgb(238' in panel_bg,
-              '查询卡为 M3 tonal elevation 浅蓝底描边（实测 %s）' % panel_bg)
+        check('rgba(' in panel_bg and ('255, 255, 255' in panel_bg or '12, 20, 36' in panel_bg),
+              '查询卡为 Tech 玻璃底 1px 发光描边（实测 %s）' % panel_bg)
         check(panel_border == '1px', '查询卡 1px 发丝线（实测 %s）' % panel_border)
 
         motion_pos = style(pg, '#ynMotion', 'position')
@@ -363,7 +365,10 @@ def main():
         }""")
         check(anim_count == 2, '常驻循环动画恰好 2 条（实测 %d），不堆动效' % anim_count)
         backdrop = pg.evaluate("()=>getComputedStyle(document.querySelector('.rv-head')).backdropFilter")
-        check(backdrop in ('none', '', None), '未恢复毛玻璃（backdrop-filter=%s）' % backdrop)
+        # 用户 2026-12-06 明确要「炫酷科技感」，玻璃层是有意恢复；
+        # 仍然禁止的是上一轮删掉的切页过渡 / Miku 遮罩。
+        check(bool(backdrop) and backdrop != 'none' and 'blur' in backdrop,
+              'Tech 玻璃层启用 backdrop-filter（实测 %s）' % backdrop)
         pg.hover('.card.rv-col')
         pg.wait_for_timeout(300)
         hov = style(pg, '.card.rv-col', 'transform')

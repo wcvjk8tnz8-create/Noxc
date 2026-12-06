@@ -195,6 +195,79 @@ footer{border-top:1px solid var(--line);padding:clamp(40px,5vw,64px) 0 28px}
   *,*::before,*::after{animation-duration:.01ms !important;transition-duration:.01ms !important}
 }
 </style>
+
+<style id="tech-aurora">
+/* ═══════════════════════════════════════════════════════════════
+   Tech / Aurora 视觉层（2026-12-06）：只加质感，不动 1:1 排版结构。
+   参考 Anime.js / React Bits / Uiverse / Aceternity UI / Showreel /
+   MotionSites / yunamo.com 的气质，不搬 DOM / 类名 / 源码 / 依赖。
+   零请求铁律不变：不加载字体、图片、脚本库，不 fetch /api/*。
+   ═══════════════════════════════════════════════════════════════ */
+:root{
+  --tech-grid:rgba(11,87,208,.055);--tech-glass:rgba(255,255,255,.72);
+  --tech-line:rgba(11,87,208,.18);--tech-line-hi:rgba(11,87,208,.36);
+  --tech-glow-a:rgba(11,87,208,.30);--tech-glow-b:rgba(56,182,255,.20);
+  --tech-glow-c:rgba(56,232,255,.13);--tech-grad-a:#0b57d0;
+  --tech-grad-b:#38b6ff;--tech-grad-c:#38e8ff;--tech-on-grad:#fff;
+  --tech-ring:rgba(11,87,208,.30);
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --tech-grid:rgba(138,180,255,.055);--tech-glass:rgba(12,20,36,.66);
+    --tech-line:rgba(140,190,255,.20);--tech-line-hi:rgba(140,190,255,.40);
+    --tech-glow-a:rgba(47,125,255,.34);--tech-glow-b:rgba(56,232,255,.16);
+    --tech-glow-c:rgba(138,180,255,.12);--tech-grad-a:#8ab4ff;
+    --tech-grad-b:#38b6ff;--tech-grad-c:#38e8ff;--tech-on-grad:#03050a;
+    --tech-ring:rgba(138,180,255,.40);
+  }
+}
+html{background-color:var(--bg)}
+body{
+  background-image:
+    radial-gradient(64% 48% at 10% -10%,var(--tech-glow-a),transparent 72%),
+    radial-gradient(52% 42% at 94% 4%,var(--tech-glow-b),transparent 74%),
+    radial-gradient(70% 50% at 50% 108%,var(--tech-glow-c),transparent 76%),
+    linear-gradient(var(--tech-grid) 1px,transparent 1px),
+    linear-gradient(90deg,var(--tech-grid) 1px,transparent 1px);
+  background-size:auto,auto,auto,46px 46px,46px 46px;
+  background-attachment:fixed,fixed,fixed,fixed,fixed;
+}
+header,.topbar,nav{
+  background-color:var(--tech-glass);
+  background-image:linear-gradient(90deg,transparent,var(--tech-ring),var(--tech-grad-c),transparent);
+  background-size:100% 1px;background-position:0 100%;background-repeat:no-repeat;
+  -webkit-backdrop-filter:blur(18px) saturate(1.25);backdrop-filter:blur(18px) saturate(1.25);
+  box-shadow:0 10px 34px var(--tech-glow-c);
+}
+.card,.product,.tile,section > .box,form,.finder{
+  background-color:var(--tech-glass);
+  -webkit-backdrop-filter:blur(16px) saturate(1.2);backdrop-filter:blur(16px) saturate(1.2);
+  border-color:var(--tech-line);
+  box-shadow:0 1px 0 var(--tech-line-hi),0 18px 48px var(--tech-glow-c);
+}
+.card:hover,.product:hover,.tile:hover{
+  background-image:radial-gradient(70% 60% at 50% 0%,var(--tech-glow-b),transparent 72%);
+  border-color:var(--tech-line-hi);
+  box-shadow:0 0 0 1px var(--tech-ring),0 20px 56px var(--tech-glow-a);
+}
+.btn-primary,button.primary,a.primary,input[type="submit"]{
+  background-image:linear-gradient(120deg,var(--tech-grad-a),var(--tech-grad-b),var(--tech-grad-c),var(--tech-grad-a));
+  background-size:260% 100%;color:var(--tech-on-grad);
+  box-shadow:0 8px 26px var(--tech-glow-a);
+  animation:techBtnSweep 5.2s linear infinite;
+}
+@keyframes techBtnSweep{from{background-position:0% 50%}to{background-position:200% 50%}}
+h1 em,h1 span.accent{
+  background:linear-gradient(100deg,var(--tech-grad-a),var(--tech-grad-b),var(--tech-grad-c));
+  -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;
+  filter:drop-shadow(0 4px 18px var(--tech-glow-a));
+}
+.badge,.pill{border-color:var(--tech-line-hi);box-shadow:0 0 22px var(--tech-glow-c)}
+@media (prefers-reduced-motion:reduce){
+  .btn-primary,button.primary,a.primary,input[type="submit"]{animation:none}
+  .card:hover,.product:hover,.tile:hover{transform:none}
+}
+</style>
 </head>
 <body>
 <div class="wrap">
