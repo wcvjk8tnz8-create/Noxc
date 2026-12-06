@@ -14,8 +14,9 @@ export async function mountCheckin(_root: HTMLElement | null): Promise<void> {
       const unlimited = d.unlimited;
       document.getElementById('ptsNum').textContent = d.pointsLabel || (unlimited ? '♾️' : d.points);
       document.getElementById('ptsTip').textContent = unlimited
-        ? '管理员不限积分'
-        : (d.canCheckIn ? '今天还没有签到' : '今天已签到，明天再来');
+        ? '管理员不限积分 · 单字积分：♾️'
+        : (d.canCheckIn ? '今天还没有签到' : '今天已签到，明天再来')
+          + ` · 单字积分 ${d.shortPointsLabel ?? d.shortPoints ?? 0}（独立池，签到不增加）`;
   
       const btn = document.getElementById('btnCheck');
       const tip = document.getElementById('checkTip');
@@ -39,7 +40,16 @@ export async function mountCheckin(_root: HTMLElement | null): Promise<void> {
       if (r.shortCost !== undefined) document.getElementById('ruleShort').textContent = r.shortCost;
   
       const box = document.getElementById('logBox');
-      if (!d.logs || !d.logs.length) { box.innerHTML = '<div class="empty">还没有积分变动</div>'; return; }
+      /* 积分池隔离：这里只列普通积分流水；单字积分流水单独一段。 */
+      var shortHtml = (d.shortLogs && d.shortLogs.length)
+        ? '<h3 style="margin:18px 0 8px">单字积分流水（独立池）</h3><table>'
+          + '<thead><tr><th>变动</th><th>余额</th><th>说明</th><th>时间</th></tr></thead><tbody>'
+          + d.shortLogs.map(function(l){ return '<tr><td class="mono">' + (l.delta > 0 ? '+' : '') + l.delta
+              + '</td><td class="mono">' + l.balance + '</td><td class="cell-detail">' + esc(l.reason || '')
+              + '</td><td class="nowrap">' + fmtTime(l.created_at) + '</td></tr>'; }).join('')
+          + '</tbody></table>'
+        : '<p class="dim" style="margin-top:16px">单字积分流水：暂无（单字积分由站长单独发放，与普通积分不通用）</p>';
+      if (!d.logs || !d.logs.length) { box.innerHTML = '<div class="empty">还没有普通积分变动</div>' + shortHtml; return; }
       box.innerHTML = `<table>
         <thead><tr><th>变动</th><th>余额</th><th>说明</th><th>时间</th></tr></thead>
         <tbody>${d.logs.map((l) => `<tr>
@@ -47,7 +57,7 @@ export async function mountCheckin(_root: HTMLElement | null): Promise<void> {
           <td class="mono">${l.balance}</td>
           <td class="cell-detail" title="${esc([l.reason, l.detail].filter(Boolean).join(' · '))}">${esc(l.reason || '')}${l.detail ? ' <span style="color:var(--muted)">' + esc(l.detail) + '</span>' : ''}</td>
           <td class="nowrap" style="color:var(--muted)">${fmtTime(l.created_at)}</td>
-        </tr>`).join('')}</tbody></table>`;
+        </tr>`).join('')}</tbody></table>` + shortHtml;
     } catch (e) { toast(e.message, 'err'); }
   }
   

@@ -231,7 +231,7 @@ async function importSubdomains(c: any, text: string, mode: Mode, dryRun: boolea
         await db.prepare(
           `UPDATE subdomains SET user_id = ?, label = ?, root_domain = ?, status = ?, reason = ?, note = ?,
              expires_at = ?, renewed_at = ?, perpetual = ?, updated_at = ?, reviewed_at = ?, reviewed_by = ?,
-             apply_cost = ?, ai_attempts = ?, showcase = ?, showcase_title = ?, showcase_desc = ?, showcase_emoji = ?
+             apply_cost = ?, apply_pool = ?, ai_attempts = ?, showcase = ?, showcase_title = ?, showcase_desc = ?, showcase_emoji = ?
            WHERE id = ?`
         ).bind(
           uid.id,
@@ -242,7 +242,8 @@ async function importSubdomains(c: any, text: string, mode: Mode, dryRun: boolea
           String(o.note || '').slice(0, 1000) || null,
           csvNum(o.expires_at), csvNum(o.renewed_at), csvNum(o.perpetual) ?? 0,
           csvNum(o.updated_at) ?? Date.now(), csvNum(o.reviewed_at), csvNum(o.reviewed_by),
-          csvNum(o.apply_cost), csvNum(o.ai_attempts) ?? 0,
+          csvNum(o.apply_cost), String(o.apply_pool || 'normal') === 'short' ? 'short' : 'normal',
+          csvNum(o.ai_attempts) ?? 0,
           csvNum(o.showcase) ?? 0,
           String(o.showcase_title || '').slice(0, 60) || null,
           String(o.showcase_desc || '').slice(0, 160) || null,
@@ -264,14 +265,15 @@ async function importSubdomains(c: any, text: string, mode: Mode, dryRun: boolea
         csvNum(o.expires_at), csvNum(o.renewed_at), csvNum(o.perpetual) ?? 0,
         csvNum(o.created_at) ?? Date.now(), csvNum(o.updated_at) ?? Date.now(),
         csvNum(o.reviewed_at), csvNum(o.reviewed_by), csvNum(o.apply_cost),
+        String(o.apply_pool || 'normal') === 'short' ? 'short' : 'normal',
         csvNum(o.ai_attempts) ?? 0, csvNum(o.showcase) ?? 0,
         String(o.showcase_title || '').slice(0, 60) || null,
         String(o.showcase_desc || '').slice(0, 160) || null,
         String(o.showcase_emoji || '').slice(0, 8) || null,
       ];
       const id = csvNum(o.id);
-      const COL = 'label, root_domain, fqdn, user_id, status, reason, note, expires_at, renewed_at, perpetual, created_at, updated_at, reviewed_at, reviewed_by, apply_cost, ai_attempts, showcase, showcase_title, showcase_desc, showcase_emoji';
-      const PH20 = Array(20).fill('?').join(',');
+      const COL = 'label, root_domain, fqdn, user_id, status, reason, note, expires_at, renewed_at, perpetual, created_at, updated_at, reviewed_at, reviewed_by, apply_cost, apply_pool, ai_attempts, showcase, showcase_title, showcase_desc, showcase_emoji';
+      const PH20 = Array(21).fill('?').join(',');
       if (id && id > 0) {
         /* 优先保留原 id（DNS 记录等关联表按 subdomain_id 引用）；id 被占用时回落自增 */
         const ins = await db.prepare(

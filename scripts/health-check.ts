@@ -218,14 +218,36 @@ check(/resolveDiscountCode\(c\.env\.DB, discountCode, u\.id, cost\)/.test(dcSub)
   '注册接口按「实付」判余额与扣分，券无效有明确标志');
 check(/if \(useDiscount\) await rollbackDiscountCode/.test(dcSub),
   '域名唯一约束撞车时回滚券');
-check(/&discountCode=/.test(dcReg) && /discountCode: dcValue\(\)/.test(dcReg)
+check(/&discountCode=/.test(dcReg)
+  && /discountCode: lastPool === 'short' \? '' : dcValue\(\)/.test(dcReg)
   && /id="discountCode"/.test(dcRegPage),
-  '注册页可填 DC 码：查价与提交都带上');
+  '注册页可填 DC 码：查价带码、正常域名提交带码、单字域名走独立积分池不带码');
 const dcCI = read('.github/workflows/deploy.yml');
 check(/discount-code-regression\.ts/.test(dcCI),
   'DC 码注册抵扣专项回归进 CI');
-check(/node-version: 24[\s\S]{0,400}discount-code-regression\.ts[\s\S]{0,400}node-version: 20/.test(dcCI),
+check(/node-version: 24[\s\S]{0,400}discount-code-regression\.ts[\s\S]{0,1200}node-version: 20/.test(dcCI),
   'CI 在 DC 抵扣回归处临时切 Node 24（node:sqlite 真跑 schema）并切回 20 构建部署');
+/* 单字积分池隔离：两套独立余额，不是只分开记账 */
+const poolCI = read('.github/workflows/deploy.yml');
+const poolSchema = read('schema.sql');
+const poolLib = read('src/lib/pointPools.ts');
+check(/point-pool-regression\.ts/.test(poolCI),
+  '积分池隔离专项回归进 CI（与 DC / 能量同处 Node 24 段）');
+check(/CREATE TABLE IF NOT EXISTS short_points/.test(poolSchema)
+  && /pool\s+TEXT\s+NOT NULL DEFAULT 'normal'/.test(poolSchema)
+  && /apply_pool\s+TEXT NOT NULL DEFAULT 'normal'/.test(poolSchema),
+  'schema 真建 short_points 独立表 + point_logs.pool / subdomains.apply_pool 两列');
+check(/SHORT_INITIAL_DEFAULT = 0/.test(poolLib)
+  && /short_initial_points/.test(poolSchema),
+  '单字积分池默认 0，只由管理员发放，签到/奖励不自动分账');
+check(/poolForShort\(short\)/.test(read('src/routes/subdomains.ts'))
+  && /refundToPool/.test(read('src/lib/aiBatch.ts'))
+  && /'apply_pool'/.test(read('src/lib/backupFormat.ts')),
+  '查价/提交/扣减、驳回退款、备份恢复全链路都按池');
+check(/积分与单字积分池/.test(read('docs-src/.vitepress/config.mts'))
+  && /单字积分/.test(read('docs-src/points.md'))
+  && /short pool/i.test(read('docs-src/en/points.md')),
+  '中英文档与侧栏都有「积分与单字积分池」专页');
 /* AnyNS 迁移收尾回归也用 node:sqlite 真跑 schema.sql，Node 20 无该内置模块。
    锁住「临时切 24 → 跑回归 → 切回 20」这三步，防止误删后 CI 再次失败。 */
 const migrationCI = read('.github/workflows/deploy.yml');

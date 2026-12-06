@@ -23,7 +23,7 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
   const HEADS = {
     pending: ['域名', '申请人', '用途', '时间', '操作'],
     subs: ['域名', '申请人', '状态', '记录', '时间', '操作'],
-    users: ['邮箱', '角色', '状态', '配额', '域名数', '积分', '操作'],
+    users: ['邮箱', '角色', '状态', '配额', '域名数', '普通积分', '单字积分', '操作'],
     locks: ['记录名', '类型', '发起人', '锁定时间', '操作'],
     settings: ['站点品牌', '值'],
     backup: ['数据备份', '导出 / 重新汇入'],
@@ -203,8 +203,9 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
           <td>${u.quotaUnlimited ? '<span class="badge inf">∞ 不限</span>' : u.quota}</td>
           <td>${u.sub_count}</td>
           <td class="mono">${u.points === -1 ? '<span class="badge inf">♾️</span>' : (u.points === null ? '<span style="color:var(--muted)">—</span>' : u.points)}</td>
+          <td class="mono">${u.shortPoints === -1 ? '<span class="badge inf">♾️</span>' : (u.shortPoints ?? 0)}</td>
           <td class="right nowrap">
-            <button class="btn sm" data-points="${u.id}" data-email="${esc(u.email)}" data-p="${u.points ?? ''}" data-role="${u.role}">积分</button>
+            <button class="btn sm" data-points="${u.id}" data-email="${esc(u.email)}" data-p="${u.points ?? ''}" data-sp="${u.shortPoints ?? 0}" data-role="${u.role}">积分</button>
             <button class="btn sm" data-quota="${u.id}" data-email="${esc(u.email)}" data-q="${u.quota}" data-role="${u.role}">配额/角色</button>
             ${u.status === 'banned'
               ? `<button class="btn sm ok" data-unban="${u.id}">解封</button>`
@@ -214,15 +215,21 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
       tb.querySelectorAll('[data-points]').forEach((b) => b.onclick = () => {
         if (b.dataset.role === 'admin') return settingsFeedback('管理员积分不限，无需调整', 'err');
         openModal('调整积分 · ' + b.dataset.email, `
-          <div class="field"><label>设置为</label><input id="pset" type="number" value="${b.dataset.p || 0}"><div class="hint">直接指定最终余额</div></div>
+          <div class="field"><label>积分池</label><select id="ppool"><option value="normal">普通积分（正常域名）</option><option value="short">单字积分（单字域名）</option></select>
+            <div class="hint"><b>两套余额完全隔离</b>：单字域名只扣单字积分，正常域名只扣普通积分；签到、奖励、兑换码、能量兑换只进普通池。单字积分默认 0，由管理员在这里单独发放。</div></div>
+          <div class="field"><label>设置为</label><input id="pset" type="number" value="${b.dataset.p || 0}"><div class="hint">直接指定该池最终余额</div></div>
           <div class="field"><label>或增减</label><input id="pdelta" type="number" placeholder="如 +20 或 -5"><div class="hint">填了这项则忽略上面的「设置为」</div></div>
           <div class="field"><label>备注</label><input id="preason" placeholder="选填"></div>
           <div class="row end"><button class="btn" onclick="closeModal()">取消</button><button class="btn primary" id="pok">保存</button></div>`);
+        const psetEl = document.getElementById('pset');
+        const pickPool = () => document.getElementById('ppool').value;
+        const syncSet = () => { psetEl.value = pickPool() === 'short' ? (b.dataset.sp || 0) : (b.dataset.p || 0); };
+        document.getElementById('ppool').onchange = syncSet;
         document.getElementById('pok').onclick = async () => {
           const delta = document.getElementById('pdelta').value.trim();
           const body = delta
-            ? { delta: Number(delta), reason: document.getElementById('preason').value.trim() }
-            : { set: Number(document.getElementById('pset').value), reason: document.getElementById('preason').value.trim() };
+            ? { delta: Number(delta), pool: pickPool(), reason: document.getElementById('preason').value.trim() }
+            : { set: Number(psetEl.value), pool: pickPool(), reason: document.getElementById('preason').value.trim() };
           try { await api.post('/api/admin/users/' + b.dataset.points + '/points', body); settingsFeedback('已保存'); closeModal(); load(); }
           catch (e) { settingsFeedback(e.message, 'err'); }
         };
@@ -926,11 +933,12 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
                 <div><span class="dim">每日签到奖励</span><input id="sCheckin" type="number" min="0" max="1000" value="${esc(pick(s.checkin_points, POINT_DEFAULTS.checkin))}"></div>
                 <div><span class="dim">新用户初始积分</span><input id="sInitial" type="number" min="0" max="10000" value="${esc(pick(s.initial_points, POINT_DEFAULTS.initial))}"></div>
                 <div><span class="dim">申请子域名消耗</span><input id="sCost" type="number" min="0" max="10000" value="${esc(pick(s.domain_cost, POINT_DEFAULTS.domainCost))}"></div>
-                <div><span class="dim">单字域名消耗</span><input id="sShortCost" type="number" min="0" max="100000" value="${esc(pick(s.short_domain_cost, POINT_DEFAULTS.shortCost))}"></div>
+                <div><span class="dim">单字域名消耗（单字积分）</span><input id="sShortCost" type="number" min="0" max="100000" value="${esc(pick(s.short_domain_cost, POINT_DEFAULTS.shortCost))}"></div>
+                <div><span class="dim">新用户单字初始积分</span><input id="sShortInitial" type="number" min="0" max="100000" value="${esc(pick(s.short_initial_points, 0))}"></div>
               </div>
               <div style="margin-top:8px"><span class="dim">用户案例展示奖励积分（每账号一次性）</span><input id="sShowcaseReward" type="number" min="0" max="100000" value="${esc(pick(s.showcase_reward_points, SHOWCASE_REWARD_POINTS))}"></div>
               <div style="margin-top:8px"><span class="dim" data-en="Combo task reward points (once per account)">组合任务奖励积分（NodeLoc 绑定 + Star，每账号一次性）</span><input id="sComboReward" type="number" min="0" max="${COMBO_REWARD_CAP}" value="${esc(pick(s.combo_reward_points, COMBO_REWARD_POINTS))}"></div>
-              <div class="hint">「单字域名长度上限」= ${esc(pick(s.short_domain_len, POINT_DEFAULTS.shortLen))}（长度不超过该值即按单字计价）。管理员不消耗积分。老用户首次进入按已有域名数补偿，已有域名不受影响。填 0 = 免费，保存后原样显示。用户首次把已开通域名开启「用户案例展示」即发放上面的奖励，关闭展示不回收、重复开启不叠加；填 0 = 关闭该奖励。</div>
+              <div class="hint"><b>积分池隔离</b>：单字域名只扣「单字积分」，正常域名只扣「普通积分」，两套余额 / 流水 / 退款互不相通；签到、展示、Star、组合奖励、DC 码、能量兑换只进普通池。单字初始积分默认 0（用户不能自助注册单字域名），可在用户列表「积分」里选「单字积分」单独发放。「单字域名长度上限」= ${esc(pick(s.short_domain_len, POINT_DEFAULTS.shortLen))}（长度不超过该值即按单字计价，按根域名单独定价只改价格、不改池）。管理员不消耗积分。老用户首次进入按已有域名数补偿，已有域名不受影响。填 0 = 免费，保存后原样显示。用户首次把已开通域名开启「用户案例展示」即发放上面的奖励，关闭展示不回收、重复开启不叠加；填 0 = 关闭该奖励。</div>
             </div>
             <div class="field">
               <label>按根域名设置申请积分</label>
@@ -1208,6 +1216,7 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
             initialPoints: document.getElementById('sInitial').value,
             domainCost: document.getElementById('sCost').value,
             shortDomainCost: document.getElementById('sShortCost').value,
+            shortInitialPoints: document.getElementById('sShortInitial').value,
             showcaseRewardPoints: document.getElementById('sShowcaseReward').value,
             comboRewardPoints: document.getElementById('sComboReward').value,
             rootPointCosts: (function(){

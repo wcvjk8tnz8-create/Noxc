@@ -156,7 +156,21 @@ export async function mountDashboard(_root: HTMLElement | null): Promise<void> {
     const ptRules = document.getElementById('ptRules');
     if (ptRules) ptRules.textContent = d.unlimited
       ? '管理员不限积分'
-      : `签到 +${rules.checkin} · 域名 -${rules.domainCost} · 单字域名 -${rules.shortCost}`;
+      : `签到 +${rules.checkin} · 正常域名 -${rules.domainCost} 普通积分 · 单字域名 -${rules.shortCost} 单字积分（独立池）`;
+    /* ★ 积分池隔离：在普通积分数字下方单独显示单字积分余额。
+       两套余额互不通用，签到 / 奖励 / 兑换码只进普通池。 */
+    const valHost = document.getElementById('ptVal');
+    if (valHost) {
+      let line = document.getElementById('shortPtLine');
+      if (!line) {
+        valHost.insertAdjacentHTML('afterend',
+          '<div id="shortPtLine" class="dim" style="margin-top:6px;font-size:12px"></div>');
+        line = document.getElementById('shortPtLine');
+      }
+      if (line) line.textContent = d.unlimited
+        ? '单字积分：♾️（独立池）'
+        : `单字积分：${d.shortPointsLabel ?? d.shortPoints ?? 0}（独立池，签到与奖励不增加）`;
+    }
 
     const btn = document.getElementById('btnCheckin') as HTMLButtonElement | null;
     if (btn) {
@@ -175,8 +189,8 @@ export async function mountDashboard(_root: HTMLElement | null): Promise<void> {
     if (tip) tip.textContent = d.unlimited
       ? '管理员申请子域名不消耗积分。'
       : d.checkedIn
-        ? `明天可再领 ${rules.checkin} 分。单字域名（如 a、1）需 ${rules.shortCost} 分兑换。`
-        : `今天还没签到，可领 ${rules.checkin} 分。单字域名（如 a、1）需 ${rules.shortCost} 分兑换。`;
+        ? `明天可再领 ${rules.checkin} 分普通积分。单字域名（如 a、1）需 ${rules.shortCost} 单字积分，与普通积分不通用。`
+        : `今天还没签到，可领 ${rules.checkin} 分普通积分。单字域名（如 a、1）需 ${rules.shortCost} 单字积分，与普通积分不通用。`;
   }
 
   /* ---------- 列表 / 搜索 / 分页 ---------- */

@@ -48,7 +48,7 @@ function seed(s: Store) {
   s.subs.set(10, { id: 10, label: 'mail', root_domain: 'meoy.top', fqdn: 'mail.meoy.top',
     user_id: 2, status: 'approved', reason: '', note: '说明, 带逗号\n还有换行',
     expires_at: 9999999, renewed_at: null, perpetual: 0, created_at: 1200, updated_at: 1300,
-    reviewed_at: 1250, reviewed_by: 1, apply_cost: 60, ai_attempts: 0,
+    reviewed_at: 1250, reviewed_by: 1, apply_cost: 60, apply_pool: 'short', ai_attempts: 0,
     showcase: 1, showcase_title: '=SUM(1+1)', showcase_desc: '带"引号"', showcase_emoji: '' });
   s.settings.set('site_name', 'Noxc');
   s.settings.set('announcement', '欢迎使用Noxc');
@@ -320,7 +320,8 @@ async function main() {
     check(sub.id === 10 && sub.root_domain === 'meoy.top' && sub.status === 'approved'
       && sub.note === '说明, 带逗号\n还有换行' && sub.showcase_title === '=SUM(1+1)',
       '原 id / 根域名 / 状态 / 复杂文本 / 展示字段全部还原');
-    check(sub.expires_at === 9999999 && sub.apply_cost === 60 && sub.showcase === 1,
+    check(sub.expires_at === 9999999 && sub.apply_cost === 60 && sub.showcase === 1
+      && sub.apply_pool === 'short',
       '数字与展示开关字段还原');
 
     /* 找不到所属用户 → 跳过并给原因 */

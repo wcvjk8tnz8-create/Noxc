@@ -5,6 +5,10 @@ import { ensureShowcaseReward } from '../lib/showcaseReward.js';
 import { ensureComboReward, comboRewardStatus } from '../lib/comboReward.js';
 import { ok, fail, now, audit } from '../lib/util.js';
 import {
+  SHORT_INITIAL_DEFAULT, POOL_NORMAL, POOL_SHORT,
+  ensurePoolSchema, getShortPoints, normalizePool,
+} from '../lib/pointPools.js';
+import {
   UNLIMITED_POINTS,
   getPoints,
   ensurePoints,
@@ -28,7 +32,7 @@ const app = new Hono();
 export async function pointRules(env) {
   const m = await pickSettings(env, [
     'checkin_points', 'domain_cost', 'short_domain_cost',
-    'short_domain_len', 'initial_points', 'root_point_costs',
+    'short_domain_len', 'initial_points', 'root_point_costs', 'short_initial_points',
   ]);
   const num = (k, d) => {
     const n = Number(m[k]);
@@ -40,6 +44,8 @@ export async function pointRules(env) {
     shortCost: Math.max(0, num('short_domain_cost', POINT_DEFAULTS.shortCost)),
     shortLen: Math.max(1, num('short_domain_len', POINT_DEFAULTS.shortLen)),
     initial: Math.max(0, num('initial_points', POINT_DEFAULTS.initial)),
+    // 单字积分池独立初始额度，默认 0（与 normal 池的 initial 完全无关）
+    shortInitial: Math.max(0, num('short_initial_points', SHORT_INITIAL_DEFAULT)),
     rootCosts: parseRootCosts(m.root_point_costs),
   };
 }
@@ -70,24 +76,38 @@ export async function pointsSnapshot(c) {
   // 幂等初始化，绝不通过任何接口回传裸数。
   if (isAdmin) await getAdminPoints(c.env.DB, u.id);
   const points = isAdmin ? UNLIMITED_POINTS : await ensurePoints(c.env.DB, u.id, rules);
+  /* 单字积分池：与 normal 完全隔离。管理员两池都恒为 ♾️，不读库、不建行。
+     ensurePoolSchema() 在 isolate 内只做一次 DDL/PRAGMA，热路径最多 1 row read。 */
+  await ensurePoolSchema(c.env.DB);
+  const shortPoints = isAdmin
+    ? UNLIMITED_POINTS
+    : await getShortPoints(c.env.DB, u.id, rules.shortInitial);
   const day = todayStr();
   const checked = await hasCheckedIn(c.env.DB, u.id, day);
 
   const { results: logs } = await c.env.DB.prepare(
-    'SELECT delta, balance, reason, detail, created_at FROM point_logs WHERE user_id = ? ORDER BY id DESC LIMIT 20'
+    `SELECT delta, balance, reason, detail, pool, created_at
+     FROM point_logs WHERE user_id = ? ORDER BY id DESC LIMIT 20`
   )
     .bind(u.id)
     .all();
+  /* 按池拆开：前端「普通积分」列表只看 normal，「单字积分」列表只看 short。
+     老流水没有 pool 列时由 SELECT 的默认值兜底为 normal（迁移已补列）。 */
+  const allLogs = (logs || []).map((r: any) => ({ ...r, pool: normalizePool(r?.pool) }));
 
   return {
     points,
     pointsLabel: isAdmin ? ADMIN_POINTS_LABEL : String(points),
+    shortPoints,
+    shortPointsLabel: isAdmin ? ADMIN_POINTS_LABEL : String(shortPoints),
+    poolLabels: { normal: POOL_NORMAL, short: POOL_SHORT },
     unlimited: isAdmin,
     rules,
     today: day,
     checkedIn: checked,
     canCheckIn: !checked,
-    logs: logs || [],
+    logs: allLogs.filter((r: any) => r.pool === POOL_NORMAL),
+    shortLogs: allLogs.filter((r: any) => r.pool === POOL_SHORT),
   };
 }
 

@@ -92,6 +92,8 @@ export async function mountRegister(_root: HTMLElement | null): Promise<void> {
     return primaryRoot();
   }
   function rootQuery(){ var r = currentRoot(); return r ? '&root=' + encodeURIComponent(r) : ''; }
+  /* 最近一次查价对应的积分池：提交时据此决定是否带 DC 码 */
+  var lastPool = '';
   function dcValue(){ return ((document.getElementById('discountCode') as HTMLInputElement)?.value || '').trim(); }
   function dcQuery(){ var d = dcValue(); return d ? '&discountCode=' + encodeURIComponent(d) : ''; }
   
@@ -352,24 +354,34 @@ export async function mountRegister(_root: HTMLElement | null): Promise<void> {
          券不可用时只显示原因，不把「域名可注册」判成失败。 */
       var pay = Number(r.pay ?? r.cost ?? 0);
       costBox.setAttribute('data-pay', String(pay));
+      costBox.setAttribute('data-pool', String(r.pool || 'normal'));
+      /* ★ 积分池隔离：单字域名走「单字积分」，正常域名走「普通积分」。
+         两套余额、流水、退款互不相通，DC 码只属于普通池。 */
+      var isShortPool = r.pool === 'short';
+      lastPool = r.pool || '';
+      var poolName = isShortPool ? '单字积分' : '普通积分';
       var dcTip = document.getElementById('discountTip');
       var dcLine = '';
-      if (dcValue()) {
+      if (isShortPool && dcValue()) {
+        dcLine = '<br><span style="color:var(--warn)">积分优惠码只适用于普通积分，单字域名请使用单字积分</span>';
+      } else if (dcValue()) {
         dcLine = Number(r.discount || 0) > 0
           ? '<br><span data-en="Discount applied">已用优惠码抵扣</span> <b>' + r.discount + '</b> 分 · '
             + '<span data-en="Points to pay">本次实付</span> <b>' + pay + '</b> 分'
           : '<br><span style="color:var(--warn)">' + esc(r.discountReason || '该优惠码本次未生效') + '</span>';
       }
-      if (dcTip) dcTip.textContent = dcValue()
-        ? (r.discountValid ? '优惠码可用：本次最多抵扣 ' + (r.discount || 0) + ' 分' : (r.discountReason || '优惠码不可用'))
-        : '';
+      if (dcTip) dcTip.textContent = isShortPool
+        ? '单字域名使用独立的单字积分，积分优惠码（DC）不适用'
+        : (dcValue() ? (r.discountValid ? '优惠码可用：本次最多抵扣 ' + (r.discount || 0) + ' 分' : (r.discountReason || '优惠码不可用')) : '');
       if (r.available && r.cost > 0) {
         costBox.style.display = '';
         costBox.innerHTML = '<div class="alert ' + (r.enough ? 'a-info' : 'a-red') + '" style="margin-top:14px">'
-          + (r.short && !r.rootOverride ? '<b>单字域名</b> · ' : '')
-          + '本次消耗 <b>' + r.cost + '</b> 分 · 当前余额 <b>' + (r.points ?? 0) + '</b> 分'
+          + (isShortPool ? '<b>单字域名 · 单字积分池</b> · ' : (r.short && !r.rootOverride ? '<b>单字域名</b> · ' : ''))
+          + '本次消耗 <b>' + r.cost + '</b> ' + poolName + ' · 当前' + poolName + '余额 <b>' + (r.points ?? 0) + '</b>'
           + dcLine
-          + (r.enough ? '' : '<br>积分不足，可前往签到地每日领取')
+          + (r.enough ? '' : (isShortPool
+              ? '<br>单字积分不足：单字积分与普通积分完全隔离，签到 / 奖励 / 兑换码不会增加单字积分，请联系站长发放'
+              : '<br>积分不足，可前往签到地每日领取'))
           + '</div>';
       } else if (r.available) {
         costBox.style.display = '';
@@ -478,7 +490,8 @@ export async function mountRegister(_root: HTMLElement | null): Promise<void> {
       localStorage.setItem('meoy_agree_use', '1');
       var r = await api.post('/api/subdomains', {
         label: label, note: note, root: currentRoot(),
-        discountCode: dcValue(),
+        // 单字域名走单字积分池：DC 码属于普通池，带上会被服务端明确拒绝
+        discountCode: lastPool === 'short' ? '' : dcValue(),
         captchaToken: cap ? cap.get() : ''
       });
       // 票据一次性：提交回来就领新图，避免「再注册一个」复用已消费的票据

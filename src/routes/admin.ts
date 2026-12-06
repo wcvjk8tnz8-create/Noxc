@@ -1,5 +1,9 @@
 import { listRoots, normalizeDomain } from '../lib/roots.js';
 import { serializeRootCosts, parseRootCosts } from '../lib/points.js';
+import {
+  POOL_NORMAL, POOL_SHORT, POOL_LABEL, normalizePool,
+  ensurePoolSchema, getShortPoints, setPoolPoints, addPoolPoints,
+} from '../lib/pointPools.js';
 import { Hono } from 'hono';
 import { ok, fail, now, audit, defaultQuotaOf, parseDefaultQuota } from '../lib/util.js';
 import { notify } from '../lib/notify.js';
@@ -173,17 +177,21 @@ app.delete('/subdomains/:id', async (c) => {
 app.get('/users', async (c) => {
   await ensureExpiryColumns(c.env);
   await migrateLegacyPerpetual(c.env);
+  await ensurePoolSchema(c.env.DB);
   const { results } = await c.env.DB.prepare(
     `SELECT u.id, u.email, u.role, u.status, u.quota, u.ban_reason, u.created_at, u.last_login_at,
             (SELECT COUNT(*) FROM subdomains s WHERE s.user_id = u.id AND s.status <> 'rejected') AS sub_count,
             (SELECT COUNT(*) FROM subdomains s WHERE s.user_id = u.id AND s.status = 'rejected') AS rejected_count,
-            (SELECT points FROM user_points p WHERE p.user_id = u.id) AS points
+            (SELECT points FROM user_points p WHERE p.user_id = u.id) AS points,
+            (SELECT points FROM short_points sp WHERE sp.user_id = u.id) AS short_points
      FROM users u ORDER BY u.created_at DESC LIMIT 500`
   ).all();
-  const items = results.map((r) => ({
+  const items = results.map((r: any) => ({
     ...r,
     quotaUnlimited: r.role === 'admin' || Number(r.quota) < 0,
     points: r.role === 'admin' ? -1 : (r.points ?? null),
+    shortPoints: r.role === 'admin' ? -1 : (r.short_points ?? 0),
+    poolLabels: { normal: POOL_NORMAL, short: POOL_SHORT },
   }));
   return ok(c, { items });
 });
@@ -192,27 +200,35 @@ app.get('/users', async (c) => {
 app.post('/users/:id/points', async (c) => {
   const me = c.get('user');
   const id = Number(c.req.param('id'));
-  const { delta, set: setValue, reason } = await c.req.json().catch(() => ({}));
+  const { delta, set: setValue, reason, pool: rawPool } = await c.req.json().catch(() => ({}));
 
   const target = await c.env.DB.prepare('SELECT id, email, role FROM users WHERE id = ?').bind(id).first();
   if (!target) return fail(c, '用户不存在', 404);
   if (target.role === 'admin') return fail(c, '管理员积分不限，无需调整');
 
+  /* ★ 积分池隔离：pool=short 只动单字池，pool 缺省 / 其它值只动普通池。
+     两个池的余额、流水、审计详情都分开，绝不互相抵扣。 */
+  const pool = normalizePool(rawPool);
   const rules = await pointRules(c.env);
+  await ensurePoolSchema(c.env.DB);
+  const cur = pool === POOL_SHORT
+    ? await getShortPoints(c.env.DB, id, rules.shortInitial)
+    : await ensurePoints(c.env.DB, id, rules);
   let after;
   if (setValue !== undefined && setValue !== null && setValue !== '') {
     const n = Number(setValue);
-    if (!Number.isFinite(n) && n !== -1) return fail(c, '积分数值不合法');
-    const cur = await ensurePoints(c.env.DB, id, rules);
-    after = await addPoints(c.env.DB, id, n - cur, 'admin_set', String(reason || '管理员设置'));
+    if (!Number.isFinite(n) || n < 0) return fail(c, '积分数值不合法（需为 0 或正整数）');
+    after = await addPoolPoints(c.env.DB, id, pool, Math.trunc(n) - cur, 'admin_set',
+      String(reason || `管理员设置${POOL_LABEL[pool]}`));
   } else {
     const d = Number(delta);
     if (!Number.isFinite(d)) return fail(c, '请提供 delta 或 set');
-    await ensurePoints(c.env.DB, id, rules);
-    after = await addPoints(c.env.DB, id, Math.trunc(d), 'admin_adjust', String(reason || '管理员调整'));
+    after = await addPoolPoints(c.env.DB, id, pool, Math.trunc(d), 'admin_adjust',
+      String(reason || `管理员调整${POOL_LABEL[pool]}`));
   }
-  await audit(c, me.id, 'admin.points', target.email, `调整为 ${after}`);
-  return ok(c, { points: after });
+  await audit(c, me.id, 'admin.points', target.email,
+    `调整${POOL_LABEL[pool]}为 ${after}（pool=${pool}）`);
+  return ok(c, { points: after, pool, poolLabel: POOL_LABEL[pool] });
 });
 
 // 封禁 / 解封
@@ -1192,6 +1208,8 @@ app.post('/settings', async (c) => {
   if (!(await numRule('short_domain_cost', body.shortDomainCost, 0, 100000, '单字域名消耗积分'))) return fail(c, c.__ruleErr);
   if (!(await numRule('short_domain_len', body.shortDomainLen, 1, 10, '单字域名长度上限'))) return fail(c, c.__ruleErr);
   if (!(await numRule('initial_points', body.initialPoints, 0, 10000, '新用户初始积分'))) return fail(c, c.__ruleErr);
+  // 单字积分池独立初始额度（默认 0 = 只由管理员发放），不影响上面的普通初始积分
+  if (!(await numRule('short_initial_points', body.shortInitialPoints, 0, 100000, '新用户单字初始积分'))) return fail(c, c.__ruleErr);
   // 用户案例展示奖励：0 = 关闭奖励；已领过的不回收，之后再调回来也不会补发
   if (!(await numRule('showcase_reward_points', body.showcaseRewardPoints, 0, 100000, '用户案例展示奖励积分'))) return fail(c, c.__ruleErr);
   // 组合任务奖励（绑定 NodeLoc + Star 项目）：同样 0 = 关闭，已领不回收

@@ -225,7 +225,7 @@ app.use('/api/stats', publicCors);
 async function buildConfigData(c: any) {
   /* 白名单挑字段：整张 settings 只在 Worker 内存里，绝不下发敏感 key。
      统一配置层命中缓存时这里是 0 次 D1，未命中也只 1 次全表读。 */
-  const CONFIG_KEYS = ['site_name','logo_url','favicon_url','footer_icp_html','footer_contact_html','font_body','font_display','mail_verify_required','mail_provider','mail_from','apply_paused','apply_paused_message','ai_review_roots','dns_unlimited_roots','root_point_costs','domain_cost','short_domain_cost','short_domain_len','checkin_points','initial_points','default_quota','announcement','root_apply_paused','dns_paused_roots','dns_migration_notice'] as const;
+  const CONFIG_KEYS = ['site_name','logo_url','favicon_url','footer_icp_html','footer_contact_html','font_body','font_display','mail_verify_required','mail_provider','mail_from','apply_paused','apply_paused_message','ai_review_roots','dns_unlimited_roots','root_point_costs','domain_cost','short_domain_cost','short_domain_len','checkin_points','initial_points','short_initial_points','default_quota','announcement','root_apply_paused','dns_paused_roots','dns_migration_notice'] as const;
   const s = await pickSettings(c.env, CONFIG_KEYS);
   // 注册是否需要邮箱验证码（后台开启且邮件服务已配置时才真正启用）
   const mailOk = !!(String(s.mail_provider || c.env.MAIL_PROVIDER || '').trim()

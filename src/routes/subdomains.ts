@@ -17,6 +17,10 @@ import { captchaEnabled, consumePass } from '../lib/captcha.js';
 import { ensureShowcaseColumns, cleanShowcaseInput } from '../lib/showcase.js';
 import { ensureShowcaseReward } from '../lib/showcaseReward.js';
 import { resolveDiscountCode, consumeDiscountCode, rollbackDiscountCode, normCode } from '../lib/discountCode.js';
+import {
+  poolForShort, POOL_SHORT, POOL_NORMAL, POOL_LABEL,
+  ensurePoolSchema, getShortPoints, addPoolPoints,
+} from '../lib/pointPools.js';
 
 const app = new Hono();
 
@@ -107,14 +111,26 @@ app.get('/check', async (c) => {
     isAdmin,
     String(c.req.query('root') || '')
   );
+  /* ★ 积分池隔离：单字域名只认 short 池，正常域名只认 normal 池。
+     rootOverride 只覆盖价格，不改变池（a.xxx 即使 0 分仍归 short 池）。
+     /check 只返回「本次对应的那一池」余额，不额外读另一池，避免多一次 D1。 */
+  const pool = poolForShort(short);
+  await ensurePoolSchema(c.env.DB);
   let points = UNLIMITED_POINTS;
-  if (u && !isAdmin) points = await ensurePoints(c.env.DB, u.id, rules);
-  /* DC 积分优惠码：注册页输入后随查价一起预览「原价 / 抵扣 / 实付」。
-     只做只读校验，不消耗券，也不因券不可用把「域名能不能注册」判成失败。 */
+  if (u && !isAdmin) {
+    points = pool === POOL_SHORT
+      ? await getShortPoints(c.env.DB, u.id, rules.shortInitial)
+      : await ensurePoints(c.env.DB, u.id, rules);
+  }
+  /* DC 积分优惠码只属于 normal 池：单字域名不得用普通券抵扣单字积分，
+     否则两池会串味。这里只读预览，不消耗券、不把域名判成不可注册。 */
   const rawDc = c.req.query('discountCode');
-  const dc = u && !isAdmin
-    ? await resolveDiscountCode(c.env.DB, rawDc, u.id, isAdmin ? 0 : cost)
-    : { row: null, discount: 0, payable: isAdmin ? 0 : cost, reason: '', code: '' };
+  const dc = u && !isAdmin && pool === POOL_NORMAL
+    ? await resolveDiscountCode(c.env.DB, rawDc, u.id, cost)
+    : {
+        row: null, discount: 0, payable: isAdmin ? 0 : cost, code: '',
+        reason: pool === POOL_SHORT ? '单字域名使用独立的单字积分，积分优惠码不适用' : '',
+      };
   const payable = isAdmin ? 0 : dc.payable;
   const gate = await applyGate(c.env);
   const qRoot = String(c.req.query('root') || '').trim().toLowerCase().replace(/\.+$/, '');
@@ -131,7 +147,10 @@ app.get('/check', async (c) => {
     cost: isAdmin ? 0 : cost,
     short,
     rootOverride: !!rootOverride,
+    pool,
+    poolLabel: POOL_LABEL[pool],
     points,
+    discountApplicable: pool === POOL_NORMAL,
     isAdmin: !!isAdmin,
     unlimited: isAdmin || u === null ? isAdmin : false,
     pay: payable,
@@ -306,28 +325,36 @@ const createMine = async (c) => {
     isAdmin,
     reqRoot
   );
-  /* DC 积分优惠码：注册域名时直接抵扣本次消耗。
-     只校验、不在这里消耗 —— 消耗放在域名 INSERT 之前，任何提前拦下
-     （积分不足 / 配额已满 / AI 驳回）都不会白白吃掉用户的券。 */
-  const dc = !isAdmin
+  /* ★ 积分池隔离：单字域名只从 short 池扣，正常域名只从 normal 池扣。
+     DC 码属于 normal 池，单字域名填了必须明确拦下 —— 不能让普通券
+     凭空抵扣单字积分，也不能静默忽略让用户误以为用上了。 */
+  const pool = poolForShort(short);
+  const dcFilled = !!normCode(discountCode);
+  if (pool === POOL_SHORT && dcFilled && !isAdmin) {
+    return fail(c, '单字域名使用独立的单字积分，积分优惠码（DC）不适用', 400,
+      { discountInvalid: true, pool, short: true });
+  }
+  const dc = !isAdmin && pool === POOL_NORMAL
     ? await resolveDiscountCode(c.env.DB, discountCode, u.id, cost)
     : { row: null, discount: 0, payable: cost, reason: '', code: '' };
-  const dcFilled = !!normCode(discountCode);
   /* 「本次免费，券未使用」只是提示；其余不可用原因必须拦下，
      否则用户会以为用了券、实际却按原价扣分。 */
   if (dcFilled && !isAdmin && !dc.row && !/不消耗积分/.test(dc.reason)) {
     return fail(c, dc.reason, 400, { discountInvalid: true });
   }
   const payable = isAdmin ? 0 : dc.payable;
+  await ensurePoolSchema(c.env.DB);
   let points = UNLIMITED_POINTS;
   if (!isAdmin) {
-    points = await ensurePoints(c.env.DB, u.id, rules);
+    points = pool === POOL_SHORT
+      ? await getShortPoints(c.env.DB, u.id, rules.shortInitial)
+      : await ensurePoints(c.env.DB, u.id, rules);
     if (points >= 0 && points < payable) {
       return fail(
         c,
-        `积分不足：${short ? '单字域名' : '该子域名'}需要 ${payable} 分，当前 ${points} 分${dc.discount > 0 ? `（已用优惠码抵扣 ${dc.discount} 分）` : ''}`,
+        `${POOL_LABEL[pool]}不足：${short ? '单字域名' : '该子域名'}需要 ${payable} 分，当前 ${points} 分${dc.discount > 0 ? `（已用优惠码抵扣 ${dc.discount} 分）` : ''}`,
         402,
-        { need: payable, have: points, short, discount: dc.discount }
+        { need: payable, have: points, short, discount: dc.discount, pool }
       );
     }
   }
@@ -432,12 +459,14 @@ const createMine = async (c) => {
   // 扣除积分（管理员不扣；AI 驳回视为未受理，不扣）
   let pointsAfter = UNLIMITED_POINTS;
   if (!isAdmin && !aiRejected && payable > 0) {
-    pointsAfter = await addPoints(
+    pointsAfter = await addPoolPoints(
       c.env.DB,
       u.id,
+      pool,
       -payable,
       'apply',
-      `${fqdn}${short ? '（单字域名）' : ''}${dc.discount > 0 ? ` · DC 码 ${dc.code} 抵扣 ${dc.discount} 分` : ''}`
+      `${fqdn}${short ? '（单字域名 · 单字积分池）' : ''}${dc.discount > 0 ? ` · DC 码 ${dc.code} 抵扣 ${dc.discount} 分` : ''}`,
+      { isAdmin: false }
     );
   }
 
@@ -450,7 +479,7 @@ const createMine = async (c) => {
     if (payable === 0) detail.push(dc.discount > 0
       ? `DC 码 ${dc.code} 全额抵扣 ${dc.discount} 分`
       : rootOverride ? `${reqRoot} 单独设为 0 分（免费）` : '积分为 0，免费开通');
-    else detail.push(`消耗 ${payable} 分${short && !rootOverride ? '（单字域名）' : ''}${dc.discount > 0 ? `（DC 码 ${dc.code} 抵扣 ${dc.discount} 分）` : ''}`);
+    else detail.push(`消耗 ${payable} ${POOL_LABEL[pool]}${short ? '（单字域名）' : ''}${dc.discount > 0 ? `（DC 码 ${dc.code} 抵扣 ${dc.discount} 分）` : ''}`);
   }
   if (isReserved) detail.push('保留域名');
 
@@ -458,8 +487,8 @@ const createMine = async (c) => {
      保持与「提交时同步 AI 驳回不扣分」一致的语义。列不存在时静默跳过，
      refundableCost 会自动回退查 point_logs。 */
   try {
-    await c.env.DB.prepare('UPDATE subdomains SET apply_cost = ? WHERE id = ?')
-      .bind(isAdmin || aiRejected ? 0 : payable, res.meta?.last_row_id)
+    await c.env.DB.prepare('UPDATE subdomains SET apply_cost = ?, apply_pool = ? WHERE id = ?')
+      .bind(isAdmin || aiRejected ? 0 : payable, pool, res.meta?.last_row_id)
       .run();
   } catch { /* 旧库尚未补齐该列：不影响申请 */ }
 
@@ -490,6 +519,8 @@ const createMine = async (c) => {
     discount: isAdmin || aiRejected ? 0 : dc.discount,
     discountCode: dc.code,
     short,
+    pool,
+    poolLabel: POOL_LABEL[pool],
     points: pointsAfter,
   });
 };

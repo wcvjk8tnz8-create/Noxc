@@ -251,10 +251,13 @@ export function domainCost(
   isAdmin = false,
   root = '',
 ) {
-  if (isAdmin) return { cost: 0, short: false, rootOverride: false };
   const short = String(label || '').length <= Number(shortLen);
   const key = normalizeDomain(root);
   const override = key ? rootCosts[key] : undefined;
+  /* 管理员免消耗，但仍然返回真实的 short 标志：积分池判定只按「是否单字」，
+     与价格、与是否管理员都无关。否则管理员自建单字域名会被误标成 normal 池，
+     /check 的 pool 字段与申请记录的 apply_pool 就跟池口径对不上了。 */
+  if (isAdmin) return { cost: 0, short, rootOverride: override !== undefined };
   if (override !== undefined) return { cost: Number(override), short, rootOverride: true };
   return { cost: short ? Number(shortCost) : Number(domainCost), short, rootOverride: false };
 }

@@ -115,6 +115,9 @@ export function createAppRoutes(buildConfigData: BuildConfig, dispatch?: (c: any
       user: meData ? meData.user : null,
       used: meData ? meData.used : 0,
       domains,
+      /* pointsSnapshot() 同时返回 points / shortPoints / logs / shortLogs：
+         单字积分池与普通积分完全隔离，App 的积分页要分成两段渲染，
+         不能把两池余额相加，也不能让 DC 码抵扣单字域名。 */
       points,
       /* App 其余交互都走这里给出的路径，不在客户端硬编码一整套 API。
          原生端完成登录 / 注册 / 找回密码；改记录 / 后台 / 文档走应用内标签页。 */

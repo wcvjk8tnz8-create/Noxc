@@ -10,7 +10,7 @@ import { unlockApplyButton, applyPauseLock } from '../lib/applyPause';
  * 后缀选择器嵌在同一个输入框里（点右侧按钮展开浮层，行尾标 Free）。
  * 所有 legacy 控制器依赖的 id 都保留在 DOM 中（隐藏步骤只是 display:none）。
  */
-type Summary = { label: string; root: string; fqdn: string; note: string; discountCode: string; pay: string };
+type Summary = { label: string; root: string; fqdn: string; note: string; discountCode: string; pay: string; pool?: string };
 
 export default function RegisterPage() {
   const ref = useRef<HTMLDivElement>(null);
@@ -132,7 +132,9 @@ export default function RegisterPage() {
     const discountCode = ((document.getElementById('discountCode') as HTMLInputElement)?.value || '').trim();
     const costBox = document.getElementById('costBox');
     const pay = costBox?.getAttribute('data-pay') || '';
-    return { label, root, fqdn: label && root ? `${label}.${root}` : '', note, discountCode, pay };
+    // pool 由 legacy 查价写在 costBox 上：单字域名 = short 池，正常域名 = normal 池
+    const pool = costBox?.getAttribute('data-pool') || '';
+    return { label, root, fqdn: label && root ? `${label}.${root}` : '', note, discountCode, pay, pool };
   };
 
   const goConfirm = () => {
@@ -223,7 +225,7 @@ export default function RegisterPage() {
               <input id="discountCode" className="input mono" placeholder="DC-XXXXXX"
                      autoComplete="off" spellCheck={false} style={{textTransform: "uppercase", letterSpacing: ".06em"}} />
               <div className="hint" id="discountTip" data-en="Get one at Rewards Center. It offsets the points cost of this registration; unused codes are not consumed.">
-                在「奖励中心」获得；申请域名时直接抵扣本次积分消耗，用不上的码不会被消耗。
+                在「奖励中心」获得；申请域名时直接抵扣本次积分消耗，用不上的码不会被消耗。单字域名使用独立的单字积分，此码不适用。
               </div>
             </div>
 
@@ -250,7 +252,7 @@ export default function RegisterPage() {
                 <div><span data-en="Discount code">积分优惠码</span><b className="mono">{summary.discountCode}</b></div>
               )}
               {summary.pay && (
-                <div><span data-en="Points to pay">本次实付积分</span><b className="mono">{summary.pay} 分</b></div>
+                <div><span data-en="Points to pay">本次实付积分</span><b className="mono">{summary.pay} 分{summary.pool === 'short' ? '（单字积分）' : '（普通积分）'}</b></div>
               )}
             </div>
             <label className="check reg-confirm">
@@ -315,7 +317,7 @@ export default function RegisterPage() {
           <div className="acc">1. 命名规则</div>
           <div className="acc-body">仅支持小写字母、数字与连字符；不能以连字符开头或结尾；长度 1–63 个字符。<code>www</code>、<code>mail</code>、<code>admin</code> 等为系统保留名称，普通用户不可申请。</div>
           <div className="acc">2. 积分与配额</div>
-          <div className="acc-body">积分按站点当前规则实时计算：确认页会显示本次消耗，签到地显示每日奖励与初始积分。持有数量受配额限制，管理员不限。</div>
+          <div className="acc-body">积分按站点当前规则实时计算：确认页会显示本次消耗，签到地显示每日奖励与初始积分。<b>单字积分与普通积分完全隔离</b>——单字域名只扣单字积分，正常域名只扣普通积分，两套余额、流水、退款互不相通；签到、奖励、兑换码只增加普通积分，单字积分由站长单独发放。持有数量受配额限制，管理员不限。</div>
           <div className="acc-body dim" id="faqPointRules" style={{fontSize: 12, opacity: .75}}>当前规则：普通域名 60 分 · 单字域名 300 分 · 每日签到 +30 分 · 新用户初始 100 分</div>
           <div className="acc">3. 有效期与续期</div>
           <div className="acc-body" id="faqExpiry">有效期与续期规则以站点设置为准。</div>

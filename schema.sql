@@ -56,7 +56,19 @@ CREATE TABLE IF NOT EXISTS user_points (
   updated_at INTEGER NOT NULL
 );
 
--- 积分流水：签到获得，申请/兑换子域名消耗（单字域名更贵）
+-- 单字积分池：与 user_points（正常域名积分）完全隔离，默认 0。
+-- 2026-12-06 站长口径「单字域名注册和正常域名注册的积分是隔离的」：
+-- 两套独立余额 / 独立流水 / 独立退款，互不相通。单字域名只扣这张表。
+-- 只由管理员在后台发放，或按 short_initial_points 给新用户初始额度；
+-- 签到、展示、Star、组合奖励、DC 码、能量兑换一律不进这张表。
+-- 旧库补表 / 补列由 src/lib/pointPools.ts 的 ensurePoolSchema() 幂等完成。
+CREATE TABLE IF NOT EXISTS short_points (
+  user_id    INTEGER PRIMARY KEY,
+  points     INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL
+);
+
+-- 积分流水：签到获得，申请/兑换子域名消耗（单字域名走独立池）
 CREATE TABLE IF NOT EXISTS point_logs (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id    INTEGER NOT NULL,
@@ -64,9 +76,11 @@ CREATE TABLE IF NOT EXISTS point_logs (
   balance    INTEGER NOT NULL,               -- 变动后的余额
   reason     TEXT    NOT NULL,               -- checkin | apply | admin_adjust | ...
   detail     TEXT,
+  pool       TEXT    NOT NULL DEFAULT 'normal',  -- normal | short（积分池隔离）
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_point_logs_user ON point_logs(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_point_logs_pool ON point_logs(user_id, pool, created_at DESC);
 
 -- 每日签到（同一天只能领一次，按站点时区计）
 CREATE TABLE IF NOT EXISTS checkins (
@@ -117,6 +131,7 @@ CREATE TABLE IF NOT EXISTS subdomains (
   reviewed_by   INTEGER,
   -- AI 批量审核（每小时 cron + 新申请触发）：本次扣分、失败计数、并发领取锁
   apply_cost    INTEGER,
+  apply_pool    TEXT NOT NULL DEFAULT 'normal',  -- normal | short，驳回退款按原池退回
   ai_attempts   INTEGER NOT NULL DEFAULT 0,
   ai_last_error TEXT,
   ai_last_try_at INTEGER,
@@ -202,7 +217,10 @@ INSERT OR IGNORE INTO settings(key, value) VALUES ('checkin_points', '30');     
 INSERT OR IGNORE INTO settings(key, value) VALUES ('domain_cost', '60');        -- 申请一个子域名消耗
 INSERT OR IGNORE INTO settings(key, value) VALUES ('short_domain_cost', '300'); -- 单字域名消耗
 INSERT OR IGNORE INTO settings(key, value) VALUES ('short_domain_len', '1');    -- 长度 <= 该值视为单字域名
-INSERT OR IGNORE INTO settings(key, value) VALUES ('initial_points', '100');    -- 新用户初始积分
+INSERT OR IGNORE INTO settings(key, value) VALUES ('initial_points', '100');    -- 新用户初始积分（normal 池）
+-- 单字积分池与正常积分完全隔离：新用户单字池初始额度默认 0（不可自助注册单字域名，
+-- 由管理员单独发放）。站长可改大于 0 的值给所有新用户一个初始单字额度。
+INSERT OR IGNORE INTO settings(key, value) VALUES ('short_initial_points', '0');
 -- 紧急止血（2026-12-05）：部署后立刻关闭「积分 → 能量」转出，防止能量被刷走。
 -- 不删 nl_pay_out_enabled 原值；站长在后台重新勾「启用转出」会把它写成 '0'，
 -- INSERT OR IGNORE 之后不会再覆盖，不会反复关掉。

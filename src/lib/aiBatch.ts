@@ -19,7 +19,7 @@
 
 import { aiReviewDetailed, loadAiConfig, rootInAiList } from './aiReview.js';
 import { computeExpiry, expiryRules } from './expiry.js';
-import { addPoints } from './points.js';
+import { normalizePool, refundToPool, POOL_LABEL, ensurePoolSchema } from './pointPools.js';
 import { notify } from './notify.js';
 
 /** 单次最多处理多少条，避免 cron 一次跑太久 / 打爆网关 */
@@ -74,6 +74,7 @@ export async function ensureAiColumns(env: any): Promise<void> {
     };
     // 本次申请扣除的积分：AI 事后驳回时据此退还
     await add('apply_cost', 'INTEGER');
+    await add('apply_pool', "TEXT NOT NULL DEFAULT 'normal'");
     await add('ai_attempts', 'INTEGER NOT NULL DEFAULT 0');
     await add('ai_last_error', 'TEXT');
     await add('ai_last_try_at', 'INTEGER');
@@ -98,12 +99,15 @@ async function systemAudit(env: any, userId: number | null, action: string, targ
 async function refundableCost(env: any, row: any): Promise<number> {
   const n = Number(row?.apply_cost);
   if (Number.isFinite(n) && n > 0) return Math.trunc(n);
+  await ensurePoolSchema(env.DB);
+  const pool = normalizePool(row?.apply_pool);
   try {
     const log = await env.DB.prepare(
-      `SELECT delta FROM point_logs WHERE user_id = ? AND reason = 'apply' AND detail LIKE ?
+      `SELECT delta FROM point_logs WHERE user_id = ? AND reason = 'apply'
+         AND pool = ? AND detail LIKE ?
        ORDER BY id DESC LIMIT 1`
     )
-      .bind(row.user_id, String(row.fqdn) + '%')
+      .bind(row.user_id, pool, String(row.fqdn) + '%')
       .first();
     const d = Number(log?.delta);
     if (Number.isFinite(d) && d < 0) return -d;
@@ -153,8 +157,10 @@ async function rejectRow(env: any, row: any, reason: string): Promise<boolean> {
   if (!(res?.meta?.changes > 0)) return false;
 
   const cost = await refundableCost(env, row);
+  const pool = normalizePool(row?.apply_pool);
   if (cost > 0) {
-    await addPoints(env.DB, row.user_id, cost, 'refund', `${row.fqdn} · AI 审核驳回自动退还积分`);
+    await refundToPool(env.DB, row.user_id, pool, cost,
+      `${row.fqdn} · AI 审核驳回自动退还${POOL_LABEL[pool]}`);
   }
   // 退还积分记在积分流水里，通知正文沿用后台「驳回」的既有句式
   await notify(
@@ -163,7 +169,7 @@ async function rejectRow(env: any, row: any, reason: string): Promise<boolean> {
     '/dashboard.html'
   );
   await systemAudit(env, row.user_id, 'subdomain.ai-rejected', row.fqdn,
-    `AI 自动审核驳回 · ${why}${cost > 0 ? ` · 退还 ${cost} 积分` : ''}`);
+    `AI 自动审核驳回 · ${why}${cost > 0 ? ` · 退还 ${cost} ${POOL_LABEL[pool]}` : ''}`);
   return true;
 }
 
@@ -234,7 +240,7 @@ export async function runAiReviewBatch(
     if (opts.reset) await resetAttempts(env);
 
     const { results } = await env.DB.prepare(
-      `SELECT id, fqdn, label, note, user_id, perpetual, apply_cost, ai_attempts, ai_claim_at
+      `SELECT id, fqdn, label, note, user_id, perpetual, apply_cost, apply_pool, ai_attempts, ai_claim_at
        FROM subdomains WHERE status = 'pending' ORDER BY id ASC LIMIT ${SCAN_LIMIT}`
     ).all();
     const all = results || [];

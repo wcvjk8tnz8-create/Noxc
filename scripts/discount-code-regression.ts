@@ -342,9 +342,13 @@ async function main() {
     '券不可用 / 用量耗尽有明确错误标志供前端提示');
   check(/Math\.min\(base\.payable, value\)/.test(lib),
     '只抵本次应付部分，不找零、不凭空增发积分');
-  check(/id="discountCode"/.test(regPage) && /discountCode: dcValue\(\)/.test(reg)
+  check(/id="discountCode"/.test(regPage)
+    && /discountCode: lastPool === 'short' \? '' : dcValue\(\)/.test(reg)
     && /discountCode=' \+ encodeURIComponent/.test(reg),
-    '注册页有输入框、查价带码、提交带码');
+    '注册页有输入框、查价带码、正常域名提交带码；单字域名走独立积分池不带码');
+  check(/lastPool = r\.pool \|\| ''/.test(reg)
+    && /积分优惠码只适用于普通积分/.test(reg),
+    '单字域名在查价处明确提示 DC 码不适用（积分池隔离）');
   check(/data-pay/.test(reg) && /本次实付/.test(regPage),
     '确认页能看到实付积分');
   check(/value = ''/.test(reg) && /券是消耗品/.test(reg),

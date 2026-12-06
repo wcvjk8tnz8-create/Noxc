@@ -85,7 +85,7 @@ export default function RewardsPage() {
           <div className="hint" style={{margin: "-4px 0 12px"}}
                data-en="One code per coupon, usable once per account, with a total use limit (default 10000). DC codes offset points when registering a domain; they can also be redeemed here for points balance.">
             一张券 = 一个码，所有人都能领，<b>每个账号限用 1 次</b>，券本身有总使用量（默认 10000）。
-            <b>DC 码</b>主要用于<b>注册域名时抵扣积分</b>，也可在本页直接兑换成等额积分余额。
+            <b>DC 码</b>主要用于<b>注册正常域名时抵扣普通积分</b>，也可在本页直接兑换成等额普通积分余额；<b>单字域名使用独立的单字积分，DC 码不适用</b>。
           </div>
           <div className="grid2">
             <div>

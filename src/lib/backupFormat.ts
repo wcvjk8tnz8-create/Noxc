@@ -24,7 +24,7 @@ export const SUBDOMAINS_COLS = [
   'id', 'fqdn', 'label', 'root_domain', 'user_id', 'owner_email', 'status',
   'reason', 'note', 'expires_at', 'renewed_at', 'perpetual',
   'created_at', 'updated_at', 'reviewed_at', 'reviewed_by',
-  'apply_cost', 'ai_attempts', 'showcase', 'showcase_title',
+  'apply_cost', 'apply_pool', 'ai_attempts', 'showcase', 'showcase_title',
   'showcase_desc', 'showcase_emoji',
 ] as const;
 

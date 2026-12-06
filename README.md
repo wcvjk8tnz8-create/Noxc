@@ -2756,3 +2756,62 @@ computed `background-color` 非透明、`backdrop-filter` 含 blur、文字与�
 验证：实拍 96 项全绿（亮/暗/手机/暂停四态；footer 文字高频 3.62–4.91 > 2、
 亮度差 0.87–0.88 > 0.34；云整屏占比仍 41%–76%、上下半屏都 >10%）、
 专项回归 80 项、全量 36 套 0 失败、形态层零颜色字面量。
+
+#### Z.24 · 单字域名积分与正常域名积分**完全隔离**（2026-12-06）
+
+站长口径：「单字域名注册和正常域名注册的积分是隔离的」。澄清问题被跳过，
+按**最强、最不容易跑偏**的一层落地：两套独立余额，不是只分开记账。
+
+**为什么选「管理员单独发放、默认 0」**：站长之前被「积分→能量」刷过一次，
+任何把签到 / 展示 / Star / 组合奖励按比例自动划进新池的逻辑，都会凭空把
+每一笔奖励变成单字域名的购买力。默认 0 = 普通用户默认不能自助注册单字域名，
+直到站长在后台给指定账号发放；也不动任何既有奖励口径。
+
+**实现**
+
+| | 普通积分（normal） | 单字积分（short） |
+|---|---|---|
+| 余额表 | 既有 `user_points` | 新表 `short_points` |
+| 用在哪 | 正常域名注册 | 单字域名注册（`label.length <= short_domain_len`） |
+| 默认初始 | `initial_points` = 100 | `short_initial_points` = **0** |
+| 来源 | 签到 / 展示 / Star / 组合 / DC 码 / 能量兑换 / 后台发放 | **仅后台单独发放** |
+| 流水 | `point_logs.pool='normal'` | `point_logs.pool='short'` |
+| 驳回退款 | 退 normal | 退 short（`subdomains.apply_pool`） |
+
+- `src/lib/pointPools.ts`：池判定 `poolForShort(short)`、独立读写 `addPoolPoints`、
+  幂等迁移 `ensurePoolSchema()`（isolate 内 Set，PRAGMA + ALTER 只跑一次），
+  管理员两个池都 ♾️、不写余额。
+- `domainCost()` 对管理员也返回真实 `short` 标志（只是 `cost=0`），否则
+  `/check` 的 pool 与申请记录的 `apply_pool` 会跟池口径对不上。
+- **池判定只按「是否单字」**：`root_point_costs` 按根域名覆盖只改价格，
+  不改池；`a.noxc.uk` 即使某后缀 0 分仍归 short 池（0 分不产生扣减）。
+- **DC 码只属于 normal 池**：单字域名填了 DC 码被明确 400 拦下
+  （「单字域名使用独立的单字积分，积分优惠码（DC）不适用」），券不消耗；
+  前端查价也直接提示，提交时不带码。两池绝不串味。
+- **驳回退款按原池**：`aiBatch.ts` 读 `apply_pool` 走 `refundToPool()`，
+  老记录缺列一律按 normal 兜底（与历史流水一致）。
+- **备份**：子域名 CSV 新增 `apply_pool` 列（导出 / 导入 / 21 个占位符同步），
+  保证恢复后退款不串池。**已知限制**：用户 CSV 不含 `short_points` 余额，
+  恢复后需重新发放单字积分 —— 不假装备份是完整的。
+- 后台「用户列表」新增「单字积分」列，「积分」弹窗新增**积分池下拉**
+  （`POST /api/admin/users/{id}/points` 支持 `pool`）；站点设置新增
+  「新用户单字初始积分」。`/api/points/me` 返回 `shortPoints` /
+  `shortPointsLabel` / `shortLogs`，控制台 / 签到地 / 注册页 / 确认页 /
+  奖励中心全部按双池显示与提示。
+- 中英文档新增 `/docs/points.html`、`/docs/en/points.html` 与侧栏入口。
+
+**验证**：新增 `scripts/point-pool-regression.ts`，用 node:sqlite 真跑
+`schema.sql` + Hono 的 `/api/subdomains/check`、`/api/subdomains`、
+`/api/points/me`、`/api/admin/users/{id}/points`：
+
+- 普通池 100 / 单字池 0 → 单字域名 402「单字积分不足」，两池余额都不动
+- 后台只发单字池 400 → 单字域名注册成功，只从单字池扣 300，
+  **normal 池全程零流水**（证明是真隔离，不是分开记账）
+- 反向：普通池 0 / 单字池 500，单字域名可注册，正常域名仍 402
+- DC 码单字 400 且券 `used_count=0`；同一张券在正常域名照常抵扣
+- 驳回退款退回 short 池；管理员两池 ♾️；签到只进 normal 池，
+  攒 30 普通积分也注册不了单字域名
+- 迁移连跑两次幂等；`rootOverride` 只改价不改池
+
+专项 45 项、健康巡检 1114、DC 51、能量 307、全量 37 套回归 0 失败。
+CI 在 Node 24 段新增「单字积分池隔离回归」。
