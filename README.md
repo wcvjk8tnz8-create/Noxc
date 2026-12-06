@@ -2441,46 +2441,6 @@ App 专用接口 `/api/app/v1/*` 与浏览器授权登录保留兼容，不删�
   `/data/workspace/_preview/`；改色后要重跑，否则对比图仍是旧黑白灰。
 
 
-### Z.20 · D1 读取额度耗尽：临时暂停访问至 08:00（2026-12-05）
-
-**这是一次性闸门，不是永久停站。** 触发原因：Cloudflare D1 免费套餐的每日
-`rows read` 额度在 2026-12-05 晚用尽，继续放行只会让所有页面与接口持续报错。
-
-**为什么是 08:00**：D1 每日额度按 UTC 日重置，`UTC 00:00 = 北京时间 08:00`。
-截止时间硬编码为 `2026-12-06T00:00:00Z`（`MAINTENANCE_UNTIL_MS = 1796515200000`），
-到点额度重置、站点自动恢复。
-
-**真的会自动解除，不可能遗留**：
-- 判定只有 `Date.now() < MAINTENANCE_UNTIL_MS`，不写库、不写 KV、不依赖
-  定时任务或缓存失效。Worker 每次请求现算，08:00 起直接 `next()`。
-- 维护页带 `Cache-Control: no-store` 与 `Retry-After`，不会在浏览器里留旧页；
-  倒计时到 0 自动刷新，此时服务端已放行。
-- 响应头 `X-Noxc-Maintenance` 带截止时间，排查时一眼能看出是不是闸门。
-- 即使 08:00 之后**一个人都没来对话、什么都没删**，也只是多一次零开销的
-  时间比较，不会拦任何人。
-
-**零 D1 保证**：闸门是 `src/index.ts` 的**第一个** `app.use`，在 `bootstrap` /
-`/api/config` / 任何路由之前短路；暂停期内页面、接口、SPA 回落、文档站全部
-拦住，只有 ASSETS 直出的静态资源（本来就不打 D1）放行。整点 cron 的 AI
-批处理也在 `scheduled()` 里跳过 —— 否则它会查待审域名，等于继续打 D1。
-维护页完全自包含：内联 CSS + 内联倒计时 JS，不加载 SPA、不 fetch、不引外部资源。
-
-**铲除清单（2026-12-06 早上第一次对话时，第一件事就做，先于其它任何改动）**：
-1. `src/index.ts`：删 `maintenanceGate` 的 import、删 `app.use('*', maintenanceGate)`、
-   删 `scheduled()` 里的 `if (maintenanceActive()) return;`
-2. 删 `src/middleware/maintenance.ts`
-3. `.github/workflows/deploy.yml`：删「临时暂停访问闸门回归」步骤
-   （步骤带文件存在判断，漏删也不会让 CI 挂）
-4. 删 `scripts/maintenance-gate-regression.ts` 与本 Z.20
-
-**常见错误**：
-- 把截止时间写成相对时间（「10 小时后」）→ 每次部署都重新计时，会一直停。
-- 把闸门挂到 `bootstrap` 之后 → 暂停期仍在读配置，额度继续烧。
-- 维护页引 SPA 的 JS 或打 `/api/config` → 页面自己就把 D1 打爆了。
-- 靠定时任务或人工改数据库来「解除」→ 任务失败 / 忘了改就是永久停站。
-- 早上只删页面文案、不删挂载行 → 看起来恢复了，接口仍被 503。
-
-
 ### Z.21 · Noxc Store 独立页（排版 1:1 对齐 store.9v4.com）
 
 **定位**：`public/store.html`，自包含单文件独立商店页，不替换首页、不动
@@ -2509,19 +2469,20 @@ Material 3 蓝黑主题、不改 Worker 代码。
 逐字保留以对齐排版，未擅自改成站点真实能力；上线前需要决定是标注
 「Coming soon」还是换成实际服务。
 
-**零请求铁律**（2026-12-05 D1 每日读取额度耗尽、站点暂停至 08:00 期间尤其重要）：
+**零请求铁律**（2026-12-05 D1 每日读取额度耗尽期间定下，闸门已铲除仍保留）：
 不加载 SPA、不 `fetch` 任何 `/api/*`、不查 D1、不写 Cookie / localStorage、
 不读写登录凭据；连 Google Fonts 都不加载，字体直接用系统字体栈（零外部资源）。
 Find your domain 只在浏览器本机组装域名，`Check` 如实说明「本页不查册，
 去注册页查可用性」，不冒充即时资料。
 
-**上线清单（2026-12-06 早上，铲除 Z.20 暂停闸门之后一起做）**：
-1. 先按 Z.20 完整铲除暂停访问闸门（**第一件事**）
-2. 确认 Free VPS / Virtual hosting / Wallet 的处理（标注或替换）
-3. Worker 加 `/store` 直达路由 → 内部取 `/store.html`；或直接用 `/store.html`
-4. 首页 / 导航加「Store」入口（可选）
-5. 连同 `scripts/store-page-regression.ts` 与 CI 步骤一起推送
-6. 强清一次缓存验证明暗与 390 / 320px 实拍
+**上线状态（2026-12-06 09:54 CST）**：
+1. ✅ Z.20 暂停访问闸门已完整铲除（index.ts 挂载 / import / cron 判断、
+   `src/middleware/maintenance.ts`、CI 步骤、回归脚本、README Z.20 全删）
+2. ✅ `public/store.html` 由 Vite `publicDir` 复制到 `dist/client`，
+   **`/store.html` 直接可访问**，无需改 Worker；需要 `/store` 别名再加一行路由
+3. ⬜ 确认 `Free VPS` / `Virtual hosting` / `Wallet` 是标注「Coming soon」还是换成实际服务
+4. ⬜ 首页 / 导航加「Store」入口（可选）
+5. ⬜ 强清一次缓存验证明暗与 390 / 320px 实拍
 
 **常见错误**：
 - 把 `$()`（只接 id）当 `querySelector` 用 → 上一版 DNS 速查踩过，回归有防回流断言。
