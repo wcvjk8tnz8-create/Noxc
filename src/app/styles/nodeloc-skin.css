@@ -1584,3 +1584,94 @@ html body.page-store .st-code {
   overflow-x: auto !important;
   white-space: nowrap !important;
 }
+
+/* ══════════════════════════════════════════════════════════════════════
+   11.6 iPad / 中等宽度适配（641–1180px）
+   ──────────────────────────────────────────────────────────────────────
+   旧版只有 900 / 640 / 380 三个断点，中间 641–1180 完全冇處理：
+   顶栏把 6 个导航 + 登录 + 注册 + 暂停动效 + EN/ZH 全塞同一行，
+   iPad 横屏（1024 / 1180）右侧「暂停动效」「EN/ZH」直接被裁出视口，
+   iPad 竖屏（768 / 820）连导航整条都溢出。HTML 顶栏已拆成
+   品牌 / 导航 / .st-head-actions 三块，呢度喺 ≤1180 让导航整行下沉。
+   ══════════════════════════════════════════════════════════════════════ */
+html body.page-store .st-head-actions {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: flex-end !important;
+  gap: 10px !important;
+  min-width: 0 !important;
+}
+
+/* 站点公告条：旧 margin-left:28px + width:100% 令右邊超出視口 28px，
+   改成置中膠囊，長文字照樣 wrap，唔會再被裁。 */
+html body.page-store .site-announcement {
+  width: min(1180px, calc(100% - 2 * clamp(18px, 4vw, 40px))) !important;
+  max-width: calc(100% - 36px) !important;
+  margin: 10px auto 0 !important;
+  border-radius: 999px !important;
+  padding: 10px 20px !important;
+}
+
+/* 真正收掉點陣壁紙：歷史規則 html body.page-home.page-reverie.has-cloud #bg
+   有 3 個 class，舊嘅 `body.page-store #bg` 唔夠特異性，一直冇生效。 */
+html body.page-home.page-reverie.has-cloud.page-store #bg,
+html[data-theme="dark"] body.page-home.page-reverie.has-cloud.page-store #bg {
+  display: none !important;
+}
+html body.page-store,
+html body.page-store .st-page { background-image: none !important; }
+
+@media (max-width: 1180px) {
+  /* 顶栏两行：第一行 品牌 + 动作组，第二行 六项导航 */
+  html body.page-store .rv-head-in {
+    height: auto !important;
+    min-height: 64px !important;
+    flex-wrap: wrap !important;
+    row-gap: 10px !important;
+    padding-block: 12px !important;
+  }
+  html body.page-store .rv-nav {
+    order: 3 !important;
+    width: 100% !important;
+    flex-wrap: wrap !important;
+    gap: 12px clamp(14px, 2.2vw, 24px) !important;
+    font-size: .88rem !important;
+    justify-content: flex-start !important;
+  }
+  html body.page-store .st-head-actions { margin-left: auto !important; }
+
+  /* Hero 喺 iPad 横屏仍可雙欄，但要收窄間距同標題，唔好頂到右卡 */
+  html body.page-store .yn-hero-grid { gap: clamp(22px, 3.5vw, 44px) !important; }
+  html body.page-store .rv-title { font-size: clamp(2.3rem, 5.2vw, 3.9rem) !important; }
+  html body.page-store .st-grid { gap: 14px !important; }
+  html body.page-store .st-card { padding: 20px !important; min-height: 196px !important; }
+  html body.page-store .st-facts { margin-bottom: clamp(36px, 6vw, 60px) !important; }
+}
+
+@media (max-width: 640px) {
+  /* 手机：动作组独占一行靠右，导航第三行，唔会同品牌抢位 */
+  html body.page-store .st-head-actions {
+    order: 2 !important;
+    width: 100% !important;
+    flex-wrap: wrap !important;
+    gap: 8px !important;
+    justify-content: flex-end !important;
+  }
+  html body.page-store .rv-nav { order: 3 !important; }
+}
+@media (max-width: 380px) {
+  /* 极窄屏已经有手机注册药丸，收起重复的「登录」文字按钮 */
+  html body.page-store .st-login { display: none !important; }
+}
+
+/* ── 11.7 iPad 細節收口：同行卡片等高 + 竖屏 footer 唔好四欄擠成紙條 ── */
+html body.page-store .st-grid { align-items: stretch !important; }
+html body.page-store .st-card { height: 100% !important; }
+@media (max-width: 900px) {
+  html body.page-store .rv-foot-in {
+    grid-template-columns: repeat(2, 1fr) !important;
+    gap: 26px 32px !important;
+  }
+  html body.page-store .rv-fcol.st-foot-brand { grid-column: 1 / -1 !important; }
+  html body.page-store .rv-fcol > a { font-size: .9rem !important; }
+}

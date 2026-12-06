@@ -240,6 +240,24 @@ const style = (html.match(/<style>([\s\S]*?)<\/style>/) || ['', ''])[1];
     '落地頁三級響應式斷點');
   check(/page-store/.test(read('src/app/main.tsx')) === false,
     'main.tsx 五層樣式入口順序唔改（皮膚放喺形態層末尾）');
+
+  /* iPad 適配防回流：641–1180 呢段舊版完全冇斷點，頂欄右側被裁 */
+  check(home.includes('st-head-actions'),
+    '頂欄拆成品牌 / 導覽 / 動作組三塊（動作組唔再塞喺 <nav> 入面）');
+  const ipad = skin.slice(skin.indexOf('11.6 iPad'));
+  check(ipad.length > 1200, '形態層有 iPad 適配段');
+  check(/@media \(max-width: 1180px\)/.test(ipad), '新增 1180px 中寬度斷點');
+  check(/html body\.page-store \.rv-head-in \{[\s\S]{0,300}flex-wrap: wrap/.test(ipad)
+    && /html body\.page-store \.rv-nav \{[\s\S]{0,220}order: 3/.test(ipad),
+    '≤1180 頂欄折行：導覽整行下沉、動作組留喺第一行');
+  check(/min\(1180px, calc\(100% - 2 \* clamp/.test(ipad),
+    '公告條改成置中限寬膠囊（唔再 margin-left:28px 越界）');
+  check(/page-home\.page-reverie\.has-cloud\.page-store #bg/.test(ipad),
+    '用高特異性真正收掉點陣壁紙');
+  check(/align-items: stretch/.test(skin.slice(skin.indexOf('11.7 iPad'))),
+    '同行產品卡等高');
+  check(/@media \(max-width: 900px\)[\s\S]{0,400}grid-template-columns: repeat\(2, 1fr\)/.test(skin.slice(skin.indexOf('11.7 iPad'))),
+    'iPad 竪屏 footer 改兩欄');
 }
 
 /* ─── I. CI / 文檔 ─── */

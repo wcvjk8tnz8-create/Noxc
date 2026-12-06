@@ -137,23 +137,27 @@ export default function HomePage() {
             <a href="#how">How it works</a>
             <a href="/whois.html">Health</a>
             <a href="/docs/">Help</a>
+          </nav>
+          {/* 动作组独立成一块：iPad / 窄屏时导航整行下沉，右侧按钮仍留在第一行，
+              不会被 6 个链接挤出视口（旧版全部塞进 <nav> 导致 EN/ZH 被裁）。 */}
+          <div className="st-head-actions">
             {authed
               ? <a className="rv-pill line sm rv-login st-login" href="/dashboard">→ 去往控制台</a>
               : <a className="rv-pill line sm rv-login st-login" href="/login">登录</a>}
             <a className="rv-pill ink sm zx-nav-cta" href="/register">立即注册 <Ico name="arrowUp" size={14} /></a>
-          </nav>
-          {authed
-            ? <a className="rv-pill ink sm rv-mobile-cta zx-nav-cta" href="/dashboard">→ 控制台</a>
-            : <a className="rv-pill ink sm rv-mobile-cta zx-nav-cta" href="/register">注册 <Ico name="arrowUp" size={14} /></a>}
-          <button type="button" className="yn-motion yn-motion-float" id="ynMotion" aria-pressed="false" data-en="Pause motion">暂停动效</button>
-          {/* 顶栏内的语言切换：替代 runtime 注入的浮动 .lang-switch（store 顶栏不挂浮岛） */}
-          <button type="button" className="st-lang" id="stLang" aria-label="Switch language" onClick={() => {
-            try {
-              const cur = localStorage.getItem('terradata_lang') === 'en' ? 'en' : 'zh';
-              localStorage.setItem('terradata_lang', cur === 'en' ? 'zh' : 'en');
-              location.reload();
-            } catch { /* 忽略 */ }
-          }}>EN / ZH</button>
+            {authed
+              ? <a className="rv-pill ink sm rv-mobile-cta zx-nav-cta" href="/dashboard">→ 控制台</a>
+              : <a className="rv-pill ink sm rv-mobile-cta zx-nav-cta" href="/register">注册 <Ico name="arrowUp" size={14} /></a>}
+            <button type="button" className="yn-motion yn-motion-float" id="ynMotion" aria-pressed="false" data-en="Pause motion">暂停动效</button>
+            {/* 顶栏内的语言切换：替代 runtime 注入的浮动 .lang-switch（store 顶栏不挂浮岛） */}
+            <button type="button" className="st-lang" id="stLang" aria-label="Switch language" onClick={() => {
+              try {
+                const cur = localStorage.getItem('terradata_lang') === 'en' ? 'en' : 'zh';
+                localStorage.setItem('terradata_lang', cur === 'en' ? 'zh' : 'en');
+                location.reload();
+              } catch { /* 忽略 */ }
+            }}>EN / ZH</button>
+          </div>
         </div>
       </header>
 
