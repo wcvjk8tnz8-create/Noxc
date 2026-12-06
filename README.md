@@ -2469,6 +2469,10 @@ Material 3 蓝黑主题、不改 Worker 代码。
 逐字保留以对齐排版，未擅自改成站点真实能力；上线前需要决定是标注
 「Coming soon」还是换成实际服务。
 
+**`.html` 入库例外**：仓库基线是「不跟踪任何 `.html`」（Vite 生成 `index.html`）。
+`public/store.html` 是唯一白名单例外，已在 `scripts/health-check.ts` 的
+`HTML_WHITELIST` 明确登记并锁进回归；不要把它改成构建产物，也不要再加第二个 `.html`。
+
 **零请求铁律**（2026-12-05 D1 每日读取额度耗尽期间定下，闸门已铲除仍保留）：
 不加载 SPA、不 `fetch` 任何 `/api/*`、不查 D1、不写 Cookie / localStorage、
 不读写登录凭据；连 Google Fonts 都不加载，字体直接用系统字体栈（零外部资源）。

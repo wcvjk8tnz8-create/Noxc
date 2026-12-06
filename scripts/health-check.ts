@@ -406,7 +406,15 @@ try {
   const { execFileSync } = await import('node:child_process');
   const tracked = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' });
   const lines = tracked.split('\n').filter(Boolean);
-  check(!lines.some((f) => f.endsWith('.html')), '仓库不跟踪任何 .html');
+  /* SPA 由 Vite 生成 index.html，唔入庫；唯一例外係 Z.21 嘅獨立頁
+     public/store.html —— 佢係自包含靜態頁，刻意入庫，唔係構建產物。 */
+  const HTML_WHITELIST = new Set(['public/store.html']);
+  const trackedHtml = lines.filter((f) => f.endsWith('.html'));
+  check(trackedHtml.every((f) => HTML_WHITELIST.has(f)),
+    '仓库只跟踪白名单内的 .html（独立页 public/store.html；构建产物 index.html 不入库）');
+  check(trackedHtml.includes('public/store.html')
+    && fs.existsSync(path.join(root, 'public/store.html')),
+    '独立页 public/store.html 已入库（唯一允许的 .html）');
   check(!lines.some((f) => /\.(m?js|cjs)$/.test(f)), '仓库不跟踪任何 .js/.mjs/.cjs');
   check(!lines.some((f) => f.startsWith('root-pages/')), 'root-pages/ 已移除');
 } catch {

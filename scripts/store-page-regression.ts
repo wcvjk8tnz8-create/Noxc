@@ -169,7 +169,16 @@ const style = (html.match(/<style>([\s\S]*?)<\/style>/) || ['', ''])[1];
   check(/replace\(\/\[\^a-z0-9-\]\/g/.test(script), '前綴清洗（唔准非法字元）');
 }
 
-/* ─── H. CI / 文檔 ─── */
+/* ─── H. .html 入庫例外（防回流） ─── */
+{
+  const hc = read('scripts/health-check.ts');
+  check(/HTML_WHITELIST/.test(hc) && hc.includes("'public/store.html'"),
+    '健康巡檢已將 public/store.html 設為唯一 .html 入庫白名單');
+  check(/構建產物 index.html 不入庫|构建产物 index.html 不入库/.test(hc),
+    '白名單註明 index.html 仍係構建產物、唔入庫');
+}
+
+/* ─── I. CI / 文檔 ─── */
 {
   const yml = read('.github/workflows/deploy.yml');
   check(/store-page-regression\.ts/.test(yml), '專項回歸掛進 CI');
