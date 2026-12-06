@@ -178,6 +178,70 @@ const style = (html.match(/<style>([\s\S]*?)<\/style>/) || ['', ''])[1];
     '白名單註明 index.html 仍係構建產物、唔入庫');
 }
 
+
+/* ─── J. 真正的落地页（Home.tsx）已改成 store 排版 ───
+   使用者澄清「我要 store.9v4.com 那種排版」係指**我哋嘅落地頁本身**，
+   唔係另開一個 /store.html。呢段鎖住主交付，防止日後改返去 Reverie 骨架。 */
+{
+  const home = read('src/app/pages/Home.tsx');
+  const skin = read('src/app/styles/nodeloc-skin.css');
+  const storeSkin = skin.slice(skin.indexOf('11. Store 落地页皮肤'));
+
+  for (const c of ['st-nav','st-nav-links','st-hero-grid','st-hero-copy','st-finder',
+                   'st-facts','st-section','st-grid','st-card','st-cta','st-foot-grid','st-foot-col']) {
+    check(home.includes(c), `落地頁含 store 排版類名 ${c}`);
+  }
+  check((home.match(/className="card st-card"/g) || []).length === 6,
+    'Everything after the dot 係 3×2 共 6 張卡');
+  check((home.match(/className="rv-fcol st-foot-col"/g) || []).length === 3,
+    'footer 品牌 + 三欄 = 四欄');
+  check(/page-home page-reverie has-cloud page-store/.test(home),
+    'body 保留舊 class 並加 page-store 皮膚開關（歷史樣式層唔改）');
+  check(/Everything after the dot/.test(home) && /Find your domain/.test(home)
+    && /Ready to explore\?/.test(home) && /Free domain first\./.test(home),
+    'store 四個標誌性區塊文案都喺落地頁');
+  for (const n of ['>Home<','>Domains<','>Products<','>Health<','>How it works<','>Help<']) {
+    check(home.includes(n), `頂欄導覽 ${n.slice(1,-1)}`);
+  }
+  const homeCode = home.replace(/\/\*[\s\S]*?\*\//g, '');
+  check(!/Free VPS|Virtual hosting|Wallet|add it to your cart/i.test(homeCode),
+    '落地頁無寫本站冇嘅服務（VPS / 虛擬主機 / Wallet / 購物車；註釋說明除外）');
+
+  /* 舊契約一個唔少：查詢 / 後綴 / 統計 / 記錄類型 / 品牌 / 備案 / i18n */
+  for (const id of ['searchForm','qName','qRoot','results','suffixGrid','rtTags','rtMore',
+                    'apiHost','yr','toast','factValidDays','ynSampleRoot','ynMotion','statDomainsToggle']) {
+    check(new RegExp(`id="${id}"`).test(home), `落地頁保留 legacy id #${id}`);
+  }
+  for (const k of ['rv-head','rv-hero','rv-ask','rv-sec','rv-quote','rv-cta','rv-foot',
+                   'yn-hero-grid','yn-hero-panel','yn-panel','yn-sample','yn-rule',
+                   'yn-panel-label','yn-try','yn-motion-float','yn-step']) {
+    check(home.includes(k), `落地頁保留舊結構 ${k}`);
+  }
+  check((home.match(/className="zx-fact"/g) || []).length === 4, '四張特性條仍喺');
+  check((home.match(/className="yn-step"/g) || []).length === 3, 'How it works 三步仍喺');
+  check(/data-logo-img/.test(home) && /data-site-name/.test(home)
+    && /data-icp-slot/.test(home) && /data-contact-slot/.test(home), '品牌 / 備案插槽仍喺');
+  check(/data-en="Your own subdomain\."/.test(home) && /data-en="SUFFIX"/.test(home),
+    'i18n data-en 機制仍喺');
+
+  /* 皮膚層：唔定義色值、只做形態，並清掉兩處全局浮島 */
+  check(storeSkin.length > 3000, '形態層有落地頁皮膚段');
+  check(!/#[0-9a-fA-F]{3,8}\b/.test(storeSkin),
+    '皮膚段零十六進色值（全部沿用 --zx-* 令牌，明暗自動跟隨）');
+  check((storeSkin.match(/var\(--zx-/g) || []).length > 60, '皮膚段大量複用 M3 令牌');
+  check(/body\.page-store \.lang-switch \{ display: none/.test(storeSkin)
+    && /body\.page-store footer\.site-foot \{ display: none/.test(storeSkin),
+    '隱藏 runtime 注入嘅浮動語言滑塊與多餘全局頁腳');
+  check(/grid-template-columns: 1\.05fr \.95fr/.test(storeSkin)
+    && /grid-template-columns: repeat\(3, 1fr\)/.test(storeSkin)
+    && /grid-template-columns: 1\.6fr repeat\(3, 1fr\)/.test(storeSkin),
+    '雙欄 Hero / 3 欄卡陣 / 四欄 footer');
+  check(/@media \(max-width: 900px\)|@media \(max-width: 640px\)|@media \(max-width: 380px\)/.test(storeSkin),
+    '落地頁三級響應式斷點');
+  check(/page-store/.test(read('src/app/main.tsx')) === false,
+    'main.tsx 五層樣式入口順序唔改（皮膚放喺形態層末尾）');
+}
+
 /* ─── I. CI / 文檔 ─── */
 {
   const yml = read('.github/workflows/deploy.yml');
@@ -190,5 +254,5 @@ const style = (html.match(/<style>([\s\S]*?)<\/style>/) || ['', ''])[1];
 
 for (const m of ok) console.log('  ✓ ' + m);
 for (const m of bad) console.error('  ✗ ' + m);
-console.log(`Store 獨立頁回歸（store.9v4.com 排版）：${ok.length} 通過，${bad.length} 失敗`);
+console.log(`Store 排版回歸（獨立頁 + 落地頁）：${ok.length} 通過，${bad.length} 失敗`);
 if (bad.length) process.exit(1);

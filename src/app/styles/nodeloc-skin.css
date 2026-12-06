@@ -1128,3 +1128,459 @@ html body .topbar .btn.ghost.icon {
   min-width: 40px !important;
   min-height: 40px !important;
 }
+
+/* ══════════════════════════════════════════════════════════════════════
+   11. Store 落地页皮肤（排版对齐 store.9v4.com）
+   ──────────────────────────────────────────────────────────────────────
+   只做形态 / 布局，**不改颜色**：全部沿用 design-system.css 的 --zx-* 令牌，
+   浅色蓝 + 浅蓝、深色蓝 + 黑自动跟随。所有规则以 `html body.page-store`
+   前缀 + !important 覆盖历史层，旧样式文件与五层加载顺序完全不动。
+
+   结构：顶栏 → 左文案右 Find your domain 双栏 Hero → 四张特性条 →
+   Everything after the dot 3×2 卡 → Ready to explore? CTA → 四栏 footer。
+   ══════════════════════════════════════════════════════════════════════ */
+html body.page-store {
+  background: var(--zx-paper) !important;
+  color: var(--zx-ink) !important;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif !important;
+  -webkit-font-smoothing: antialiased;
+}
+html body.page-store #bg { display: none !important; }
+html body.page-store .st-page { background: transparent !important; }
+html body.page-store #toast:empty { display: none !important; }
+
+/* 统一内容宽度：每个 section 自己限宽，顶栏 / footer 内部同理 */
+html body.page-store .rv-main { padding: 0 !important; max-width: none !important; }
+html body.page-store .rv-main > section,
+html body.page-store .rv-wrap {
+  max-width: 1180px !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
+  padding-left: clamp(18px, 4vw, 40px) !important;
+  padding-right: clamp(18px, 4vw, 40px) !important;
+}
+
+/* ── 顶栏 ── */
+html body.page-store .rv-head {
+  background: var(--zx-paper) !important;
+  border-bottom: 1px solid var(--zx-hair) !important;
+  padding: 0 !important;
+  position: relative !important;
+  z-index: 5 !important;
+}
+html body.page-store .rv-head-in {
+  height: 72px !important;
+  padding: 0 !important;
+  max-width: 1180px !important;
+  margin: 0 auto !important;
+  padding-left: clamp(18px, 4vw, 40px) !important;
+  padding-right: clamp(18px, 4vw, 40px) !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 20px !important;
+}
+html body.page-store .rv-brand { gap: 10px !important; font-size: 1.2rem !important; font-weight: 800 !important; letter-spacing: -.03em !important; }
+html body.page-store .rv-brand img { width: 30px !important; height: 30px !important; border-radius: 9px !important; object-fit: cover !important; }
+html body.page-store .rv-brand i { display: none !important; }
+html body.page-store .rv-nav {
+  display: flex !important;
+  align-items: center !important;
+  gap: clamp(12px, 2.2vw, 28px) !important;
+  font-size: .92rem !important;
+  font-weight: 600 !important;
+  color: var(--zx-body) !important;
+}
+html body.page-store .rv-nav > a:not(.rv-pill) { color: var(--zx-body) !important; text-decoration: none !important; }
+html body.page-store .rv-nav > a:not(.rv-pill):hover { color: var(--zx-blue) !important; background: transparent !important; }
+html body.page-store .rv-pill {
+  font-family: inherit !important;
+  font-weight: 700 !important;
+  font-size: .88rem !important;
+  border-radius: 10px !important;
+  padding: .55rem 1rem !important;
+  box-shadow: none !important;
+  white-space: nowrap !important;
+  text-decoration: none !important;
+}
+html body.page-store .rv-pill.ink {
+  background: var(--zx-blue) !important;
+  color: var(--zx-paper) !important;
+  border: 1px solid var(--zx-blue) !important;
+}
+html body.page-store .rv-pill.line {
+  background: transparent !important;
+  color: var(--zx-ink) !important;
+  border: 1px solid var(--zx-hair) !important;
+}
+html body.page-store .rv-pill.lg { padding: .8rem 1.4rem !important; font-size: .98rem !important; }
+html body.page-store .rv-pill.sm { padding: .45rem .9rem !important; font-size: .85rem !important; }
+html body.page-store .rv-mobile-cta { display: none !important; }
+html body.page-store .yn-motion-float {
+  position: static !important;
+  right: auto !important;
+  top: auto !important;
+  border: 1px solid var(--zx-hair) !important;
+  border-radius: 999px !important;
+  background: transparent !important;
+  color: var(--zx-body) !important;
+  font-size: .8rem !important;
+  font-weight: 700 !important;
+  padding: .4rem .8rem !important;
+  box-shadow: none !important;
+  white-space: nowrap !important;
+}
+
+/* ── Hero ── */
+html body.page-store .rv-hero { padding-block: clamp(52px, 8vw, 100px) !important; }
+html body.page-store .yn-hero-grid {
+  display: grid !important;
+  grid-template-columns: 1.05fr .95fr !important;
+  gap: clamp(28px, 5vw, 72px) !important;
+  align-items: center !important;
+}
+html body.page-store .st-badge {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  font-size: .74rem !important;
+  font-weight: 700 !important;
+  letter-spacing: .1em !important;
+  text-transform: uppercase !important;
+  color: var(--zx-blue) !important;
+  background: var(--zx-blue-soft) !important;
+  border: 1px solid var(--zx-hair) !important;
+  border-radius: 999px !important;
+  padding: .4rem .85rem !important;
+  margin-bottom: 20px !important;
+}
+html body.page-store .st-badge-dot { width: 7px !important; height: 7px !important; border-radius: 50% !important; background: var(--zx-blue) !important; }
+html body.page-store .rv-eyebrow { display: none !important; }
+html body.page-store .rv-title {
+  font-family: inherit !important;
+  font-size: clamp(2.6rem, 6vw, 4.6rem) !important;
+  line-height: 1.06 !important;
+  font-weight: 800 !important;
+  letter-spacing: -.045em !important;
+  margin: 0 !important;
+  text-align: left !important;
+}
+html body.page-store .rv-title em { font-style: normal !important; color: var(--zx-blue) !important; }
+html body.page-store .rv-fullstop { color: var(--zx-blue) !important; }
+html body.page-store .st-tagline { margin: 16px 0 0 !important; font-size: clamp(1.15rem, 2.2vw, 1.5rem) !important; font-weight: 650 !important; color: var(--zx-ink) !important; }
+html body.page-store .rv-lede { margin: 12px 0 0 !important; font-size: 1rem !important; color: var(--zx-body) !important; max-width: 38em !important; }
+html body.page-store .rv-actions { display: flex !important; flex-wrap: wrap !important; gap: 12px !important; margin-top: 26px !important; }
+html body.page-store .rv-stats { display: flex !important; align-items: center !important; gap: 20px !important; margin-top: 28px !important; border: 0 !important; padding: 0 !important; }
+html body.page-store .rv-stat { display: flex !important; flex-direction: column !important; gap: 2px !important; background: transparent !important; border: 0 !important; box-shadow: none !important; padding: 0 !important; }
+html body.page-store .rv-stat b { font-size: 1.55rem !important; font-weight: 800 !important; letter-spacing: -.03em !important; }
+html body.page-store .rv-stat span { font-size: .82rem !important; color: var(--zx-muted) !important; }
+html body.page-store .rv-stat-rule { width: 1px !important; height: 34px !important; background: var(--zx-hair) !important; }
+html body.page-store .rv-breakdown { border: 1px solid var(--zx-hair) !important; border-radius: 12px !important; padding: 14px 16px !important; margin-top: 14px !important; background: var(--zx-paper-2) !important; }
+html body.page-store .rv-hottest { margin-top: 10px !important; font-size: .85rem !important; }
+
+/* ── Find your domain 卡 ── */
+html body.page-store .yn-hero-panel { display: block !important; }
+html body.page-store .yn-panel {
+  display: block !important;
+  background: var(--zx-paper) !important;
+  border: 1px solid var(--zx-hair) !important;
+  border-radius: 16px !important;
+  box-shadow: 0 1px 2px var(--zx-hair-2), 0 14px 40px var(--zx-hair-2) !important;
+  padding: clamp(20px, 3vw, 28px) !important;
+}
+html body.page-store .st-finder-title { margin: 0 0 4px !important; font-size: 1.3rem !important; font-weight: 750 !important; letter-spacing: -.02em !important; }
+html body.page-store .st-finder-sub { margin: 0 0 18px !important; font-size: .9rem !important; color: var(--zx-muted) !important; }
+html body.page-store .yn-sample {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  width: 100% !important;
+  background: var(--zx-paper-2) !important;
+  border: 1px solid var(--zx-hair) !important;
+  border-radius: 10px !important;
+  padding: .8rem 1rem !important;
+  font-family: inherit !important;
+  font-size: 1.05rem !important;
+  font-weight: 700 !important;
+  color: var(--zx-ink) !important;
+  cursor: pointer !important;
+  box-shadow: none !important;
+}
+html body.page-store .yn-sample-name em, html body.page-store #ynSampleRoot { color: var(--zx-blue) !important; font-style: normal !important; }
+html body.page-store .yn-sample-arrow { color: var(--zx-blue) !important; }
+html body.page-store .yn-sample-hint { margin: 6px 0 0 !important; font-size: .78rem !important; color: var(--zx-muted) !important; text-align: right !important; }
+html body.page-store .yn-rule { height: 1px !important; background: var(--zx-hair) !important; margin: 18px 0 !important; border: 0 !important; }
+html body.page-store .yn-panel-label { font-family: inherit !important; text-transform: none !important; letter-spacing: 0 !important; font-size: .78rem !important; font-weight: 700 !important; color: var(--zx-muted) !important; margin: 0 0 8px !important; }
+html body.page-store .rv-ask {
+  display: grid !important;
+  grid-template-columns: 1fr !important;
+  gap: 10px !important;
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  padding: 0 !important;
+  box-shadow: none !important;
+}
+html body.page-store .rv-ask-ico { display: none !important; }
+html body.page-store #qName,
+html body.page-store #qRoot {
+  width: 100% !important;
+  min-width: 0 !important;
+  font: inherit !important;
+  font-size: .95rem !important;
+  color: var(--zx-ink) !important;
+  background: var(--zx-paper-2) !important;
+  border: 1px solid var(--zx-hair) !important;
+  border-radius: 10px !important;
+  padding: .8rem .9rem !important;
+  box-shadow: none !important;
+}
+html body.page-store .st-root-wrap { position: relative !important; display: block !important; }
+html body.page-store .st-root-wrap .td-ico { display: none !important; }
+html body.page-store .rv-ask-btn { width: 100% !important; border-radius: 10px !important; padding: .8rem 1rem !important; }
+html body.page-store .rv-results { margin-top: 12px !important; }
+html body.page-store .yn-try { display: flex !important; flex-wrap: wrap !important; gap: 8px !important; margin-top: 14px !important; align-items: center !important; font-size: .82rem !important; color: var(--zx-muted) !important; }
+html body.page-store .yn-try button {
+  font: inherit !important; font-weight: 600 !important; font-size: .8rem !important;
+  background: var(--zx-paper-2) !important; color: var(--zx-body) !important;
+  border: 1px solid var(--zx-hair) !important; border-radius: 999px !important;
+  padding: .3rem .7rem !important; cursor: pointer !important; box-shadow: none !important;
+}
+html body.page-store .yn-panel-foot { margin: 12px 0 0 !important; font-size: .8rem !important; color: var(--zx-muted) !important; text-align: center !important; }
+
+/* ── 四张特性条 ── */
+html body.page-store .zx-facts {
+  display: grid !important;
+  grid-template-columns: repeat(4, 1fr) !important;
+  gap: 0 !important;
+  border: 1px solid var(--zx-hair) !important;
+  border-radius: 14px !important;
+  overflow: hidden !important;
+  background: var(--zx-paper-2) !important;
+  margin: 0 0 clamp(48px, 7vw, 76px) !important;
+  padding: 0 !important;
+}
+html body.page-store .zx-fact { display: flex !important; flex-direction: column !important; gap: 4px !important; padding: 18px 20px !important; border-right: 1px solid var(--zx-hair) !important; }
+html body.page-store .zx-fact:last-child { border-right: 0 !important; }
+html body.page-store .zx-fact-k { font-size: .74rem !important; font-weight: 700 !important; letter-spacing: .08em !important; color: var(--zx-muted) !important; }
+html body.page-store .zx-fact-v { font-size: 1.1rem !important; font-weight: 750 !important; color: var(--zx-ink) !important; }
+
+/* ── Everything after the dot ── */
+html body.page-store .rv-sec { padding-block: 0 !important; }
+html body.page-store .st-section-head { max-width: 44em !important; margin-bottom: clamp(26px, 4vw, 40px) !important; }
+html body.page-store .st-sec-no { font-size: .74rem !important; font-weight: 700 !important; letter-spacing: .12em !important; color: var(--zx-muted) !important; margin: 0 0 8px !important; }
+html body.page-store .rv-h2 {
+  font-family: inherit !important;
+  font-size: clamp(2rem, 4.6vw, 3.2rem) !important;
+  line-height: 1.1 !important;
+  font-weight: 800 !important;
+  letter-spacing: -.04em !important;
+  margin: 0 !important;
+  text-align: left !important;
+}
+html body.page-store .rv-sec-lede { margin: 12px 0 0 !important; font-size: 1.02rem !important; color: var(--zx-body) !important; max-width: 46em !important; }
+html body.page-store .st-grid { display: grid !important; grid-template-columns: repeat(3, 1fr) !important; gap: 20px !important; }
+html body.page-store .st-card {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 12px !important;
+  min-height: 210px !important;
+  padding: clamp(20px, 2.6vw, 28px) !important;
+  background: var(--zx-paper) !important;
+  border: 1px solid var(--zx-hair) !important;
+  border-radius: 16px !important;
+  box-shadow: 0 1px 2px var(--zx-hair-2), 0 8px 24px var(--zx-hair-2) !important;
+  transition: transform .15s ease, box-shadow .15s ease !important;
+}
+html body.page-store .st-card:hover { transform: translateY(-3px) !important; box-shadow: 0 2px 4px var(--zx-hair-2), 0 18px 44px var(--zx-hair-2) !important; }
+html body.page-store .st-ico {
+  width: 40px !important; height: 40px !important; flex: 0 0 40px !important;
+  border-radius: 11px !important;
+  background: var(--zx-blue-soft) !important;
+  color: var(--zx-blue) !important;
+  display: flex !important; align-items: center !important; justify-content: center !important;
+}
+html body.page-store .st-card h3 { margin: 0 !important; font-size: 1.16rem !important; font-weight: 750 !important; letter-spacing: -.02em !important; }
+html body.page-store .st-card > p { margin: 0 !important; font-size: .93rem !important; color: var(--zx-body) !important; flex: 1 !important; }
+html body.page-store .st-more { font-size: .85rem !important; font-weight: 700 !important; color: var(--zx-blue) !important; text-decoration: none !important; }
+html body.page-store .st-tags { display: flex !important; flex-wrap: wrap !important; gap: 6px !important; }
+html body.page-store .st-more-row { margin-top: 0 !important; }
+html body.page-store .st-term { border: 1px solid var(--zx-hair) !important; border-radius: 10px !important; overflow: hidden !important; background: var(--zx-paper-2) !important; }
+html body.page-store .rv-term-body { font-size: .72rem !important; padding: 10px !important; overflow-x: auto !important; }
+html body.page-store .st-suffix { max-height: 132px !important; overflow-y: auto !important; }
+html body.page-store .nk-suf { border: 1px solid var(--zx-hair) !important; border-radius: 10px !important; padding: 8px 10px !important; box-shadow: none !important; }
+html body.page-store .nk-suf-name { font-size: .86rem !important; }
+
+/* ── 收进同一分区的 How it works / Tools ── */
+html body.page-store .st-sub { margin-top: clamp(44px, 6vw, 72px) !important; padding-top: clamp(32px, 5vw, 52px) !important; border-top: 1px solid var(--zx-hair) !important; }
+html body.page-store .st-sub-h2 { font-size: clamp(1.6rem, 3.4vw, 2.3rem) !important; }
+html body.page-store .st-steps { display: grid !important; grid-template-columns: repeat(3, 1fr) !important; gap: 20px !important; margin-top: 26px !important; }
+html body.page-store .yn-step { border: 1px solid var(--zx-hair) !important; border-radius: 14px !important; padding: 20px !important; background: var(--zx-paper) !important; box-shadow: none !important; }
+html body.page-store .yn-no { font-size: .72rem !important; font-weight: 700 !important; letter-spacing: .12em !important; color: var(--zx-muted) !important; }
+html body.page-store .yn-step h3 { margin: 10px 0 8px !important; font-size: 1.05rem !important; font-weight: 750 !important; }
+html body.page-store .yn-step p { margin: 0 !important; font-size: .9rem !important; color: var(--zx-body) !important; }
+html body.page-store .st-tools { display: grid !important; grid-template-columns: repeat(3, 1fr) !important; gap: 20px !important; margin-top: 26px !important; }
+html body.page-store .st-tool-card { border: 1px solid var(--zx-hair) !important; border-radius: 14px !important; padding: 20px !important; box-shadow: none !important; background: var(--zx-paper) !important; }
+html body.page-store .st-tool-card h3 { margin: 0 0 8px !important; font-size: 1.05rem !important; }
+html body.page-store .st-tool-card p { margin: 0 !important; font-size: .9rem !important; color: var(--zx-body) !important; }
+html body.page-store .st-quote { margin: 32px 0 0 !important; padding: 18px 22px !important; border-left: 3px solid var(--zx-blue) !important; background: var(--zx-paper-2) !important; border-radius: 0 12px 12px 0 !important; }
+html body.page-store .st-quote p { margin: 0 !important; font-size: .98rem !important; color: var(--zx-body) !important; }
+html body.page-store .st-quote cite { font-size: .82rem !important; color: var(--zx-muted) !important; font-style: normal !important; }
+
+/* ── CTA ── */
+html body.page-store .rv-cta {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 18px 28px !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  text-align: left !important;
+  padding: clamp(26px, 4vw, 44px) !important;
+  border: 1px solid var(--zx-hair) !important;
+  border-radius: 16px !important;
+  background: var(--zx-paper-2) !important;
+  margin-block: clamp(48px, 7vw, 80px) !important;
+}
+html body.page-store .rv-cta h2 { font-family: inherit !important; font-size: clamp(1.5rem, 3.2vw, 2.2rem) !important; font-weight: 800 !important; letter-spacing: -.03em !important; margin: 0 !important; }
+html body.page-store .rv-cta p { margin: 6px 0 0 !important; color: var(--zx-body) !important; font-size: .98rem !important; }
+
+/* ── 四栏 footer ── */
+html body.page-store .rv-foot { border-top: 1px solid var(--zx-hair) !important; padding-block: clamp(40px, 5vw, 64px) 28px !important; background: transparent !important; }
+html body.page-store .rv-foot-in { display: grid !important; grid-template-columns: 1.6fr repeat(3, 1fr) !important; gap: clamp(24px, 4vw, 48px) !important; padding: 0 !important; }
+html body.page-store .st-fbrand { display: flex !important; align-items: center !important; gap: 9px !important; font-size: 1.2rem !important; font-weight: 800 !important; }
+html body.page-store .st-fbrand img { width: 28px !important; height: 28px !important; border-radius: 8px !important; object-fit: cover !important; }
+html body.page-store .rv-fdesc { margin: 12px 0 0 !important; font-size: .92rem !important; color: var(--zx-body) !important; max-width: 22em !important; }
+html body.page-store .st-fslogan { margin: 14px 0 0 !important; font-size: .86rem !important; font-weight: 700 !important; color: var(--zx-muted) !important; }
+html body.page-store .rv-fcol h4 { margin: 0 0 14px !important; font-size: .76rem !important; font-weight: 750 !important; letter-spacing: .12em !important; text-transform: uppercase !important; color: var(--zx-muted) !important; }
+html body.page-store .rv-fcol > a { display: block !important; font-size: .92rem !important; color: var(--zx-body) !important; margin-bottom: 9px !important; text-decoration: none !important; }
+html body.page-store .rv-fcol > a:hover { color: var(--zx-blue) !important; }
+html body.page-store .rv-fbottom { display: flex !important; flex-wrap: wrap !important; gap: 8px 20px !important; justify-content: space-between !important; margin-top: clamp(36px, 5vw, 56px) !important; padding-top: 20px !important; border-top: 1px solid var(--zx-hair) !important; font-size: .85rem !important; color: var(--zx-muted) !important; }
+
+/* ── 响应式 ── */
+@media (max-width: 900px) {
+  html body.page-store .yn-hero-grid { grid-template-columns: 1fr !important; gap: 36px !important; }
+  html body.page-store .rv-hero { padding-block: 48px !important; }
+  html body.page-store .st-grid { grid-template-columns: repeat(2, 1fr) !important; }
+  html body.page-store .rv-foot-in { grid-template-columns: 1.4fr repeat(3, 1fr) !important; }
+}
+@media (max-width: 640px) {
+  html body.page-store .rv-head-in { height: auto !important; min-height: 64px !important; flex-wrap: wrap !important; padding-block: 12px !important; }
+  html body.page-store .rv-nav { order: 3 !important; width: 100% !important; gap: 14px !important; flex-wrap: wrap !important; font-size: .84rem !important; }
+  html body.page-store .st-grid { grid-template-columns: 1fr !important; }
+  html body.page-store .st-steps, html body.page-store .st-tools { grid-template-columns: 1fr !important; }
+  html body.page-store .zx-facts { grid-template-columns: repeat(2, 1fr) !important; }
+  html body.page-store .zx-fact:nth-child(2) { border-right: 0 !important; }
+  html body.page-store .zx-fact:nth-child(-n+2) { border-bottom: 1px solid var(--zx-hair) !important; }
+  html body.page-store .rv-foot-in { grid-template-columns: repeat(2, 1fr) !important; }
+  html body.page-store .rv-fcol.st-foot-brand { grid-column: 1 / -1 !important; }
+  html body.page-store .rv-cta { flex-direction: column !important; align-items: flex-start !important; }
+  html body.page-store .rv-cta .rv-pill { width: 100% !important; }
+}
+@media (max-width: 380px) {
+  html body.page-store .rv-foot-in { grid-template-columns: 1fr !important; }
+  html body.page-store .rv-mobile-cta { display: inline-flex !important; }
+}
+
+/* ── 11.1 Store 落地页收口：清掉 runtime 注入的两处全局浮岛 ──
+   · .lang-switch 原本是左上角粉色滑块（中 / EN），store 顶栏唔應該有浮島，
+     改由 Home.tsx 顶栏内嘅 .st-lang 承擔，功能唔丢。
+   · footer.site-foot 係 runtime 注入嘅全局頁腳，會喺我哋四欄 footer 後面
+     多出一行「Noxc GitHub 服务文档」，落地页唔需要。 */
+html body.page-store .lang-switch { display: none !important; }
+html body.page-store footer.site-foot { display: none !important; }
+html body.page-store .st-lang {
+  font: inherit !important;
+  font-size: .8rem !important;
+  font-weight: 700 !important;
+  color: var(--zx-body) !important;
+  background: transparent !important;
+  border: 1px solid var(--zx-hair) !important;
+  border-radius: 999px !important;
+  padding: .4rem .8rem !important;
+  box-shadow: none !important;
+  cursor: pointer !important;
+  white-space: nowrap !important;
+}
+html body.page-store .st-lang:hover { border-color: var(--zx-blue) !important; color: var(--zx-blue) !important; }
+
+/* ── 11.2 后缀卡：旧 .nk-suf 有 overflow:hidden + 固定排版，压成 18px 空条 ── */
+html body.page-store .st-suffix { max-height: 152px !important; overflow-y: auto !important; }
+html body.page-store .nk-suf {
+  display: block !important;
+  height: auto !important;
+  min-height: 0 !important;
+  overflow: visible !important;
+  padding: 9px 12px !important;
+  margin: 0 0 8px !important;
+  background: var(--zx-paper-2) !important;
+  border: 1px solid var(--zx-hair) !important;
+  border-radius: 10px !important;
+  box-shadow: none !important;
+}
+html body.page-store .nk-suf:hover { transform: none !important; }
+html body.page-store .nk-suf .rv-suf-ico { display: none !important; }
+html body.page-store .nk-suf .nk-badges {
+  position: static !important;
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 4px !important;
+  margin: 0 0 4px !important;
+}
+html body.page-store .nk-suf .nk-badge {
+  position: static !important;
+  display: inline-block !important;
+  font-size: .66rem !important;
+  font-weight: 700 !important;
+  padding: .08rem .45rem !important;
+  border-radius: 999px !important;
+  background: var(--zx-blue-soft) !important;
+  color: var(--zx-blue) !important;
+  border: 0 !important;
+}
+html body.page-store .nk-suf .nk-suf-name {
+  display: block !important;
+  position: static !important;
+  font-family: inherit !important;
+  font-size: .9rem !important;
+  font-weight: 750 !important;
+  color: var(--zx-ink) !important;
+  margin: 0 !important;
+  letter-spacing: -.01em !important;
+}
+html body.page-store .nk-suf .nk-suf-desc,
+html body.page-store .nk-suf .nk-suf-tip { display: none !important; }
+
+/* ── 11.3 开发者 API 卡里的终端：旧 .rv-term-bar 固定 43px 会把 code 压成细线 ── */
+html body.page-store .st-term { height: auto !important; }
+html body.page-store .rv-term-bar { display: none !important; }
+html body.page-store .rv-term-body {
+  height: auto !important;
+  max-height: none !important;
+  min-height: 0 !important;
+  font-size: .74rem !important;
+  line-height: 1.6 !important;
+  padding: 12px !important;
+  overflow-x: auto !important;
+  overflow-y: visible !important;
+}
+
+/* ── 11.4 卡内 flex 收缩：终端 / 记录标签 / 后缀列表会被压到只剩一条线 ── */
+html body.page-store .st-card > * { flex-shrink: 0 !important; }
+html body.page-store .st-card > p { flex: 1 0 auto !important; }
+
+/* ── 11.5 卡片里的终端窗口在 store 排版下收起，改用单行等宽 API 示例 ──
+   （含 apiHost / data-en 注释嘅 .rv-term 仍留喺 DOM：回归契约与 mountHome
+   嘅 document.getElementById('apiHost') 都照常工作，只係唔顯示。） */
+html body.page-store .st-term { display: none !important; }
+html body.page-store .st-code {
+  display: block !important;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important;
+  font-size: .78rem !important;
+  color: var(--zx-blue) !important;
+  background: var(--zx-paper-2) !important;
+  border: 1px solid var(--zx-hair) !important;
+  border-radius: 10px !important;
+  padding: 10px 12px !important;
+  overflow-x: auto !important;
+  white-space: nowrap !important;
+}

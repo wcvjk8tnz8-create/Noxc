@@ -2443,8 +2443,16 @@ App 专用接口 `/api/app/v1/*` 与浏览器授权登录保留兼容，不删�
 
 ### Z.21 · Noxc Store 独立页（排版 1:1 对齐 store.9v4.com）
 
-**定位**：`public/store.html`，自包含单文件独立商店页，不替换首页、不动
-Material 3 蓝黑主题、不改 Worker 代码。
+**主交付（2026-12-06 澄清后）**：使用者要的是**把我哋嘅落地頁本身**改成
+store.9v4.com 嘅排版，唔係另開一個獨立頁。所以主戰場係
+`src/app/pages/Home.tsx`（React 首頁）+ `src/app/styles/nodeloc-skin.css`
+末段嘅 `body.page-store` 皮膚：頂欄 → 左文案右 Find your domain 雙欄 Hero →
+四張特性條 → Everything after the dot 3×2 卡 → CTA → 四欄 footer。
+`public/store.html` 降級為**排版參考存檔**，唔係主頁。
+
+**冇改嘅嘢**：Material 3 藍黑色板（皮膚段零十六進色值，全部沿用 --zx-*）、
+五層樣式加載順序、Worker 路由、所有 legacy id / data-en / 品牌 / 備案 /
+查詢 / 後綴 / 統計 / 記錄類型契約。
 
 **版本演进**：
 - 第一版（已弃）：store 骨架 + 使用者提供嘅「做很多东西」单页 HTML 视觉
