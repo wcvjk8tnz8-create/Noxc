@@ -12,8 +12,10 @@
      · 参考≠抄：只借「soft procedural clouds drift across the sky」这个
        效果和参数命名，不搬组件、不装 npm 包、不引外部资源。
 
-   用法：<div class="cloud-bg" data-cloud-speed="0.85">…</div>
-        或 mountCloudShader() 自动扫描页面上所有 .cloud-bg。
+   用法：mountCloudShader() 优先复用页面已有的 `#bg`（position:fixed /
+        inset:0 / z-index:-1）作为**全屏背景板**，云铺满整个视口、贯穿所有
+        section；没有 #bg 的老页面才回退扫描 .cloud-bg（局部背景板）。
+        Home.tsx 的 Hero 保留 cloud-bg 类作为语义标记，但不再单独挂 canvas。
    降级：
      · 无 WebGL / 编译失败 → .cloud-fallback（CSS 天空渐变，仍可见）
      · prefers-reduced-motion 或 html[data-motion="paused"] → 只画一帧静态云，
@@ -84,18 +86,20 @@ const FRAG = [
   '  float c2 = fbm(q * (2.2 + layers * 1.4) + vec2(-t * 0.035, t * 0.02) + 7.3);',
   '  float c  = c1 * 0.70 + c2 * (0.26 + layers * 0.18);',
   /* 收紧阈值 + 提高 cover：云不再若隐若现，而是清晰成片 */
-  '  float lo = 0.40 + uContrast * 0.06;',
-  '  float hi = 0.74 + uContrast * 0.14;',
+  /* 2026-12-06 二次收口：用户要「有可见度 + 布满整个背景」。
+     阈值整体下移让云成片、顶部不再衰减到 0.52、受光更亮、暗角更轻。 */
+  '  float lo = 0.32 + uContrast * 0.05;',
+  '  float hi = 0.66 + uContrast * 0.12;',
   '  float d  = smoothstep(lo, hi, c);',
-  '  d *= mix(0.52, 1.0, 1.0 - uv.y);',
+  '  d *= mix(0.86, 1.0, 1.0 - uv.y);',
   '  d = clamp(d * uCover, 0.0, 1.0);',
   /* 受光：底部偏灰、顶部更亮；再叠一道云边高光，边界更立体 */
-  '  vec3 lit = mix(uCloud * 0.84, vec3(1.0), smoothstep(0.50, 0.98, c1 + 0.18));',
+  '  vec3 lit = mix(uCloud * 0.86, vec3(1.0), smoothstep(0.42, 0.90, c1 + 0.18));',
   '  float rim = smoothstep(lo, lo + 0.09, c) - smoothstep(hi - 0.09, hi, c);',
-  '  lit += vec3(clamp(rim, 0.0, 1.0)) * 0.10;',
+  '  lit += vec3(clamp(rim, 0.0, 1.0)) * 0.12;',
   '  vec3 col = mix(sky, lit, d);',
   '  float vig = smoothstep(1.25, 0.35, length((uv - 0.5) * vec2(1.15, 1.0)));',
-  '  col *= mix(0.94, 1.0, vig);',
+  '  col *= mix(0.97, 1.0, vig);',
   '  gl_FragColor = vec4(col, 1.0);',
   '}',
 ].join('\n');
@@ -123,9 +127,10 @@ function palette(opt: CloudOptions) {
     top: opt.skyTopColor || v('--tech-sky-top', '#2b6fd6'),
     bottom: opt.skyBottomColor || v('--tech-sky-bottom', '#a9d8ff'),
     cloud: opt.cloudColor || v('--tech-cloud', '#ffffff'),
-    /* esbuild 不允许 ?? 与 || 直接混用，右侧必须加括号 */
-    cover: opt.cover ?? (Number(v('--tech-cloud-cover', '0.92')) || 0.92),
-    contrast: opt.contrast ?? (Number(v('--tech-cloud-contrast', '0.42')) || 0.42),
+    /* esbuild 不允许 ?? 与 || 直接混用，右侧必须加括号。
+       兜底值与 design-system.css 的令牌保持一致（cover 1 / contrast .34）。 */
+    cover: opt.cover ?? (Number(v('--tech-cloud-cover', '1')) || 1),
+    contrast: opt.contrast ?? (Number(v('--tech-cloud-contrast', '0.34')) || 0.34),
     count: opt.count ?? (Number(v('--tech-cloud-count', '6')) || 6),
     speed: opt.speed ?? (Number(v('--tech-cloud-speed', '0.85')) || 0.85),
   };
@@ -141,8 +146,10 @@ function isMotionPaused(): boolean {
 /** 在指定元素里挂载云层背景；返回 stop 函数 */
 export function mountCloud(el: HTMLElement, opt: CloudOptions = {}): () => void {
   if (!el) return () => {};
+  if (getComputedStyle(el).position === 'static') el.style.position = 'relative';
   const cvs = document.createElement('canvas');
   cvs.setAttribute('aria-hidden', 'true');
+  cvs.dataset.cloudCanvas = '1';
   cvs.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block';
   el.appendChild(cvs);
 
@@ -274,10 +281,27 @@ export function mountCloud(el: HTMLElement, opt: CloudOptions = {}): () => void 
   };
 }
 
-/** 自动挂载：页面上任何 .cloud-bg 都会被填充；返回统一 stop */
+/** 自动挂载：优先把云铺到全屏 `#bg` 背景板；返回统一 stop
+ *
+ *  之前只挂 Hero 内的 .cloud-bg，云只占首屏上半块。用户 2026-12-06 明确
+ *  要「布满整个背景」，改为复用 #bg（首页已有，fixed / inset:0 / z-index:-1），
+ *  一个 canvas 覆盖整个视口，滚动时始终铺满，所有 section 都透得到云。
+ *  没有 #bg 的老页面才回退到局部 .cloud-bg，避免白屏。 */
 export function mountCloudShader(): () => void {
   const stops: Array<() => void> = [];
   function boot() {
+    const bg = document.getElementById('bg') as HTMLElement | null;
+    if (bg) {
+      if (bg.dataset.cloudReady !== '1') {
+        bg.dataset.cloudReady = '1';
+        bg.classList.add('tech-cloud-backdrop');
+        stops.push(mountCloud(bg, {
+          speed: parseFloat(bg.dataset.cloudSpeed || '') || undefined,
+          count: parseFloat(bg.dataset.cloudCount || '') || undefined,
+        }));
+      }
+      return;   /* 已有全屏背板，绝不在 Hero 里再挂第二个 rAF */
+    }
     const nodes = document.querySelectorAll<HTMLElement>('.cloud-bg');
     for (let i = 0; i < nodes.length; i++) {
       const el = nodes[i];

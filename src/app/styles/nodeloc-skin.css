@@ -1933,17 +1933,19 @@ html[data-motion="paused"] body .st-btn-primary {
   html body .st-card:hover { transform: none !important; }
 }
 
-/* ── 12.7 Cloud Shader 背景板：**可见**（压掉历史层三处 display:none） ──
+/* ── 12.7 Cloud Shader 背景板：**全屏铺满 + 可见**（详见第 13 段） ──
    历史层把 .cloud-bg canvas 藏了、把背景改成纯色、连 page-home canvas
-   都 display:none。这里用更高特异性逐条打开，且 canvas 保持不透明
-   （alpha:false），云层对比度由 shader 内部提高，不是若隐若现。 */
-html body .rv-hero.cloud-bg {
-  background-image: linear-gradient(180deg, var(--tech-sky-top), var(--tech-sky-bottom)) !important;
-  isolation: isolate !important;
-  overflow: hidden !important;
+   都 display:none。12.7 只保留「局部回退」路径的兼容规则：
+   没有 #bg 的老页面仍可在 .cloud-bg 里挂一块局部云板。
+   首页主路径已改为复用 #bg 做**全屏背板**（第 13 段），Hero 只留语义标记，
+   不再自己画天空渐变 —— 否则那层不透明渐变会把整屏云挡住。 */
+html body.page-home.page-store .rv-hero.cloud-bg {
+  background: transparent !important;
+  background-image: none !important;
+  isolation: auto !important;
+  overflow: visible !important;
 }
-html body .rv-hero.cloud-bg canvas,
-html body.page-home .rv-hero.cloud-bg canvas,
+html body .cloud-bg canvas,
 html body.page-home .cloud-bg canvas {
   display: block !important;
   opacity: 1 !important;
@@ -1951,7 +1953,6 @@ html body.page-home .cloud-bg canvas {
   pointer-events: none !important;
   mix-blend-mode: normal !important;
 }
-html body .rv-hero.cloud-bg > *:not(canvas) { z-index: 1 !important; }
 /* Hero 里的玻璃面板在云底上更实一点，保证表单可读 */
 html body .rv-hero.cloud-bg .yn-panel {
   background-color: var(--tech-glass-2) !important;
@@ -1998,17 +1999,170 @@ html body hr, html body .yn-rule {
   border: 0 !important;
 }
 
-/* ── 12.9 无 WebGL 兜底：CSS 多层柔和云团，仍然明显可见 ──
-   mountCloud() 编译失败时会给元素加 .cloud-fallback。此时不能只剩一条
-   天空渐变，否则「要有可见度」就落空了。这里用五团大尺度径向云 + 天空底，
-   静态但不透明，明暗主题各由 --tech-* 令牌自动换色。 */
-html body .rv-hero.cloud-bg.cloud-fallback {
+/* ── 12.9 无 WebGL 兜底：全屏 CSS 云团，仍然明显可见 ──
+   mountCloud() 编译失败时会给背板加 .cloud-fallback。此时不能只剩一条
+   天空渐变，否则「要有可见度」就落空了。六团大尺度径向云铺满整屏 +
+   天空底，静态但清晰，明暗主题各由 --tech-* 令牌自动换色。 */
+html body #bg.tech-cloud-backdrop.cloud-fallback,
+html[data-theme="dark"] body #bg.tech-cloud-backdrop.cloud-fallback {
   background-image:
-    radial-gradient(42% 30% at 16% 76%, var(--tech-glass-2), transparent 74%),
-    radial-gradient(36% 26% at 68% 66%, var(--tech-glass-2), transparent 76%),
-    radial-gradient(48% 30% at 42% 34%, var(--tech-glass), transparent 78%),
-    radial-gradient(30% 22% at 88% 30%, var(--tech-glass), transparent 76%),
+    radial-gradient(48% 34% at 14% 78%, var(--tech-glass-2), transparent 76%),
+    radial-gradient(42% 30% at 72% 68%, var(--tech-glass-2), transparent 78%),
+    radial-gradient(40% 28% at 40% 34%, var(--tech-glass), transparent 78%),
+    radial-gradient(34% 24% at 88% 24%, var(--tech-glass), transparent 78%),
+    radial-gradient(36% 26% at 58% 92%, var(--tech-glass), transparent 78%),
     linear-gradient(180deg, var(--tech-sky-top), var(--tech-sky-bottom)) !important;
-  background-size: auto, auto, auto, auto, auto !important;
+  background-size: auto, auto, auto, auto, auto, auto !important;
+  background-attachment: fixed !important;
 }
-html[data-motion="paused"] body .rv-hero.cloud-fallback { opacity: 1 !important; }
+html[data-motion="paused"] body #bg.cloud-fallback { opacity: 1 !important; }
+
+/* ══════════════════════════════════════════════════════════════════════
+   13. Cloud Shader 全屏背景板（2026-12-06 二次收口）
+   ──────────────────────────────────────────────────────────────────────
+   用户反馈：「要有可见度啊，而且是布满整个背景」。
+   上一版把 canvas 挂在 Hero 内的 .cloud-bg，云只占首屏上半块；这里改为
+   复用首页已有的 `#bg`（position:fixed / inset:0 / z-index:-1）做**全屏
+   背板**：一个 canvas 覆盖整个视口，滚动时始终铺满，所有 section 都透得到云。
+   mountCloudShader() 优先挂 #bg，绝不在 Hero 里再开第二个 rAF。
+
+   需要逐条压掉的历史规则（全部有 !important，特异性必须更高）：
+     shell.css 3705  `#bg, #bg::before, #bg::after … { display:none }`
+     shell.css 2586  `.page-home.has-cloud #bg { opacity:0 }`
+     shell.css 6886  `#bg { background-image:壁纸; mix-blend:multiply;
+                     opacity:壁纸透明度变量; filter:saturate/contrast }`
+     shell.css 5392  `body.page-home canvas { display:none }`
+     skin.css 1148   `body.page-store #bg { display:none }`
+     skin.css 1617   `body.page-home.page-reverie.has-cloud.page-store #bg
+                     { display:none }`（4 个 class，旧规则一直压不掉点阵）
+     skin.css 585    `body.page-home .rv-hero { background-image:点阵+柔光 }`
+   ══════════════════════════════════════════════════════════════════════ */
+html body.page-home.page-reverie.has-cloud.page-store #bg,
+html[data-theme="dark"] body.page-home.page-reverie.has-cloud.page-store #bg,
+html body.page-store #bg.tech-cloud-backdrop {
+  display: block !important;
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100dvh !important;
+  z-index: -1 !important;
+  overflow: hidden !important;
+  /* 原色、不透明、不混合：云不能若隐若现 */
+  opacity: 1 !important;
+  mix-blend-mode: normal !important;
+  filter: none !important;
+  transform: none !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  background-repeat: no-repeat !important;
+}
+
+/* canvas 铺满整个背板；压掉 shell.css 的 `body.page-home canvas{display:none}` */
+html body.page-home.page-store #bg canvas,
+html[data-theme="dark"] body.page-home.page-store #bg canvas {
+  display: block !important;
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  opacity: 1 !important;
+  z-index: 0 !important;
+  pointer-events: none !important;
+  mix-blend-mode: normal !important;
+}
+
+/* 云之上再叠一层半透明细网格 + 极光，让「科技感」也布满整屏。
+   只启用 ::after；::before 是历史层的花瓣/点阵，继续藏起来。 */
+html body.page-home.page-store #bg::before { display: none !important; }
+html body.page-home.page-store #bg::after {
+  content: '' !important;
+  display: block !important;
+  position: absolute !important;
+  inset: 0 !important;
+  z-index: 2 !important;
+  pointer-events: none !important;
+  background-image:
+    radial-gradient(62% 46% at 8% -8%, var(--tech-glow-a), transparent 72%),
+    radial-gradient(54% 40% at 96% 6%, var(--tech-glow-b), transparent 74%),
+    linear-gradient(var(--tech-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--tech-grid) 1px, transparent 1px) !important;
+  background-size: auto, auto, 46px 46px, 46px 46px !important;
+  background-attachment: fixed !important;
+  opacity: .62 !important;
+}
+
+/* 内容区整条透出云：main / 各 section / footer 不再有不透明底。
+   顶栏、卡片、输入框仍保持玻璃（12.2 / 12.3 / 12.8），保证文字可读。 */
+html body.page-home.page-store .st-page,
+html body.page-home.page-store .rv-main,
+html body.page-home.page-store .rv-main > section,
+html body.page-home.page-store .rv-foot {
+  background: transparent !important;
+  background-image: none !important;
+}
+/* skin.css 8.1 给 Hero 的那层点阵 + 柔光会糊住云，收掉 */
+html body.page-home.page-store .rv-hero { background-image: none !important; }
+
+/* 云是亮色块：给 Hero 文案加一层柔和投影，明暗主题下都读得清 */
+html body.page-home.page-store .yn-title,
+html body.page-home.page-store .st-lede,
+html body.page-home.page-store .st-eyebrow,
+html body.page-home.page-store .st-tagline,
+html body.page-home.page-store .rv-stat span {
+  text-shadow: 0 1px 14px var(--tech-text-glow), 0 1px 3px var(--tech-glass) !important;
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+   14. 全屏云之上的文字可读性（2026-12-06）
+   ──────────────────────────────────────────────────────────────────────
+   云铺满整屏后，Hero 左栏的深灰小字与浅色渐变标题会糊在亮云上（亮/暗
+   实拍都复现）。做法不是把云调淡（用户要「有可见度」），而是给**文案区
+   单独一张玻璃底板**：云仍在四周、右侧、下方整屏铺满，文字落在玻璃上。
+   顶栏与查询卡本来就是玻璃，视觉语言一致。
+   ══════════════════════════════════════════════════════════════════════ */
+html body.page-home.page-store .yn-hero-copy {
+  background-color: var(--tech-glass-2) !important;
+  -webkit-backdrop-filter: blur(16px) saturate(1.2) !important;
+  backdrop-filter: blur(16px) saturate(1.2) !important;
+  border: 1px solid var(--tech-glass-line) !important;
+  border-radius: var(--md-shape-lg) !important;
+  padding: clamp(22px, 3vw, 38px) !important;
+  box-shadow: 0 1px 0 var(--tech-glass-line-hi), 0 22px 58px var(--tech-glow-c) !important;
+}
+@media (max-width: 640px) {
+  html body.page-home.page-store .yn-hero-copy {
+    padding: 20px !important;
+    border-radius: var(--md-shape-md) !important;
+  }
+}
+
+/* 渐变标题：亮色用深蓝→电光蓝（白云上清楚），暗色用亮白→亮蓝（夜云上清楚）。
+   不写颜色字面量，全部走既有令牌，形态层零色值铁律不变。 */
+html body.page-home.page-store .yn-title em {
+  background-image: linear-gradient(100deg,
+    var(--zx-blue-deep), var(--zx-blue), var(--tech-grad-a)) !important;
+  filter: drop-shadow(0 2px 10px var(--tech-text-glow)) !important;
+}
+html[data-theme="dark"] body.page-home.page-store .yn-title em {
+  background-image: linear-gradient(100deg,
+    var(--md-on-surface), var(--tech-grad-a), var(--md-on-surface)) !important;
+  filter: drop-shadow(0 3px 14px var(--tech-glow-a)) !important;
+}
+
+/* 正文 / 小标 / 统计说明：亮色压到墨蓝、暗色提到亮白，再叠一层柔光 */
+html body.page-home.page-store .st-lede,
+html body.page-home.page-store .rv-lede,
+html body.page-home.page-store .st-eyebrow,
+html body.page-home.page-store .rv-stat span,
+html body.page-home.page-store .st-finder-sub {
+  color: var(--zx-ink) !important;
+  text-shadow: 0 1px 10px var(--tech-glass) !important;
+}
+html[data-theme="dark"] body.page-home.page-store .st-lede,
+html[data-theme="dark"] body.page-home.page-store .rv-lede,
+html[data-theme="dark"] body.page-home.page-store .st-eyebrow,
+html[data-theme="dark"] body.page-home.page-store .rv-stat span,
+html[data-theme="dark"] body.page-home.page-store .st-finder-sub {
+  color: var(--md-on-surface) !important;
+  text-shadow: 0 1px 10px var(--tech-glass-2) !important;
+}

@@ -20,8 +20,9 @@ export const techRootCss = String.raw`
   --tech-glow-c:rgba(56,232,255,.13);--tech-grad-a:#0b57d0;
   --tech-grad-b:#38b6ff;--tech-grad-c:#38e8ff;
   --tech-on-grad:#fff;--tech-ring:rgba(11,87,208,.30);
-  --tech-sky-top:#2b6fd6;--tech-sky-bottom:#a9d8ff;--tech-cloud:#ffffff;
-  --tech-fallback-1:rgba(255,255,255,.58);--tech-fallback-2:rgba(255,255,255,.40);
+  --tech-sky-top:#1a55c0;--tech-sky-bottom:#86c8f7;--tech-cloud:#ffffff;
+  --tech-cloud-cover:1;--tech-cloud-contrast:.34;--tech-cloud-count:6;--tech-cloud-speed:.85;
+  --tech-fallback-1:rgba(255,255,255,.66);--tech-fallback-2:rgba(255,255,255,.48);
 }
 @media(prefers-color-scheme:dark){
   :root{
@@ -32,8 +33,9 @@ export const techRootCss = String.raw`
     --tech-glow-c:rgba(138,180,255,.12);--tech-grad-a:#8ab4ff;
     --tech-grad-b:#38b6ff;--tech-grad-c:#38e8ff;
     --tech-on-grad:#03050a;--tech-ring:rgba(138,180,255,.40);
-    --tech-sky-top:#030711;--tech-sky-bottom:#0a2a5e;--tech-cloud:#a8c7fa;
-    --tech-fallback-1:rgba(168,199,250,.30);--tech-fallback-2:rgba(138,180,255,.20);
+    --tech-sky-top:#01040b;--tech-sky-bottom:#08265c;--tech-cloud:#7ea9e8;
+    --tech-cloud-cover:1;--tech-cloud-contrast:.34;--tech-cloud-count:6;--tech-cloud-speed:.7;
+    --tech-fallback-1:rgba(126,169,232,.42);--tech-fallback-2:rgba(126,169,232,.28);
   }
 }
 html,body{
@@ -41,15 +43,17 @@ html,body{
   background-image:
     /* 常驻 CSS 云兜底：WebGL 不可用（或编译失败）时云仍然明显可见；
        WebGL 正常时不透明 canvas 会盖住这两团，不会重影。 */
-    radial-gradient(42% 30% at 16% 74%,var(--tech-fallback-1),transparent 74%),
-    radial-gradient(36% 26% at 70% 64%,var(--tech-fallback-2),transparent 76%),
+    radial-gradient(46% 34% at 16% 74%,var(--tech-fallback-1),transparent 76%),
+    radial-gradient(40% 30% at 70% 64%,var(--tech-fallback-2),transparent 78%),
+    radial-gradient(38% 26% at 44% 30%,var(--tech-fallback-1),transparent 78%),
+    radial-gradient(32% 22% at 86% 22%,var(--tech-fallback-2),transparent 78%),
     radial-gradient(64% 48% at 10% -10%,var(--tech-glow-a),transparent 72%),
     radial-gradient(52% 42% at 94% 4%,var(--tech-glow-b),transparent 74%),
     radial-gradient(70% 50% at 50% 108%,var(--tech-glow-c),transparent 76%),
     linear-gradient(var(--tech-grid) 1px,transparent 1px),
     linear-gradient(90deg,var(--tech-grid) 1px,transparent 1px);
-  background-size:auto,auto,auto,auto,auto,46px 46px,46px 46px;
-  background-attachment:fixed,fixed,fixed,fixed,fixed,fixed,fixed;
+  background-size:auto,auto,auto,auto,auto,auto,auto,46px 46px,46px 46px;
+  background-attachment:fixed,fixed,fixed,fixed,fixed,fixed,fixed,fixed,fixed;
 }
 /* 云层背景板 canvas：铺满整屏、在内容之后，不透明且明显可见 */
 #techCloudCanvas{

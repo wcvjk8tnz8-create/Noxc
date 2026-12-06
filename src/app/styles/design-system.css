@@ -1040,11 +1040,12 @@ html body .dns-migration-notice .dm-text {
   --tech-ring: rgba(11, 87, 208, .32);
   --tech-scan: rgba(11, 87, 208, .10);
   /* Cloud Shader：亮色天空 */
-  --tech-sky-top: #2b6fd6;
-  --tech-sky-bottom: #a9d8ff;
+  /* 云层可见度（2026-12-06 二次收口）：天空加深、云提亮、cover 拉满 */
+  --tech-sky-top: #1a55c0;
+  --tech-sky-bottom: #86c8f7;
   --tech-cloud: #ffffff;
-  --tech-cloud-cover: 0.92;
-  --tech-cloud-contrast: 0.42;
+  --tech-cloud-cover: 1;
+  --tech-cloud-contrast: 0.34;
   --tech-cloud-count: 6;
   --tech-cloud-speed: 0.85;
 }
@@ -1069,11 +1070,12 @@ html[data-theme="dark"] {
   --tech-ring: rgba(138, 180, 255, .40);
   --tech-scan: rgba(138, 180, 255, .08);
   /* Cloud Shader：暗色夜空，云仍然清晰可见 */
-  --tech-sky-top: #030711;
-  --tech-sky-bottom: #0a2a5e;
-  --tech-cloud: #a8c7fa;
-  --tech-cloud-cover: 0.88;
-  --tech-cloud-contrast: 0.38;
+  /* 暗色云用中等亮蓝：比夜空亮很多（可见），又不至于让浅色文字糊掉 */
+  --tech-sky-top: #01040b;
+  --tech-sky-bottom: #08265c;
+  --tech-cloud: #7ea9e8;
+  --tech-cloud-cover: 1;
+  --tech-cloud-contrast: 0.34;
   --tech-cloud-count: 6;
   --tech-cloud-speed: 0.7;
 }

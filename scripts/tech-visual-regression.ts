@@ -57,10 +57,10 @@ const pkg = read('package.json');
   check(tokenNames.every((n) => new RegExp(`--${n}\\s*:`).test(design)),
     'design-system.css 定义全部 21 个科技感令牌（含云层配色）');
   const darkBlock = design.slice(design.indexOf('html[data-theme="dark"]'));
-  check(/--tech-bg:\s*#05070d/.test(darkBlock) && /--tech-sky-top:\s*#030711/.test(darkBlock),
+  check(/--tech-bg:\s*#05070d/.test(darkBlock) && /--tech-sky-top:\s*#01040b/.test(darkBlock),
     '暗色主题由 design-system.css 独占覆盖：近黑底 + 深蓝夜空');
-  check(/--tech-bg:\s*#f2f6ff/.test(design) && /--tech-sky-top:\s*#2b6fd6/.test(design),
-    '亮色仍是蓝 + 浅蓝（沿用用户 2026-12-05 定版主色）');
+  check(/--tech-bg:\s*#f2f6ff/.test(design) && /--tech-sky-top:\s*#1a55c0/.test(design),
+    '亮色仍是蓝 + 浅蓝（沿用用户 2026-12-05 定版主色），天空加深以衬托白云');
 
   const imports = [...main.matchAll(/import '([^']+\.css)'/g)].map((m) => m[1]);
   check(imports.length === 5 && imports.at(-1) === './styles/nodeloc-skin.css'
@@ -122,13 +122,41 @@ const pkg = read('package.json');
     '内联云与根页 CSS 零外部资源');
 
   /* CSS 逐条压掉历史层三处 display:none，并给无 WebGL 兜底 */
-  check(/html body \.rv-hero\.cloud-bg canvas[\s\S]{0,400}display: block !important/.test(skin)
+  check(/html body\.page-home\.page-store #bg canvas[\s\S]{0,320}display: block !important/.test(skin)
     && /opacity: 1 !important/.test(skin) && /z-index: 0 !important/.test(skin),
-    '形态层用更高特异性打开 canvas（display / opacity / z-index），压掉历史层 display:none');
-  check(/cloud-fallback/.test(skin) && /radial-gradient\(42% 30%/.test(skin),
-    '无 WebGL 时 CSS 五团云兜底，背景板仍然明显可见');
-  check(/html\[data-motion="paused"\] body \.rv-hero\.cloud-fallback/.test(skin),
+    '形态层用更高特异性打开全屏 #bg canvas（display / opacity / z-index），压掉历史层 display:none');
+  check(/cloud-fallback/.test(skin) && /radial-gradient\(48% 34%/.test(skin),
+    '无 WebGL 时 #bg 六团 CSS 云兜底铺满整屏，背景板仍然明显可见');
+  check(/html\[data-motion="paused"\] body #bg\.cloud-fallback/.test(skin),
     '暂停动效时兜底云也不被隐藏');
+
+  /* ── 二次收口：可见度 + 布满整个背景 ── */
+  check(/float lo = 0\.32 \+ uContrast/.test(cloud)
+    && /float lo=\.32\+uContrast/.test(inline),
+    '两个 shader 阈值整体下移、顶部衰减降到 0.86：云成片且上下都可见');
+  check(/--tech-cloud-cover: 1;/.test(design) && /--tech-cloud-cover:1/.test(rootCss),
+    '云量 cover 拉满到 1，不是若隐若现');
+  check(/getElementById\('bg'\)/.test(cloud)
+    && /已有全屏背板，绝不在 Hero 里再挂第二个/.test(cloud),
+    'mountCloudShader 优先挂全屏 #bg，不在 Hero 里再开第二个 rAF');
+  check(/data-cloud-speed="0\.85"/.test(home) && /id="bg"/.test(home),
+    'Home.tsx 把 speed / count 下发给全屏 #bg 背板');
+  check(/13\. Cloud Shader 全屏背景板/.test(skin)
+    && /html body\.page-home\.page-reverie\.has-cloud\.page-store #bg[\s\S]{0,700}position: fixed !important/.test(skin)
+    && /height: 100dvh !important/.test(skin),
+    '第 13 段把 #bg 重新启用为全屏固定背板（压掉 skin 1148 / 1617 的 display:none）');
+  check(/mix-blend-mode: normal !important/.test(skin) && /opacity: 1 !important/.test(skin)
+    && /background-image: none !important/.test(skin),
+    '#bg 原色不透明、不混合、不带壁纸，云保持可见度');
+  check(/html body\.page-home\.page-store \.rv-main > section[\s\S]{0,300}background: transparent !important/.test(skin)
+    && /html body\.page-home\.page-store \.rv-hero \{ background-image: none/.test(skin),
+    'main / 所有 section / Hero 背景透明，云能贯穿整页而不是只占上半块');
+  check(/14\. 全屏云之上的文字可读性/.test(skin)
+    && /\.yn-hero-copy \{[\s\S]{0,400}background-color: var\(--tech-glass-2\)/.test(skin),
+    '文案区单独玻璃底板保证可读，不把整屏云调淡');
+  check(/cloud_coverage/.test(read('scripts/tech-render.py'))
+    && /上\/下半屏都有云/.test(read('scripts/tech-render.py')),
+    '浏览器实拍验证上/下半屏云像素占比，确实布满整个背景');
 }
 
 /* ───────── C. 全站覆盖：所有界面 ───────── */
@@ -181,8 +209,11 @@ const pkg = read('package.json');
 /* ───────── E. 反向对照：断言不是恒真 ───────── */
 {
   const stripped = skin.replace(/\/\* ═+\s*12\. Tech \/ Aurora[\s\S]*$/, '');
-  check(stripped.length > 0 && !/html body \.rv-hero\.cloud-bg canvas/.test(stripped),
-    '反向对照：删掉第 12 段后 canvas 可见规则确实消失');
+  check(stripped.length > 0 && !/html body\.page-home\.page-store #bg canvas/.test(stripped),
+    '反向对照：删掉第 12–14 段后全屏 canvas 可见规则确实消失');
+  const noFullScreen = skin.replace(/13\. Cloud Shader 全屏背景板/, '13. 已删除');
+  check(!/13\. Cloud Shader 全屏背景板/.test(noFullScreen),
+    '反向对照：全屏背板段落标记不是恒真');
   const noTokens = design.replace(/--tech-sky-top:[^;]+;/g, '');
   check(!/--tech-sky-top\s*:/.test(noTokens),
     '反向对照：拿掉天空令牌后配色断言必然失败');

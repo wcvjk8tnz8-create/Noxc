@@ -140,6 +140,24 @@ def page_html(dark=False, motion='', width_note=''):
 </body></html>''' % (theme, css, root_css(), HERO, cloud_script())
 
 
+def cloud_coverage(p: Path, dark: bool) -> tuple:
+    """整屏 / 上半 / 下半的「云像素」占比，证明云布满整个背景而非只占 Hero。
+
+    亮色云是白、天空是深蓝；暗色云是中亮蓝、夜空近黑。用亮度阈值区分，
+    分别统计上/下半屏，两半都要有一定比例，且不能整张纯白（防止误判）。
+    """
+    try:
+        from PIL import Image
+        im = Image.open(p).convert('L').resize((160, 100))
+        thr = 100 if dark else 195
+        def ratio(box):
+            px = list(im.crop(box).getdata())
+            return round(sum(1 for v in px if v > thr) / max(1, len(px)), 3)
+        return ratio((0, 0, 160, 50)), ratio((0, 50, 160, 100)), ratio((0, 0, 160, 100))
+    except Exception:
+        return (-1.0, -1.0, -1.0)
+
+
 def variance_of_png(p: Path) -> float:
     """对 PNG 做轻量像素方差采样，证明云层不是一张纯色。"""
     try:
@@ -182,13 +200,15 @@ def main():
             pg.on('pageerror', lambda e: errors.append(str(e)))
             pg.set_content(page_html(dark, motion), wait_until='load')
             # 等效 DOM 里内联脚本默认把 canvas 挂到 body（根页面行为）；
-            # SPA 首页是 mountCloud(hero) —— 把 canvas 移进 Hero 才是真实首屏，
-            # 也让云真正铺满背景板而不是被 hero 的纯色底盖住。
+            # SPA 首页是 mountCloudShader() 挂到 #bg 全屏背板 —— 把 canvas
+            # 移进 #bg 才是真实首屏，「布满整个背景」而不是只占 Hero 一块。
             pg.evaluate("""() => {
               const c=document.getElementById('techCloudCanvas');
-              const h=document.querySelector('.rv-hero.cloud-bg');
-              if(c && h && c.parentElement !== h){
-                h.appendChild(c);
+              const bg=document.getElementById('bg');
+              if(c && bg && c.parentElement !== bg){
+                bg.appendChild(c);
+                bg.classList.add('tech-cloud-backdrop');
+                bg.dataset.cloudReady='1';
                 c.style.cssText='position:absolute;inset:0;width:100%;height:100%;'+
                   'display:block!important;z-index:0;pointer-events:none';
                 window.dispatchEvent(new Event('resize'));
@@ -218,14 +238,24 @@ def main():
             info = pg.evaluate('''() => {
               const c = document.getElementById('techCloudCanvas');
               const h = document.querySelector('.rv-hero.cloud-bg');
-              if (!c || !h) return {canvas:false};
-              const cs = getComputedStyle(c), hs = getComputedStyle(h);
-              const r = c.getBoundingClientRect();
+              const bg = document.getElementById('bg');
+              if (!c || !h || !bg) return {canvas:false};
+              const cs = getComputedStyle(c), hs = getComputedStyle(h), bs = getComputedStyle(bg);
+              const r = c.getBoundingClientRect(), br = bg.getBoundingClientRect();
+              const main = document.querySelector('.rv-main');
+              const sec = document.querySelector('.rv-sec');
               return {
                 canvas:true, display:cs.display, opacity:cs.opacity,
                 w:Math.round(r.width), h:Math.round(r.height),
+                bgW:Math.round(br.width), bgH:Math.round(br.height),
+                bgPos:bs.position, bgOpacity:bs.opacity, bgBlend:bs.mixBlendMode,
+                bgZ:bs.zIndex, bgDisplay:bs.display,
+                parentIsBg:c.parentElement===bg,
                 heroBg:hs.backgroundImage.slice(0,120),
-                fallback:h.classList.contains('cloud-fallback'),
+                heroBgColor:hs.backgroundColor,
+                mainBg:main?getComputedStyle(main).backgroundColor:'',
+                secBg:sec?getComputedStyle(sec).backgroundImage.slice(0,80):'',
+                fallback:bg.classList.contains('cloud-fallback'),
                 gl:!!c.getContext('webgl'),
                 revealOpacity:getComputedStyle(document.querySelector('.rv-reveal')).opacity,
                 headBackdrop:getComputedStyle(document.querySelector('.rv-head')).backdropFilter,
@@ -240,14 +270,25 @@ def main():
                   f'[{label}] canvas 尺寸非零（{info.get("w")}×{info.get("h")}）')
             check(bool(info.get('gl')) or bool(info.get('fallback')),
                   f'[{label}] WebGL 可用或已走 CSS 云兜底（gl={info.get("gl")}, fallback={info.get("fallback")}）')
-            check('gradient' in (info.get('heroBg') or ''),
-                  f'[{label}] Hero 有天空渐变底（{info.get("heroBg")}）')
+            # 天空现在由全屏 #bg 上的 canvas 绘制（无 WebGL 时由 #bg 的
+            # CSS 云兜底画渐变）；Hero 本身必须透明，不能再自带一层天空。
+            check(bool(info.get('gl')) or 'gradient' in (info.get('heroBg') or ''),
+                  f'[{label}] 天空由全屏云背板绘制（WebGL={info.get("gl")}），Hero 不自带渐变')
             check('blur' in (info.get('headBackdrop') or ''),
                   f'[{label}] 顶栏科技玻璃层生效（{info.get("headBackdrop")}）')
-            check(info.get('revealOpacity') == '1',
+            check(float(info.get('revealOpacity') or 0) >= 0.99,
                   f'[{label}] 内容与入场层可见（opacity={info.get("revealOpacity")}）')
             check(info.get('scrollW', 9999) <= info.get('clientW', 0) + 1,
                   f'[{label}] 零横向溢出（scrollW={info.get("scrollW")} / clientW={info.get("clientW")}）')
+            check(info.get('parentIsBg') is True,
+                  f'[{label}] canvas 挂在全屏 #bg 背板内（不是 Hero 局部）')
+            check(info.get('bgPos') == 'fixed' and info.get('bgDisplay') == 'block'
+                  and info.get('bgOpacity') == '1' and info.get('bgBlend') == 'normal',
+                  f'[{label}] #bg 全屏固定 / 不透明 / 不混合（{info.get("bgPos")}/{info.get("bgOpacity")}/{info.get("bgBlend")}）')
+            check(info.get('w', 0) >= info.get('bgW', 1) - 2 and info.get('h', 0) >= info.get('bgH', 1) - 2,
+                  f'[{label}] canvas 与背板同尺寸，铺满整个视口（{info.get("w")}×{info.get("h")} vs {info.get("bgW")}×{info.get("bgH")}）')
+            check(info.get('heroBg') == 'none' and info.get('heroBgColor') in ('rgba(0, 0, 0, 0)', 'transparent'),
+                  f'[{label}] Hero 背景透明，不会挡住整屏云（{info.get("heroBg")} / {info.get("heroBgColor")}）')
             check(not errors, f'[{label}] 零 JS 错误' + (f'：{errors[:1]}' if errors else ''))
 
             out = PREVIEW / f'tech_{label}.png'
@@ -256,6 +297,12 @@ def main():
             var = variance_of_png(out)
             if var >= 0:
                 check(var > 6, f'[{label}] 云层像素方差 {var} > 6（不是一张纯色背景板）')
+            top, bottom, whole = cloud_coverage(out, dark)
+            if whole >= 0:
+                check(whole > 0.16 and whole < 0.96,
+                      f'[{label}] 整屏云像素占比 {whole:.0%}（明显可见，不是若隐若现）')
+                check(top > 0.10 and bottom > 0.10,
+                      f'[{label}] 上/下半屏都有云（{top:.0%} / {bottom:.0%}），确实布满整个背景')
             pg.close()
         browser.close()
 

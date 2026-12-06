@@ -30,14 +30,14 @@ export const CLOUD_INLINE_SCRIPT = String.raw`<script>
     ' float c1=fbm(q*1.6+vec2(t*.06,t*.012));',
     ' float c2=fbm(q*(2.2+layers*1.4)+vec2(-t*.035,t*.02)+7.3);',
     ' float c=c1*.70+c2*(.26+layers*.18);',
-    ' float lo=.40+uContrast*.06,hi=.74+uContrast*.14;',
-    ' float d=smoothstep(lo,hi,c);d*=mix(.52,1.,1.-uv.y);d=clamp(d*uCover,0.,1.);',
-    ' vec3 lit=mix(uCloud*.84,vec3(1.),smoothstep(.50,.98,c1+.18));',
+    ' float lo=.32+uContrast*.05,hi=.66+uContrast*.12;',
+    ' float d=smoothstep(lo,hi,c);d*=mix(.86,1.,1.-uv.y);d=clamp(d*uCover,0.,1.);',
+    ' vec3 lit=mix(uCloud*.86,vec3(1.),smoothstep(.42,.90,c1+.18));',
     ' float rim=smoothstep(lo,lo+.09,c)-smoothstep(hi-.09,hi,c);',
-    ' lit+=vec3(clamp(rim,0.,1.))*.10;',
+    ' lit+=vec3(clamp(rim,0.,1.))*.12;',
     ' vec3 col=mix(sky,lit,d);',
     ' float vig=smoothstep(1.25,.35,length((uv-.5)*vec2(1.15,1.)));',
-    ' col*=mix(.94,1.,vig);gl_FragColor=vec4(col,1.);',
+    ' col*=mix(.97,1.,vig);gl_FragColor=vec4(col,1.);',
     '}'
   ].join('\n');
   function rgb(s){
@@ -69,13 +69,13 @@ export const CLOUD_INLINE_SCRIPT = String.raw`<script>
     var U={};['uRes','uTime','uSpeed','uCount','uCover','uContrast','uSkyTop','uSkyBottom','uCloud']
       .forEach(function(k){U[k]=gl.getUniformLocation(pr,k);});
     function palette(){
-      gl.uniform3fv(U.uSkyTop,rgb(css('--tech-sky-top','#2b6fd6')));
-      gl.uniform3fv(U.uSkyBottom,rgb(css('--tech-sky-bottom','#a9d8ff')));
+      gl.uniform3fv(U.uSkyTop,rgb(css('--tech-sky-top','#1a55c0')));
+      gl.uniform3fv(U.uSkyBottom,rgb(css('--tech-sky-bottom','#86c8f7')));
       gl.uniform3fv(U.uCloud,rgb(css('--tech-cloud','#ffffff')));
       gl.uniform1f(U.uSpeed,parseFloat(css('--tech-cloud-speed','.85'))||.85);
       gl.uniform1f(U.uCount,parseFloat(css('--tech-cloud-count','6'))||6);
-      gl.uniform1f(U.uCover,parseFloat(css('--tech-cloud-cover','.92'))||.92);
-      gl.uniform1f(U.uContrast,parseFloat(css('--tech-cloud-contrast','.42'))||.42);
+      gl.uniform1f(U.uCover,parseFloat(css('--tech-cloud-cover','1'))||1);
+      gl.uniform1f(U.uContrast,parseFloat(css('--tech-cloud-contrast','.34'))||.34);
     }
     function resize(){
       var dpr=Math.min(window.devicePixelRatio||1,1.75);

@@ -131,7 +131,10 @@ export default function HomePage() {
 
   return (
     <div className="page-root rv-page st-page" ref={ref}>
-      <div id="bg" aria-hidden="true"></div>
+      {/* 全屏 Cloud Shader 背板：position:fixed / inset:0 / z-index:-1，
+          一个 canvas 铺满整个视口、贯穿所有 section（不再是 Hero 局部一块）。
+          speed / count 从这里下发给 mountCloudShader()。 */}
+      <div id="bg" data-cloud-speed="0.85" data-cloud-count="6" aria-hidden="true"></div>
 
       {/* ══ 顶栏：品牌 + 六项导航 + CTA（store 骨架） ══ */}
       <header className="rv-head st-nav">
@@ -173,13 +176,10 @@ export default function HomePage() {
 
       <main className="rv-main st-main">
         {/* ══ Hero：左文案 / 右 Find your domain ══ */}
-        {/* Cloud Shader 背景板：程序化 FBM 云铺满 Hero，canvas 不透明。
-            参数语义对齐 Aceternity（speed / count / colors），配色读 --tech-* 令牌，
-            暂停动效时仍保留一帧清晰静态云 —— 「要有可见度」不依赖开关。 */}
+        {/* cloud-bg / tech-cloud 只作为语义标记：真正的全屏云画在 #bg 上，
+            这里保持透明，避免自己的天空渐变把整屏云挡住。 */}
         <section
           className="rv-hero rv-reveal yn-hero st-hero cloud-bg tech-cloud"
-          data-cloud-speed="0.85"
-          data-cloud-count="6"
           style={{ '--i': 0 } as CSSProperties}
         >
           <div className="yn-hero-grid st-hero-grid">
