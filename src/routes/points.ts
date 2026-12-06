@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { pickSettings } from '../lib/settingsCache.js';
 import { POINT_DEFAULTS } from '../lib/pointDefaults.js';
 import { ensureShowcaseReward } from '../lib/showcaseReward.js';
 import { ensureComboReward, comboRewardStatus } from '../lib/comboReward.js';
@@ -18,14 +19,17 @@ import {
 
 const app = new Hono();
 
-/** 读取积分规则设置 */
+/** 读取积分规则设置
+ *
+ * 旧版每次查价 / 查余额 / WHOIS / 兑换预览都跑一次 `SELECT ... WHERE key IN (...)`，
+ * 是高频路径上最隐蔽的一笔 D1 rows read。改走 settingsCache 统一入口：
+ * 命中 isolate 缓存时 0 次 D1，冷启动也只共用那 1 次全表读取。
+ * 后台保存设置会统一 invalidateSettings()，口径与 /api/config 一致。 */
 export async function pointRules(env) {
-  const rows = await env.DB.prepare(
-    `SELECT key, value FROM settings WHERE key IN
-     ('checkin_points','domain_cost','short_domain_cost','short_domain_len','initial_points','root_point_costs')`
-  ).all();
-  const m = {};
-  for (const r of rows.results || []) m[r.key] = r.value;
+  const m = await pickSettings(env, [
+    'checkin_points', 'domain_cost', 'short_domain_cost',
+    'short_domain_len', 'initial_points', 'root_point_costs',
+  ]);
   const num = (k, d) => {
     const n = Number(m[k]);
     return Number.isFinite(n) && m[k] !== undefined && m[k] !== '' ? n : d;

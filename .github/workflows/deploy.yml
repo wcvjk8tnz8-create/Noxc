@@ -168,6 +168,10 @@ jobs:
       - name: D1 读取第二轮回归（静态资源零 D1 / 配置统一缓存）
         run: npx tsx scripts/d1-read-phase2-regression.ts
 
+      # 2026-12-05 晚额度再次打满：会话 JOIN / OAuth fresh / 建表 DDL / 欠单查询
+      - name: D1 读取第三轮回归（会话缓存 / 配置 helper / 建表守卫 / 闸门快路径）
+        run: npx tsx scripts/d1-read-phase3-regression.ts
+
       - name: 数据备份导出与汇入回归
         run: npx tsx scripts/backup-regression.ts
 

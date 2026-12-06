@@ -17,7 +17,7 @@
 import { mergeRootEnv } from '../lib/rootStore.js';
 import { ensureMigrations } from '../lib/runtimeMigrations.js';
 import { invalidateSettings } from '../lib/settingsCache.js';
-import { loadUser } from './auth.js';
+import { loadUser, clearSessionCache } from './auth.js';
 
 /** 静态资源路径：Worker 只需把它交给 ASSETS，不需要任何数据库上下文 */
 const ASSET_EXT = /\.(?:css|js|mjs|map|json|txt|xml|png|jpe?g|webp|gif|ico|svg|woff2?|ttf|otf|eot|mp4|webmanifest)$/i;
@@ -52,8 +52,9 @@ export async function bootstrap(c: any, next: () => Promise<void>): Promise<any>
   // 静态资源：连 c.set 都不做，彻底零 D1
   if (isStaticAsset(path)) return next();
 
-  // 后台保存配置后前端带 ?_= 刷新：强制绕过本地配置缓存，保证「保存即生效」
-  if (fresh) invalidateSettings();
+  // 后台保存配置后前端带 ?_= 刷新：强制绕过本地配置缓存，保证「保存即生效」；
+  // 登录态缓存也一起清，避免刚改完角色 / 封禁却还读 15 秒前的旧 user。
+  if (fresh) { invalidateSettings(); clearSessionCache(); }
 
   await ensureMigrations(c.env);
 

@@ -246,12 +246,15 @@ async function main() {
     await ensureMigrations(env);
     const first = calls.length;
     const updates1 = calls.filter((q) => /^UPDATE subdomains SET root_domain/.test(q)).length;
-    /* 模拟另一个 isolate 冷启动：只清模块级标记，D1 里的 marker 保留 */
+    /* 模拟另一个 isolate 冷启动：清模块级标记 + 清 settings 缓存，
+       D1 里的 marker 保留。2026-12-06 起 marker 改走 settingsCache，
+       与 mergeRootEnv 共用同一次全表读取，冷启动首请求从 2 次降到 1 次。 */
     __resetMigrationsForTest();
+    invalidateSettings();
     calls.length = 0;
     await ensureMigrations(env);
-    check(calls.length === 1 && /^SELECT value FROM settings WHERE key = \?/.test(calls[0]),
-      `新 isolate 冷启动只读 1 行 marker（实测 ${calls.length} 次：${calls[0] || ''}）`);
+    check(calls.length === 1 && /^SELECT key, value FROM settings$/.test(calls[0]),
+      `新 isolate 冷启动只读 1 次全表（marker 与配置共用，实测 ${calls.length} 次：${calls[0] || ''}）`);
     check(updates1 === 0, '首次也不跑全表回填（列已齐全）');
     check((await readSettingFresh(env, 'runtime_migrations_v3')) === '1',
       'marker 已写入 settings，跨 isolate 共享');

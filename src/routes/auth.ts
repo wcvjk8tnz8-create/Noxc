@@ -200,7 +200,10 @@ app.post('/logout', async (c) => {
 app.get('/me', async (c) => {
   const u = c.get('user');
   if (!u) return fail(c, '未登录', 401, { needLogin: true });
-  const full = await c.env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(u.id).first();
+  /* loadUser 的 JOIN 已经 SELECT u.*，整行挂在 u.raw 上：
+     旧版这里再跑一次 SELECT * FROM users，是每个页面首屏多余的一笔 D1。
+     缓存未命中或老调用方没有 raw 时仍回退查库，行为不变。 */
+  const full = u.raw || await c.env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(u.id).first();
   const used = await c.env.DB.prepare(
     "SELECT COUNT(*) AS n FROM subdomains WHERE user_id = ? AND status IN ('pending','approved','suspended')"
   )

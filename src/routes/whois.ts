@@ -1,4 +1,5 @@
 import { EXTERNAL_LABEL } from './externalDomains.js';
+import { readSetting } from '../lib/settingsCache.js';
 import { Hono } from 'hono';
 import { ok, fail } from '../lib/util.js';
 import { lookupLabel } from './subdomains.js';
@@ -29,10 +30,10 @@ function maskEmail(e) {
   return name.slice(0, keep) + '***' + s.slice(at);
 }
 
-/** whois_holder: masked（默认，脱敏）| none（不显示）| full（完整，需谨慎） */
+/** whois_holder: masked（默认，脱敏）| none（不显示）| full（完整，需谨慎）
+ *  公开 WHOIS 是高频路径，走 settingsCache 统一入口，命中缓存 0 次 D1。 */
 async function holderMode(env) {
-  const row = await env.DB.prepare("SELECT value FROM settings WHERE key = 'whois_holder'").first();
-  const v = String(row?.value || 'masked').toLowerCase();
+  const v = String((await readSetting(env, 'whois_holder')) || 'masked').toLowerCase();
   return ['masked', 'none', 'full'].includes(v) ? v : 'masked';
 }
 

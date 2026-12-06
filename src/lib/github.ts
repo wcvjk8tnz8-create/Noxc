@@ -17,7 +17,7 @@
  * 也支持 Worker Secrets（GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET）注入。
  * Secret 与 access_token 只在 Worker 侧使用，绝不下发浏览器。
  */
-import { readSettingFresh } from './settingsCache.js';
+import { readSettingFresh, pickSettings } from './settingsCache.js';
 import { maskSecret } from './nodeloc.js';
 
 export const GITHUB_PROVIDER = 'github';
@@ -104,9 +104,19 @@ export async function githubConfig(env: any): Promise<GithubConfig> {
   };
 }
 
-/** 公开配置只下发布尔值，前端据此决定是否渲染登录 / 绑定入口 */
+/** 公开配置只下发布尔值，前端据此决定是否渲染登录 / 绑定入口。
+ *  与 nodelocEnabled 同理：旧版每次 /api/config 重建都跑 7 次 readSettingFresh，
+ *  这里改读 settingsCache 的缓存 Map（命中 0 次 D1），真正的 OAuth 流程
+ *  仍由 githubConfig() 走 fresh，改密钥即时生效。 */
 export async function githubEnabled(env: any): Promise<boolean> {
-  try { return (await githubConfig(env)).enabled; } catch { return false; }
+  try {
+    const m = await pickSettings(env, [
+      'github_enabled', 'github_client_id', 'github_client_secret',
+    ]);
+    const cid = pick(m.github_client_id, env?.GITHUB_CLIENT_ID);
+    const csec = pick(m.github_client_secret, env?.GITHUB_CLIENT_SECRET);
+    return pick(m.github_enabled, env?.GITHUB_ENABLED, '0') === '1' && !!(cid && csec);
+  } catch { return false; }
 }
 
 /** 回调地址强制 https（GitHub OAuth App 的 callback URL 必须逐字符一致） */

@@ -22,7 +22,7 @@ import { expiryRules } from './lib/expiry.js';
 import { rootPageFor } from './html/rootPages.js';
 import { spaFallbackPaths } from './lib/spaRoutes.js';
 import { Hono } from 'hono';
-import { requireAuth, requireAdmin } from './middleware/auth.js';
+import { requireAuth, requireAdmin, clearSessionCache } from './middleware/auth.js';
 import { bootstrap } from './middleware/bootstrap.js';
 import { energyDebtGuard } from './middleware/energyDebt.js';
 import { ok, fail, defaultQuotaOf } from './lib/util.js';
@@ -202,6 +202,9 @@ app.use('*', async (c, next) => {
        积分规则…），本 isolate 的 30 秒缓存必须立刻作废，否则「保存即生效」会
        被缓存拖住。跨 isolate 由前端 ?_= 强制 fresh 兜底。 */
     invalidateSettings();
+    /* 登录态 isolate 缓存同步失效：后台封禁 / 改角色 / 改配额 / 用户自己改资料
+       后，下一次请求必须重新读 sessions JOIN users，不能拿 15 秒前的旧 user。 */
+    clearSessionCache();
     const p = new URL(c.req.url).pathname;
     if (/^\/api\/(admin\/)?subdomains/.test(p)
       || /^\/api\/auth\/register/.test(p)

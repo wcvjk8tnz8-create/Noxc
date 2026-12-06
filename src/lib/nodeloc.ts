@@ -14,7 +14,7 @@
  * 配置优先级：后台「站点设置」 > Worker 环境变量 > 关闭。
  * Client Secret 只在服务端使用，绝不下发到 /api/config 或前端。
  */
-import { readSettingFresh } from './settingsCache.js';
+import { readSettingFresh, pickSettings } from './settingsCache.js';
 
 export const NODELOC_PROVIDER = 'nodeloc';
 export const NODELOC_AUTHORIZE = 'https://www.nodeloc.com/oauth-provider/authorize';
@@ -95,10 +95,24 @@ export async function nodelocConfig(env: any): Promise<NodelocConfig> {
   };
 }
 
-/** 公开配置只下发一个布尔值，前端据此决定是否渲染登录按钮 */
+/** 公开配置只下发一个布尔值，前端据此决定是否渲染登录按钮
+ *
+ * 旧版直接调 nodelocConfig()，后者为了「管理员改密钥立即生效」对 6 个 key
+ * 各跑一次 readSettingFresh —— 但 /api/config 只是要一个布尔，不需要任何凭据明文。
+ * 每次整响应缓存过期（每个 isolate 每 30 秒）就白烧 6 次 D1 rows read。
+ *
+ * 这里改走 settingsCache 的缓存 Map：命中 0 次 D1；后台保存设置会
+ * invalidateSettings()、带 ?_= 的请求会强制 fresh，布尔最多滞后 30 秒，
+ * 与 /api/config 其余字段完全同口径。真正的 OAuth 流程仍走 nodelocConfig()
+ * 的 fresh 读取，改密钥即时生效，不受影响。 */
 export async function nodelocEnabled(env: any): Promise<boolean> {
   try {
-    return (await nodelocConfig(env)).enabled;
+    const m = await pickSettings(env, [
+      'nodeloc_enabled', 'nodeloc_client_id', 'nodeloc_client_secret',
+    ]);
+    const cid = pick(m.nodeloc_client_id, env?.NODELOC_CLIENT_ID);
+    const csec = pick(m.nodeloc_client_secret, env?.NODELOC_CLIENT_SECRET);
+    return pick(m.nodeloc_enabled, env?.NODELOC_ENABLED, '0') === '1' && !!(cid && csec);
   } catch {
     return false;
   }

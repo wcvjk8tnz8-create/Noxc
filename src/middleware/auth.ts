@@ -7,6 +7,43 @@ const TTL_MS = 30 * 24 * 3600 * 1000; // 默认 30 天
 const TTL_REMEMBER_MS = 90 * 24 * 3600 * 1000; // 记住我：90 天
 const TTL_SHORT_MS = 24 * 3600 * 1000; // 未勾选：1 天
 
+/** 登录态 isolate 缓存：一个页面首屏常并发打 4~6 个 /api/* GET，
+ *  旧版每个请求都跑一次 `sessions JOIN users`，是 D1 rows read 的线性放大器。
+ *  这里按 (D1 binding, token) 缓存 15 秒：
+ *    · 同一页面内的所有接口共用 1 次 JOIN
+ *    · 15 秒上限，封禁 / 改角色 / 配额变更最多滞后 15 秒
+ *    · 任何成功的写操作（含后台封禁）由 index.ts 统一 clearSessionCache()
+ *    · 登出由 destroySession 精确失效该 token
+ *    · 带 ?_= 的强制刷新请求也清一次，保证「保存即生效」跨 isolate 不卡
+ *  WeakMap 按 env.DB 隔离，回归里多个内存库不会互相串用户。 */
+export const SESSION_CACHE_TTL = 15_000;
+const SESSION_CACHE_MAX = 4000;
+type SessionHit = { at: number; user: any };
+let sessionCaches = new WeakMap<object, Map<string, SessionHit>>();
+const fallbackSessions = new Map<string, SessionHit>();
+
+function sessionMapFor(env: any): Map<string, SessionHit> {
+  const db = env?.DB;
+  if (!db || typeof db !== 'object') return fallbackSessions;
+  let m = sessionCaches.get(db as object);
+  if (!m) { m = new Map(); sessionCaches.set(db as object, m); }
+  return m;
+}
+
+/** 失效会话（登出）。WeakMap 没有遍历 API，整体换掉即可：
+ *  写操作本来就清全场，这里多清一次代价可忽略。 */
+export function invalidateSession(token?: string): void {
+  if (!token) { clearSessionCache(); return; }
+  fallbackSessions.delete(token);
+  sessionCaches = new WeakMap<object, Map<string, SessionHit>>();
+}
+
+/** 全量清空：写操作中间件 / ?_= 强制刷新调用 */
+export function clearSessionCache(): void {
+  fallbackSessions.clear();
+  sessionCaches = new WeakMap<object, Map<string, SessionHit>>();
+}
+
 export async function createSession(c, userId, remember = true) {
   const token = randomToken(32);
   const ttl = remember ? TTL_REMEMBER_MS : TTL_SHORT_MS;
@@ -49,8 +86,19 @@ export async function loadUser(c): Promise<void> {
   c.set('user', null);
   const token = parseCookies(c.req.header('cookie'))[COOKIE];
   if (!token) return;
+
+  const cache = sessionMapFor(c.env);
+  const hit = cache.get(token);
+  if (hit && Date.now() - hit.at < SESSION_CACHE_TTL) {
+    const u = hit.user;
+    if (u && Number(u.expiresAt) >= now()) { c.set('user', u); return; }
+    cache.delete(token);   // 会话已过期，重新查库
+  }
+
+  /* u.* 一次带齐 /api/auth/me 需要的 created_at 等字段：
+     raw 挂在 context 上，/me 不用再单独 SELECT * FROM users（又省 1 次 D1）。 */
   const row = await c.env.DB.prepare(
-    `SELECT s.user_id, s.expires_at, u.email, u.role, u.status, u.quota, u.ban_reason
+    `SELECT s.user_id, s.expires_at, u.*
      FROM sessions s JOIN users u ON u.id = s.user_id
      WHERE s.token = ?`
   )
@@ -59,7 +107,7 @@ export async function loadUser(c): Promise<void> {
   if (!row || row.expires_at < now()) return;
   // quota < 0 表示不限量；管理员始终不限量
   const quota = row.role === 'admin' ? UNLIMITED : row.quota;
-  c.set('user', {
+  const user = {
     id: row.user_id,
     email: row.email,
     role: row.role,
@@ -68,7 +116,15 @@ export async function loadUser(c): Promise<void> {
     quotaUnlimited: quota < 0 || row.role === 'admin',
     ban_reason: row.ban_reason,
     token,
-  });
+    expiresAt: row.expires_at,
+    raw: { ...row, id: row.user_id },
+  };
+  c.set('user', user);
+  cache.set(token, { at: Date.now(), user });
+  if (cache.size > SESSION_CACHE_MAX) {
+    const oldest = cache.keys().next().value;
+    if (oldest) cache.delete(oldest);
+  }
 }
 
 /** 兼容既有挂载点：Hono 中间件形式 */
@@ -93,4 +149,5 @@ export async function requireAdmin(c, next) {
 
 export async function destroySession(c, token) {
   await c.env.DB.prepare('DELETE FROM sessions WHERE token = ?').bind(token).run();
+  invalidateSession(token);
 }

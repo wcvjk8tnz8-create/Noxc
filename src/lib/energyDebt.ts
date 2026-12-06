@@ -47,14 +47,61 @@ export async function energyDebtGateEnabled(env: any): Promise<boolean> {
 
 const cache = new Map<number, { at: number; data: EnergyDebt }>();
 
-/** 清空所有 isolate 缓存（改开关时用）。 */
+/* ── 全站「欠能量用户集合」缓存 ─────────────────────────────────────────
+   闸门挂在每条非白名单 API 上。旧版对每个登录用户每个请求都跑一次
+   `SELECT ... FROM nodeloc_energy_orders WHERE user_id = ?`（连子查询带出
+   付回单），页面首屏 5~8 个接口就是 5~8 次 D1。绝大多数用户根本没有欠单。
+
+   改成：每个 isolate / 每个 D1 binding 每 30 秒只查一次
+   `SELECT DISTINCT user_id ...`，得到全站欠款用户集合；不在集合里的用户
+   直接放行，0 次 per-user 查询。集合按 env.DB 隔离，回归多库不串数据。
+   订单状态变更 / 闸门开关切换都会清掉它，不会把人锁住或漏锁。 */
+type DebtorSet = { at: number; set: Set<number> };
+let debtorCaches = new WeakMap<object, DebtorSet>();
+const fallbackDebtors: DebtorSet = { at: 0, set: new Set() };
+
+function debtorCacheFor(env: any): DebtorSet {
+  const db = env?.DB;
+  if (!db || typeof db !== 'object') return fallbackDebtors;
+  let m = debtorCaches.get(db as object);
+  if (!m) { m = { at: 0, set: new Set() }; debtorCaches.set(db as object, m); }
+  return m;
+}
+
+/** 清空所有 isolate 缓存（改开关 / 回归时用）。 */
 export function clearEnergyDebtCache(): void {
   cache.clear();
+  debtorCaches = new WeakMap<object, DebtorSet>();
+  fallbackDebtors.at = 0;
+  fallbackDebtors.set.clear();
 }
 
 /** 用户状态变了（转出 / 付回确认 / 撤销 / 追回）立刻失效，不用等 30 秒。 */
 export function invalidateEnergyDebt(userId: number | string): void {
   cache.delete(Number(userId));
+  /* 集合可能刚加入或刚移除这个用户，必须整体作废 */
+  debtorCaches = new WeakMap<object, DebtorSet>();
+  fallbackDebtors.at = 0;
+  fallbackDebtors.set.clear();
+}
+
+async function loadDebtorSet(env: any): Promise<Set<number>> {
+  const box = debtorCacheFor(env);
+  if (Date.now() - box.at < DEBT_TTL) return box.set;
+  const set = new Set<number>();
+  try {
+    const { results } = await env.DB.prepare(
+      `SELECT DISTINCT user_id FROM nodeloc_energy_orders
+        WHERE kind = 'out' AND status IN ('pending','completed','disputed')`
+    ).all();
+    for (const r of (results || []) as any[]) {
+      const id = Number(r?.user_id);
+      if (Number.isFinite(id) && id > 0) set.add(id);
+    }
+  } catch { /* 表未建 / D1 抖动：fail-open，与原本 catch 口径一致，绝不误锁全站 */ }
+  box.at = Date.now();
+  box.set = set;
+  return set;
 }
 
 /**
@@ -70,6 +117,14 @@ export async function getEnergyDebt(env: any, userId: number, role = ''): Promis
   if (!gateEnabled) return { ...empty, gateEnabled: false };
   const hit = cache.get(Number(userId));
   if (hit && Date.now() - hit.at < DEBT_TTL) return hit.data;
+
+  /* 快路径：不在全站欠款集合里 → 直接返回空，连一次 per-user 查询都不打。
+     集合本身由 loadDebtorSet 每 30 秒 / 每 isolate 只查一次。 */
+  if (!(await loadDebtorSet(env)).has(Number(userId))) {
+    const clean: EnergyDebt = { ...empty, gateEnabled: true };
+    cache.set(Number(userId), { at: Date.now(), data: clean });
+    return clean;
+  }
 
   let data: EnergyDebt = { ...empty, gateEnabled: true };
   try {

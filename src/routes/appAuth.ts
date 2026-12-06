@@ -26,8 +26,13 @@ const app = new Hono();
 
 const CODE_TTL = 5 * 60 * 1000;
 
-/** 幂等建表：与 abuse.ts 同口径，不依赖部署脚本先跑 migration。 */
+/** 幂等建表：与 abuse.ts 同口径，不依赖部署脚本先跑 migration。
+ *  加 WeakSet 守卫：同一个 isolate 里多次 issue / exchange 不再重复发
+ *  CREATE TABLE + CREATE INDEX（旧版每次授权都白烧 2 次 D1）。 */
+const ensured = new WeakSet<object>();
 async function ensureTable(env: any) {
+  const db = env?.DB;
+  if (db && typeof db === 'object' && ensured.has(db as object)) return;
   await env.DB.prepare(
     `CREATE TABLE IF NOT EXISTS app_auth_codes (
        code TEXT PRIMARY KEY,
@@ -40,6 +45,7 @@ async function ensureTable(env: any) {
      )`
   ).run();
   await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_app_auth_exp ON app_auth_codes(exp)').run();
+  if (db && typeof db === 'object') ensured.add(db as object);
 }
 
 function cleanCode(raw: unknown) {

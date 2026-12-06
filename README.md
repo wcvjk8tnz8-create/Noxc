@@ -2524,3 +2524,47 @@ Find your domain 只在浏览器本机组装域名，`Check` 如实说明「本�
 - 让独立页 `fetch('/api/config')` 查后缀 → 暂停期直接烧 D1，违背零请求铁律。
 - 把上一版的 chips / 双语 / 随机传送加回来 → 破坏 1:1 排版，回归会拦。
 - `Check` 按钮假装查可用性 → 本页零请求，必须如实导流到注册页。
+
+### Z.22 · D1 每日读取额度再次被打满（2026-12-05 晚）与第三轮收口
+
+**现象**：前两轮（公开统计持久化快照、`/api/config` 整响应缓存、静态资源零 D1、
+`settingsCache` 统一配置层、运行时补列跨 isolate 幂等）上线后，额度仍会在夜间被打满。
+复盘发现漏的全是**「每请求固定成本」**——单次只有 1 次 rows read，但乘以整页
+首屏 5~8 个并发接口、乘以访问量，就是线性放大器：
+
+1. `loadUser` 对每个带 Cookie 的 `/api/*` 都跑一次 `sessions JOIN users`；
+   一个页面首屏 5~8 个接口 = 5~8 次。`/api/auth/me` 还再单独 `SELECT * FROM users`。
+2. `buildConfigData` 每次重建都调 `nodelocEnabled` / `githubEnabled`，两者为
+   「管理员改密钥即时生效」各跑 6 / 7 次 `readSettingFresh` —— 但公开配置只要布尔值。
+3. `pointRules` 在查价 / 查余额 / WHOIS / 兑换预览都直查一次 `settings WHERE key IN`。
+4. WHOIS 的 `holderMode` 每次公开查询直查一次 `settings`。
+5. `energy.ts` 的 `ensureTable` 没有任何守卫，而 `/api/energy/debt` 是**每次整页加载**
+   都打的接口 → 每请求固定 3 条 CREATE + 1 条 PRAGMA + 最多 6 条 ALTER。
+6. `energyDebtGuard` 对每个登录用户每条 API 都跑一次带子查询的欠单查询，
+   绝大多数用户根本没有欠单。
+
+**第三轮改法**（口径与前两轮一致：缓存命中 0 次 D1，写操作统一失效，跨 isolate 靠 `?_=`）：
+
+| 位置 | 改法 |
+|---|---|
+| `middleware/auth.ts` | 按 `env.DB` 隔离的 15 秒会话缓存（WeakMap），`SELECT u.*` 一次带齐；`u.raw` 挂到 context |
+| `routes/auth.ts` | `/api/auth/me` 复用 `u.raw`，不再单独查用户行 |
+| `lib/nodeloc.ts` / `lib/github.ts` | 新增缓存版 `xxxEnabled()` 只下发布尔；真正 OAuth 流程仍 `readSettingFresh` |
+| `routes/points.ts` | `pointRules` 改走 `pickSettings` |
+| `routes/whois.ts` | `holderMode` 改走 `readSetting` |
+| `lib/runtimeMigrations.ts` | marker 改走 `readSetting`（与 `mergeRootEnv` 共用那 1 次全表读），写后 `invalidateSettings()` |
+| `routes/energy.ts` | `ensureTable` 加 `WeakSet` + `settings` marker 双重守卫；`/debt` 给无欠款用户种 5 分钟 `noxc_nodebt` |
+| `routes/appAuth.ts` | 授权码建表加 `WeakSet` 守卫 |
+| `lib/energyDebt.ts` | 全站欠款用户集合缓存（30 秒），非欠款用户零 per-user 查询；订单变更即时失效 |
+| `app/lib/runtime.ts` | 正常用户整页加载凭凭证跳过 `/debt`；接口返回 `ENERGY_DEBT_REQUIRED` 时**强制复查** |
+
+**安全口径不变**：凭证只节流请求，真正的权限判定仍在 `energyDebtGuard`；
+伪造 `noxc_nodebt` 不会绕过服务端 403。后台任何写操作、`?_=` 强制刷新、
+登出、订单状态变更都会清掉对应缓存，封禁 / 改角色 / 改密钥最多滞后 15 秒。
+
+**验证**：`scripts/d1-read-phase3-regression.ts` 真跑 `bootstrap + energyDebtGuard +
+energyRoutes` + 计数型内存 D1，**28 项全绿**，含反向对照（禁用会话缓存后 6 请求回到
+6 次 JOIN；开关齐备时 OAuth 布尔仍为 true；首次升级确实跑 DDL 而第二次 0 条）。
+12 个带 Cookie 接口实测总 D1 调用从 ≥12 降到 **3 次**（1 次配置全表 + 1 次 JOIN +
+1 次欠款集合）。CI 已加同名步骤；D1 一 / 二轮、能量 307、App 129、健康巡检 1105
+及全量 34 套回归同步通过。

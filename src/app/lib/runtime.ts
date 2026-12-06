@@ -148,6 +148,17 @@ type DebtView = {
 };
 
 const DEBT_OVERLAY_ID = 'noxcDebtOverlay';
+/* 无欠款凭证：/api/energy/debt 确认没欠单时由服务端种 5 分钟短期 Cookie。
+   正常用户整页加载直接跳过这次 API（旧版每次进站都打一次，连带一次
+   sessions JOIN + 一次能量订单查询）。服务端硬闸门仍在，且任何接口返回
+   403 ENERGY_DEBT_REQUIRED 都会 force 复查并清掉凭证，不会被 Cookie 绕过。 */
+const NO_DEBT_COOKIE = 'noxc_nodebt';
+
+function hasNoDebtCookie(): boolean {
+  try {
+    return document.cookie.split(';').some((p) => p.trim().startsWith(NO_DEBT_COOKIE + '=1'));
+  } catch { return false; }
+}
 
 function debtRequest(path: string, body?: any): Promise<any> {
   return fetch(path, {
@@ -245,8 +256,11 @@ function renderDebtOverlay(d: DebtView): void {
   };
 }
 
-/** 每次进入页面都查一次；未登录 / 管理员 / 闸门关闭时不会遮挡。 */
-export async function mountEnergyDebtGate(): Promise<void> {
+/** 进入页面时检查；未登录 / 管理员 / 闸门关闭时不会遮挡。
+ *  正常用户带 5 分钟 noxc_nodebt 凭证时直接跳过请求（0 次 API / 0 次 D1）。
+ *  force=true 用于接口已返回 ENERGY_DEBT_REQUIRED 的情况，必须无视凭证复查。 */
+export async function mountEnergyDebtGate(force = false): Promise<void> {
+  if (!force && hasNoDebtCookie()) { removeDebtOverlay(); return; }
   const r = await debtRequest('/api/energy/debt');
   if (r.success && r.blocked) renderDebtOverlay(r);
   else removeDebtOverlay();
@@ -277,9 +291,10 @@ export const api = {
       const p = location.pathname.replace(/\/+$/, '') || '/';
       if (!['/', '/index', '/index.html', '/login', '/login.html', '/home', '/home.html'].includes(p)) location.href = '/login';
     }
-    // 服务端硬闸门：绕过前端直接打功能 API 也会收到 403，这里立刻补上遮挡层
+    // 服务端硬闸门：绕过前端直接打功能 API 也会收到 403，这里立刻强制复查
+    // （不能吃 5 分钟免查询凭证，否则刚产生的欠单会被旧 Cookie 盖住）
     if (res.status === 403 && data.code === 'ENERGY_DEBT_REQUIRED') {
-      void mountEnergyDebtGate();
+      void mountEnergyDebtGate(true);
     }
     if (!data.success) {
       // 保留 extra（如 captchaRequired），调用方可据此重新领图；

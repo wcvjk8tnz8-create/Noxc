@@ -29,7 +29,7 @@ import { rootRegLimitOf, userRootRegCount, bumpRootRegCount } from '../lib/rootL
 /** 与 subdomains.ts 同口径：被驳回不占配额。刻意内联，避免 energy → subdomains 的模块环。 */
 const QUOTA_STATUSES = "('pending','approved','suspended')";
 import { pointRules } from './points.js';
-import { invalidateSettings } from '../lib/settingsCache.js';
+import { invalidateSettings, readSetting } from '../lib/settingsCache.js';
 import {
   getEnergyDebt, invalidateEnergyDebt, clearEnergyDebtCache,
   energyDebtGateEnabled, ENERGY_DEBT_GATE_KEY,
@@ -45,8 +45,26 @@ import {
 const app = new Hono();
 const admin = new Hono();
 
+/** 能量订单表结构 marker：跨 isolate 幂等，正常库每个 isolate 只跑 0 次 DDL。
+ *  旧版 ensureTable 没有任何守卫，而 /api/energy/debt 是**每次整页加载**都打
+ *  的接口（前端全屏遮挡层），于是每个请求固定 3 条 CREATE + 1 条 PRAGMA +
+ *  最多 6 条 ALTER —— 是昨晚 D1 读取被打满最隐蔽的一处放大器。 */
+const ENERGY_SCHEMA_MARKER = 'nodeloc_energy_schema_v2';
+const energyTableReady = new WeakSet<object>();
+
 /** 幂等建表：与 abuse / appAuth 同口径，不依赖部署脚本先跑 migration。 */
 async function ensureTable(env: any) {
+  const db = env?.DB;
+  if (db && typeof db === 'object' && energyTableReady.has(db as object)) return;
+  /* marker 走 settingsCache：命中缓存 0 次 D1，冷启动也只共用那 1 次全表读 */
+  try {
+    const hit = await readSetting(env, ENERGY_SCHEMA_MARKER);
+    if (String(hit || '').trim() === '1') {
+      if (db && typeof db === 'object') energyTableReady.add(db as object);
+      return;
+    }
+  } catch { /* setting 表未建：继续走 DDL 兜底 */ }
+
   await env.DB.prepare(
     `CREATE TABLE IF NOT EXISTS nodeloc_energy_orders (
        order_id TEXT PRIMARY KEY,
@@ -84,6 +102,17 @@ async function ensureTable(env: any) {
   if (!names.has('target_fqdn')) await env.DB.prepare('ALTER TABLE nodeloc_energy_orders ADD COLUMN target_fqdn TEXT').run().catch(() => {});
   if (!names.has('target_label')) await env.DB.prepare('ALTER TABLE nodeloc_energy_orders ADD COLUMN target_label TEXT').run().catch(() => {});
   if (!names.has('target_root')) await env.DB.prepare('ALTER TABLE nodeloc_energy_orders ADD COLUMN target_root TEXT').run().catch(() => {});
+
+  /* 写 marker：其它 isolate 冷启动读 settingsCache 就能整段跳过这些 DDL。
+     写失败也只影响下次冷启动重试，不影响本次业务。 */
+  try {
+    await env.DB.prepare(
+      "INSERT INTO settings(key, value) VALUES (?, '1') " +
+      'ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+    ).bind(ENERGY_SCHEMA_MARKER).run();
+    invalidateSettings();   // 本 isolate 的 Map 里还没有这行
+  } catch { /* settings 表未建：下个 isolate 重试 */ }
+  if (db && typeof db === 'object') energyTableReady.add(db as object);
 }
 
 /* 紧急熔断标记由 schema.sql 的 INSERT OR IGNORE 在部署时幂等种入：
@@ -708,11 +737,25 @@ app.post('/reserved/redeem', async (c) => {
    保持可用，否则用户看不到欠款也付不回去。                              */
 
 /** 当前账号的欠款状态（前端全屏遮挡层每次进入页面都读它）。 */
+/** 无欠款凭证：服务端确认没欠单时种 5 分钟，前端整页加载就不再打这个接口；
+ *  有欠单 / 管理员 / 闸门关闭时立刻清除，保证遮挡层与硬闸门不受 Cookie 影响。
+ *  这只是请求节流，真正的权限判定仍在 energyDebtGuard，伪造 Cookie 没用。 */
+function setNoDebtCookie(c: any, clear: boolean): void {
+  try {
+    const secure = new URL(c.req.url).protocol === 'https:' ? 'Secure; ' : '';
+    const maxAge = clear ? 0 : 300;
+    c.header('Set-Cookie',
+      `noxc_nodebt=${clear ? '' : '1'}; Path=/; ${secure}SameSite=Lax; Max-Age=${maxAge}`,
+      { append: true });
+  } catch { /* 响应头不可写时忽略，不影响债务判定 */ }
+}
+
 app.get('/debt', async (c) => {
   const u = userOf(c);
   if (!u) return loginFirst(c);
   await ensureTable(c.env);
   const debt = await getEnergyDebt(c.env, Number(u.id), String(u.role || ''));
+  setNoDebtCookie(c, !!debt.blocked);
   return ok(c, debt);
 });
 
