@@ -206,6 +206,15 @@ jobs:
             echo "闸门已铲除，跳过"
           fi
 
+      # Store 独立页：纯静态自包含，零 API / 零 D1，暂停期也能单独打开。
+      - name: Store 独立页回归（结构 / 视觉参考 / 零请求）
+        run: |
+          if [ -f scripts/store-page-regression.ts ]; then
+            npx tsx scripts/store-page-regression.ts
+          else
+            echo "独立页已移除，跳过"
+          fi
+
       # 手机 / 平板适配：静态断言必跑（浏览器逐元素实拍在 mobile-render.py，
       # CI 无 Chromium 时自动跳过，本地有 Playwright 时出明暗实拍图）。
       - name: 移动端适配回归（顶栏 / 触控 / 断点 / 表格横滚）
