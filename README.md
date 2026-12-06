@@ -2672,3 +2672,47 @@ opacity 1 / mix-blend normal、Hero 背景透明。实拍 68 项、专项回归 
 与**两个根域名静态落地页**（内联脚本本来就是 `position:fixed` 全屏）。
 控制台 / 后台 / Store 独立页保持科技网格 + 玻璃质感，不铺云——后台表格压在
 高对比云纹上会严重损害可读性。用户若要连后台也铺，说一声即可加。
+
+#### Z.23.2 · 「被藏在了背后」：层叠上下文与实拍作弊规则（2026-12-06）
+
+用户第三次截图（iPad Safari，暗色）反馈「被藏在了背后」：线上整屏只剩
+黑底，**看不到任何云**，而本地 Chromium 实拍却显示云铺满整屏、覆盖率
+56%–65%。查到的是两个叠在一起的问题：
+
+**① 真正的根因：负 z-index 落到根层，被 html/body 不透明背景遮住。**
+`#bg` 是 `position:fixed; z-index:-1`，但 `.st-page`（`.page-root`）**没有**
+`position` / `z-index` / `isolation`，不建立 stacking context。于是 -1 一路
+落到根 stacking context，被 12.1 里 `html body { background-color:
+var(--tech-bg) !important }` 与 `html.page-store` 的不透明背景画在后面 ——
+WebKit / iPad Safari 上尤其明显。云根本没丢，是被藏到了背景背后。
+
+修法（第 13 段）：给 `.st-page` 加
+`position: relative !important; z-index: 1 !important; isolation: isolate;`
+建立独立层叠上下文。`#bg` 的 -1 就只在本层内生效，画在本层（透明）背景
+之后、header/main/footer 之前；而本层整体画在 body 背景之上，云必定可见。
+`relative` 不会成为 fixed 的 containing block，`#bg` 仍相对视口铺满。
+
+**② 本地实拍为什么没发现：测试 HTML 里偷偷加了一条生产没有的收口。**
+`tech-render.py` 的等效 DOM 里手写过
+`.page-root{position:relative;z-index:1}` 和 `.rv-head{position:relative}`，
+等于在测试里替生产把层叠问题补好了，覆盖率检查因此一直绿 —— 自欺欺人。
+这次把作弊规则**删掉**，实拍只用与线上完全相同的 5 份 CSS；覆盖率检查
+（整屏 41%–76%、上下半屏都 >10%）才真正成为守门员。并加回归断言：
+实拍脚本不得再出现该字面量、生产 CSS 必须含 `.st-page` 的
+relative / z-index:1 / isolate，实拍还要断言 computed `isolation:isolate`。
+
+**③ 顺带修顶栏「只剩半截」**：`shell.css` 7448 的 `.rv-head` 原本是
+`position: relative`，页面一滚动整条顶栏跟着上移，被 iPad Safari 半透明
+标签栏浮层盖住第一行（品牌 + 动作组），截图里只露下半截。改为
+`position: sticky; top: 0; z-index: 20; overflow: visible`，两行 Grid 完整
+固定在布局视口顶部；实拍断言 `headPos === sticky`。
+
+**④ 暗色云不再整屏刷白**：高光上限原来是 `vec3(1.0)`，把 `#7ea9e8` 的
+蓝云推成大片纯白，破坏「蓝 + 黑」主题。改成 `min(uCloud * 1.25, 白)`：
+亮色云仍是白（不变），暗色云保持蓝调。期间踩过一次 GLSL 变量名冲突
+（新增 `vec3 hi` 与已有 `float hi` 同名 → 编译失败静默降级到 CSS 兜底，
+覆盖率掉到 3% 才暴露），改名 `litHi` 并加回归断言锁死。
+
+验证：实拍 76 项全绿（亮 67% / 暗 41% / 手机 76% / 暂停 41%，上下半屏
+都有云；canvas 在 `#bg` 内、`.st-page` 层叠上下文、顶栏 sticky 全部断言）、
+专项回归 75 项、全量 36 套 0 失败。

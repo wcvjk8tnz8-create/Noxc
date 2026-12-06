@@ -88,6 +88,12 @@ const pkg = read('package.json');
   check(/float aspect = uRes\.x \/ max\(uRes\.y/.test(cloud)
     && /float aspect=uRes\.x\/max\(uRes\.y/.test(inline),
     '两个 shader 都做宽高比校正：390px 窄屏不会把云拉成竖条纹');
+  /* 三次收口踩过：新增 vec3 hi 与已有 float hi 同名 → GLSL 编译失败，
+     静默降级到 CSS 兜底（覆盖率从 41% 掉到 3% 才暴露）。 */
+  check(/vec3 litHi = min\(uCloud \* 1\.25/.test(cloud)
+    && /vec3 litHi=min\(uCloud\*1\.25/.test(inline)
+    && !/vec3 hi\s*=/.test(cloud) && !/vec3 hi=/.test(inline),
+    'shader 高光变量用 litHi，不与 float hi 冲突（防编译失败静默降级）');
 
   /* 暂停动效：冻结时间但保留一帧静态云 */
   check(/isMotionPaused/.test(cloud) && /dataset\.motion === 'paused'/.test(cloud)
@@ -151,6 +157,20 @@ const pkg = read('package.json');
   check(/html body\.page-home\.page-store \.rv-main > section[\s\S]{0,300}background: transparent !important/.test(skin)
     && /html body\.page-home\.page-store \.rv-hero \{ background-image: none/.test(skin),
     'main / 所有 section / Hero 背景透明，云能贯穿整页而不是只占上半块');
+  /* ★ 2026-12-06 三次收口：用户截图「被藏在了背后」。
+     根因：#bg 是 z-index:-1，但 .st-page 没建立 stacking context，负 z-index
+     落到根层被 html/body 不透明背景遮住（iPad Safari 尤其明显）。本地实拍
+     当时在测试 HTML 里手写了 .page-root{position:relative;z-index:1} 才看到云，
+     生产 CSS 却漏了 —— 自欺欺人。这次补齐并锁死。 */
+  check(/html body\.page-home\.page-store \.st-page \{[\s\S]{0,400}position: relative !important[\s\S]{0,200}z-index: 1 !important[\s\S]{0,100}isolation: isolate/.test(skin),
+    '.st-page 建立独立层叠上下文（relative + z-index:1 + isolate），云不被根背景藏到背后');
+  check(/html body\.page-home\.page-store \.rv-head \{[\s\S]{0,300}position: sticky !important[\s\S]{0,200}z-index: 20 !important/.test(skin),
+    '顶栏 sticky top:0 且 z-index 20，滚动时第一行不被浏览器标签栏藏住');
+  const renderPy = read('scripts/tech-render.py');
+  check(!/\.page-root\{position:relative;z-index:1\}/.test(renderPy),
+    '实拍脚本不再手写 .page-root 作弊收口，覆盖率检查是真守门员');
+  check(/pageIsolation/.test(renderPy) && /headPos/.test(renderPy),
+    '实拍断言检查 .st-page 层叠上下文与顶栏 sticky，防回流');
   check(/14\. 全屏云之上的文字可读性/.test(skin)
     && /\.yn-hero-copy \{[\s\S]{0,400}background-color: var\(--tech-glass-2\)/.test(skin),
     '文案区单独玻璃底板保证可读，不把整屏云调淡');

@@ -2091,6 +2091,21 @@ html body.page-home.page-store #bg::after {
   opacity: .62 !important;
 }
 
+/* ★ 最关键的一条：给整页内容层建立自己的 stacking context。
+   之前 #bg 是 z-index:-1，但 .st-page 没有 position/z-index/isolation，
+   负 z-index 会一路落到**根 stacking context**，被 12.1 里 html/body 的
+   不透明 `background-color: --tech-bg` 画在后面遮住 —— WebKit / iPad
+   Safari 尤其明显（用户截图「被藏在了背后」：整屏只剩黑底，看不到云）。
+   本地 Chromium 实拍当时在测试 HTML 里手写了 `.page-root{position:relative;
+   z-index:1}` 才看到云，生产 CSS 却漏了，属于自欺欺人，这次补齐。
+   加 relative + z-index:1 + isolate 后：#bg 的 -1 只在本层内，画在本层
+   背景之后、内容之前；而本层整体画在 body 背景之上，云必定可见。
+   `position: relative` 不会成为 fixed 的 containing block，#bg 仍相对视口。 */
+html body.page-home.page-store .st-page {
+  position: relative !important;
+  z-index: 1 !important;
+  isolation: isolate;
+}
 /* 内容区整条透出云：main / 各 section / footer 不再有不透明底。
    顶栏、卡片、输入框仍保持玻璃（12.2 / 12.3 / 12.8），保证文字可读。 */
 html body.page-home.page-store .st-page,
@@ -2099,6 +2114,17 @@ html body.page-home.page-store .rv-main > section,
 html body.page-home.page-store .rv-foot {
   background: transparent !important;
   background-image: none !important;
+}
+/* 顶栏显式高于云层与网格层；overflow 放开，避免两行 Grid 第一行被裁。
+   shell.css 7448 原本是 `position: relative`，页面一滚动整条顶栏就跟着
+   滚上去，iPad Safari 的半透明标签栏会把第一行（品牌 + 动作组）盖住 ——
+   用户截图里「Noxc」和按钮只剩半截。改 sticky top:0 后顶栏固定在浏览器
+   UI 下方的布局视口顶部，两行都完整可见（≤1440 仍是两行 Grid）。 */
+html body.page-home.page-store .rv-head {
+  position: sticky !important;
+  top: 0 !important;
+  z-index: 20 !important;
+  overflow: visible !important;
 }
 /* skin.css 8.1 给 Hero 的那层点阵 + 柔光会糊住云，收掉 */
 html body.page-home.page-store .rv-hero { background-image: none !important; }

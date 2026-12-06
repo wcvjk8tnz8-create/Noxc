@@ -119,11 +119,11 @@ def page_html(dark=False, motion='', width_note=''):
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>%s</style>
 <style>%s</style>
-<style>
-  /* 等效 DOM 的收口：让整屏云 canvas 在内容之后 */
-  .page-root{position:relative;z-index:1}
-  .rv-head{position:relative}
-</style></head>
+<!-- 注意：这里**不许**再手写 .page-root 的 position / z-index 收口之类的
+     「等效收口」（给 .page-root 手写 position / z-index）。上一版就是靠
+     这条作弊规则让本地看到云，生产 CSS 却没有，
+     结果 iPad Safari 上云被根背景藏到背后。实拍必须用与线上完全相同的
+     5 份 CSS，覆盖率检查才能真正守住堆叠顺序。 --></head>
 <body class="page-home page-reverie has-cloud page-store">
 <div class="page-root rv-page st-page">
   <div id="bg" aria-hidden="true"></div>
@@ -255,6 +255,12 @@ def main():
                 heroBgColor:hs.backgroundColor,
                 mainBg:main?getComputedStyle(main).backgroundColor:'',
                 secBg:sec?getComputedStyle(sec).backgroundImage.slice(0,80):'',
+                pagePos:getComputedStyle(document.querySelector('.st-page')).position,
+                pageZ:getComputedStyle(document.querySelector('.st-page')).zIndex,
+                pageIsolation:getComputedStyle(document.querySelector('.st-page')).isolation,
+                headPos:getComputedStyle(document.querySelector('.rv-head')).position,
+                headZ:getComputedStyle(document.querySelector('.rv-head')).zIndex,
+                bodyBg:getComputedStyle(document.body).backgroundColor,
                 fallback:bg.classList.contains('cloud-fallback'),
                 gl:!!c.getContext('webgl'),
                 revealOpacity:getComputedStyle(document.querySelector('.rv-reveal')).opacity,
@@ -282,6 +288,15 @@ def main():
                   f'[{label}] 零横向溢出（scrollW={info.get("scrollW")} / clientW={info.get("clientW")}）')
             check(info.get('parentIsBg') is True,
                   f'[{label}] canvas 挂在全屏 #bg 背板内（不是 Hero 局部）')
+            # ★ 防「被藏在背后」回流：.st-page 必须自己建立 stacking context，
+            #   否则 #bg 的 z-index:-1 会落到根层，被 html/body 的不透明背景遮住。
+            check(info.get('pagePos') == 'relative' and info.get('pageZ') == '1'
+                  and info.get('pageIsolation') == 'isolate',
+                  f'[{label}] .st-page 建立独立层叠上下文，云不会被根背景藏到背后'
+                  f'（{info.get("pagePos")}/{info.get("pageZ")}/{info.get("pageIsolation")}）')
+            check(info.get('headPos') == 'sticky' and int(info.get('headZ') or 0) >= 20,
+                  f'[{label}] 顶栏 sticky 且高于云层，滚动不被浏览器栏藏住'
+                  f'（{info.get("headPos")}/{info.get("headZ")}）')
             check(info.get('bgPos') == 'fixed' and info.get('bgDisplay') == 'block'
                   and info.get('bgOpacity') == '1' and info.get('bgBlend') == 'normal',
                   f'[{label}] #bg 全屏固定 / 不透明 / 不混合（{info.get("bgPos")}/{info.get("bgOpacity")}/{info.get("bgBlend")}）')
