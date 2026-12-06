@@ -123,10 +123,11 @@ function palette(opt: CloudOptions) {
     top: opt.skyTopColor || v('--tech-sky-top', '#2b6fd6'),
     bottom: opt.skyBottomColor || v('--tech-sky-bottom', '#a9d8ff'),
     cloud: opt.cloudColor || v('--tech-cloud', '#ffffff'),
-    cover: opt.cover ?? Number(v('--tech-cloud-cover', '0.92')) || 0.92,
-    contrast: opt.contrast ?? Number(v('--tech-cloud-contrast', '0.42')) || 0.42,
-    count: opt.count ?? Number(v('--tech-cloud-count', '6')) || 6,
-    speed: opt.speed ?? Number(v('--tech-cloud-speed', '0.85')) || 0.85,
+    /* esbuild 不允许 ?? 与 || 直接混用，右侧必须加括号 */
+    cover: opt.cover ?? (Number(v('--tech-cloud-cover', '0.92')) || 0.92),
+    contrast: opt.contrast ?? (Number(v('--tech-cloud-contrast', '0.42')) || 0.42),
+    count: opt.count ?? (Number(v('--tech-cloud-count', '6')) || 6),
+    speed: opt.speed ?? (Number(v('--tech-cloud-speed', '0.85')) || 0.85),
   };
 }
 

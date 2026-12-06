@@ -98,6 +98,12 @@ const pkg = read('package.json');
     'stop() 取消 rAF / 延迟 boot / ResizeObserver / MutationObserver，切页不留后台循环');
   check(!/\bfetch\(|XMLHttpRequest|import\s+.*from\s+['"](?!\.\/)/.test(cloud),
     '云模块零网络请求、零第三方 import');
+  /* CI 真踩过：esbuild 不允许 `a ?? Number(x) || 0` 不加括号，
+     Vite 构建会在第 49 步直接失败（tsc 不报）。 */
+  const paletteLines = cloud.match(/\b(?:cover|contrast|count|speed):\s*opt\.[^\n]+/g) || [];
+  check(paletteLines.length >= 4
+    && paletteLines.every((l) => !/\?\?[^()\n]*\|\|/.test(l)),
+    'palette 的 ?? 与 || 混用全部加括号（防 Vite/esbuild 构建失败回流）');
 
   /* 首页三处都有背景板 */
   check(/className="rv-hero rv-reveal yn-hero st-hero cloud-bg tech-cloud"/.test(home)
