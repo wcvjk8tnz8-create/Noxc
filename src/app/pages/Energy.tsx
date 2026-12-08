@@ -1,16 +1,33 @@
 import { useEffect, useState } from 'react';
 import {
-  api, refreshRuntime, cleanupPage, mountShell, authProbe, readUserCache, toast,
+  api, refreshRuntime, cleanupPage, authProbe, readUserCache, toast,
 } from '../lib/runtime';
+import { setLang as setI18nLang, currentLang, type Lang } from '../lib/i18n';
+import { energyPayCss } from '../../html/energyPayCss';
 
 /**
- * NodeLoc 能量兑换 · 网页独立页 /energy（和 /docs 一样可直接打开 / 刷新 / 外链）
+ * NodeLoc 能量支付 · 独立页 /energy（和 /docs 一样可直接打开 / 刷新 / 外链）
  *
- * 方向一：NodeLoc 能量 → 本站积分（官方支付收银台）
- * 方向二：本站积分 → NodeLoc 能量（官方 transfer，需绑定 NodeLoc）
+ * 2026-12-08 重做：站长给两张真机图 —— 图 1 是带左侧栏 / 左目录的后台式
+ * 布局，图 2 是 NodeLoc 官方「确认支付」居中卡。要求「把现在的能量界面重做，
+ * 专门做一个能量支付界面，类似文档那样，不要左边的布局，要类似右边的
+ * 但是有几个套餐在」。
  *
- * 安全口径与后端一致：回调只验签、由服务端主动查单后幂等入账；
- * 页面上的「检查支付」是用户关掉浏览器后的兜底入口，不是到账依据。
+ * 所以这一版：
+ *   · 单栏居中 680px，不挂载控制台骨架（页面里也没有顶栏 / 侧栏挂载点），
+ *     旧的两栏布局 + 左侧目录整体删除；顶部只有极简品牌条。
+ *   · 主卡复刻图 2 的信息层级：品牌行 → 确认支付 → 套餐 → 浅色摘要块 →
+ *     一颗大主按钮 → 底部小字，但把「一个金额」换成「几个套餐」。
+ *   · 套餐来自 /api/energy/config 的 packages（默认 100 / 500 / 1000 能量），
+ *     按同一份 pointsPer100 显示到帐积分；选哪颗，摘要与按钮跟着变。
+ *   · 次要功能（积分→能量、订单、说明）收进 <details>，首屏只有支付卡。
+ *
+ * 安全口径一点没松：回调只验签，由服务端主动查单后幂等入账；页面上的
+ * 「检查支付」是用户关掉浏览器后的兜底入口，不是到账依据。下单仍走
+ * /api/energy/orders，金额按 /check 与下单共用的套餐整数锁定。
+ *
+ * 保留的旧契约：♾️ 管理员余额只显示符号、订单「申请退款 / 撤销」、
+ * /energy?order= 回来自动查单、data-en 双语、动效默认暂停、无新增 API/D1。
  */
 
 type Config = {
@@ -35,13 +52,23 @@ const statusLabel: Record<string, string> = {
   cancelled: '已撤销',
 };
 
-export function EnergyCard() {
+const MOON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.7 14.3A9 9 0 0 1 9.7 3.3 9 9 0 1 0 20.7 14.3Z"/></svg>';
+const SUN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4V2m0 20v-2m8-8h2M2 12h2m13.66-5.66 1.41-1.41M4.93 19.07l1.41-1.41m11.32 0 1.41 1.41M4.93 4.93l1.41 1.41M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z"/></svg>';
+
+/** 独立页：单栏居中支付卡 + 文档式折叠说明，未登录也能读 */
+export default function EnergyPage() {
+  const [authed, setAuthed] = useState(() => !!(readUserCache() && readUserCache().id));
   const [cfg, setCfg] = useState<Config | null>(null);
   const [orders, setOrders] = useState<Order[]>([]);
   const [busy, setBusy] = useState(false);
   const [pkg, setPkg] = useState<number>(0);
   const [outAmount, setOutAmount] = useState<string>('');
   const [msg, setMsg] = useState<{ text: string; err: boolean } | null>(null);
+  const [lang, setLangState] = useState<Lang>(() => currentLang());
+  const [theme, setThemeState] = useState<'light' | 'dark'>(() => {
+    try { return (window as any).MeoyTheme?.get?.() === 'dark' ? 'dark' : 'light'; }
+    catch { return 'light'; }
+  });
 
   const load = async () => {
     try {
@@ -56,7 +83,18 @@ export function EnergyCard() {
   };
 
   useEffect(() => {
-    void load();
+    /* 不挂载控制台骨架：页面里没有顶栏 / 侧栏挂载点，绝不注入左侧栏。
+       data-page 只在本页挂载期间存在，用来压掉全局页脚 / 公告 / 网格背板。 */
+    document.body.className = '';
+    document.documentElement.setAttribute('data-skin', 'doc');
+    document.documentElement.setAttribute('data-page', 'energy');
+    (window as any).MEOY_PUBLIC_PAGE = true;
+    let alive = true;
+    (async () => {
+      void load();
+      authProbe().then((u) => { if (alive) setAuthed(!!(u && u.id)); });
+      if (alive) refreshRuntime();
+    })();
     // 从 NodeLoc 收银台回来：URL 带 order= 就主动查一次单（服务端确认后才入账）
     const q = new URLSearchParams(location.search);
     const id = q.get('order');
@@ -66,6 +104,11 @@ export function EnergyCard() {
       setMsg({ text: hint || (state === 'ok' ? '支付已完成，正在核对订单…' : '正在核对订单状态…'), err: false });
       void check(id, true);
     }
+    return () => {
+      alive = false;
+      document.documentElement.removeAttribute('data-page');
+      cleanupPage();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -81,6 +124,7 @@ export function EnergyCard() {
   };
 
   const create = async () => {
+    if (!authed) { location.href = '/login'; return; }
     if (!cfg?.enabled || !pkg) return;
     setBusy(true); setMsg(null);
     try {
@@ -136,270 +180,204 @@ export function EnergyCard() {
   const outPoints = (amount: number) => cfg ? amount * cfg.outPointsPerEnergy : 0;
   const moneyOf = (amount: number) => cfg?.protocol === 'epay'
     ? (amount / cfg.energyPerMoney).toFixed(2) : '';
+  /* 动态文案（含金额）不交给 i18n 词典，避免它把「确认支付 100 能量」
+     覆写成静态英文；静态文案仍走 data-en 由 startI18n 处理。 */
+  const t = (zh: string, en: string) => lang === 'en' ? en : zh;
+
+  const switchLang = (next: Lang) => { setI18nLang(next); setLangState(next); };
+  const toggleTheme = () => {
+    const next = theme === 'dark' ? 'light' : 'dark';
+    try { (window as any).MeoyTheme?.set?.(next); } catch { /* 主题运行时未就绪时忽略 */ }
+    setThemeState(next);
+  };
+
+  const plans = cfg?.packages || [];
+  const payLabel = !authed ? t('登录后兑换 →', 'Sign in to continue →')
+    : !cfg?.enabled ? t('收银台尚未启用', 'Checkout not enabled')
+    : `确认支付 ${pkg || 0} 能量 →`;
 
   return (
-    <div className="card" id="energyCard">
-      <div className="head-row">
-        <h3 data-en="NodeLoc energy exchange">NodeLoc 能量兑换</h3>
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          <span className={cfg?.enabled ? 'badge ok' : 'badge'} data-en={cfg?.enabled ? 'Enabled' : 'Not enabled'}>
-            {cfg?.enabled ? '能量收银台已启用' : '尚未启用'}
-          </span>
-          {cfg?.outEnabled && <span className="badge inf" data-en="Withdraw enabled">积分转能量已启用</span>}
-          {cfg?.emergencyStop && <span className="badge warn" data-en="Withdraw paused">转出已紧急暂停</span>}
-          {cfg?.protocol === 'epay' && <span className="badge inf">易支付 {cfg?.signType}</span>}
+    <div className="page-root np-root" data-ready="1">
+      <style>{energyPayCss}</style>
+      <div id="bg"></div>
+
+      {/* 极简顶栏：不是 .topbar，不触发控制台骨架，也没有左侧栏 */}
+      <div className="np-bar">
+        <div className="np-bar-in">
+          <a className="np-brand" href="/">
+            <span className="np-mark">N</span>
+            Noxc <span className="np-sep">/</span> <span className="np-sub" data-en="Energy checkout">能量支付</span>
+          </a>
+          <div className="np-actions">
+            <a className="np-link" href="/docs/energy.html" data-en="Service docs">服务文档 ↗</a>
+            <span className="lang-switch" data-no-i18n role="group" aria-label="Language">
+              <button type="button" data-lang-set="zh" className={lang === 'zh' ? 'on' : ''}
+                onClick={() => switchLang('zh')}>中</button>
+              <i>/</i>
+              <button type="button" data-lang-set="en" className={lang === 'en' ? 'on' : ''}
+                onClick={() => switchLang('en')}>EN</button>
+            </span>
+            <button type="button" className="np-theme" onClick={toggleTheme}
+              aria-label={theme === 'dark' ? '切换到浅色' : '切换到深色'}
+              dangerouslySetInnerHTML={{ __html: theme === 'dark' ? SUN : MOON }} />
+          </div>
         </div>
       </div>
 
-      {msg && <div className={msg.err ? 'alert a-warn' : 'alert a-info'} style={{ marginTop: 10 }}>{msg.text}</div>}
-
-      {/* ① 能量 → 积分 */}
-      <section style={{ marginTop: 14 }}>
-        <b style={{ fontSize: 13 }} data-en="1 · Energy → Noxc points">① NodeLoc 能量 → 本站积分</b>
-        <p className="hint" style={{ margin: '6px 0 10px' }}
-          data-en="Pick a package, pay with NodeLoc energy at the official checkout. Points are credited only after the server verifies the order (signature + server-side status query), never from the browser redirect alone.">
-          选套餐 → 在 NodeLoc 官方收银台用能量付款。<b>只有服务端验签并主动查单确认后</b>才入账，浏览器跳转本身不算到账。
-          {cfg ? ` 当前比例：100 能量 = ${cfg.pointsPer100} 积分。` : ''}
-          {cfg?.protocol === 'epay' && ` 易支付兼容模式下 money 是应用所设币种的金额，按应用汇率折算：1 个币种单位 = ${cfg.energyPerMoney} 能量。`}
-        </p>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-          {(cfg?.packages || []).map((a) => (
-            <button key={a} className={pkg === a ? 'btn primary sm' : 'btn sm ghost'} disabled={busy || !cfg?.enabled}
-              onClick={() => setPkg(a)}>
-              {a} 能量 <span className="dim">→ {inPoints(a)} 积分{moneyOf(a) ? ` · 应付 ${moneyOf(a)}（应用币种）` : ''}</span>
-            </button>
-          ))}
-          <button className="btn primary" disabled={busy || !cfg?.enabled || !pkg} onClick={() => void create()}
-            data-en="Go to NodeLoc checkout">前往 NodeLoc 支付 →</button>
-        </div>
-        <div className="hint" style={{ marginTop: 8 }}
-          data-en="Orders expire after 30 minutes. If you close the checkout page, come back and tap Recheck on your order.">
-          订单 30 分钟未支付自动过期；中途关掉收银台也没关系，回来在下方订单里点「检查支付」即可。
-        </div>
-      </section>
-
-      {/* ② 积分 → 能量 */}
-      <section style={{ marginTop: 18, borderTop: '1px solid var(--zx-hair, #e6e6e6)', paddingTop: 14 }}>
-        <b style={{ fontSize: 13 }} data-en="2 · Noxc points → NodeLoc energy">② 本站积分 → NodeLoc 能量</b>
-        <p className="hint" style={{ margin: '6px 0 10px' }}
-          data-en="Requires a bound NodeLoc account (user ID and username must both match). Points are deducted first; if the official transfer API fails, they are rolled back automatically. The transfer fee is paid by the payment app owner, not from your points.">
-          需要已绑定 NodeLoc 账号（用户 ID 与用户名须同时匹配）。先扣积分，官方转账接口失败自动原额回滚；转账手续费由支付应用申请人承担，不从你的积分里扣。
-          {cfg?.emergencyStop && <b> 转出已紧急暂停，请联系站长。</b>}
-          {!!cfg?.outDailyCap && <span className="dim"> 全站每日上限 {cfg.outDailyCap} 能量。</span>}
-        </p>
-        {cfg?.loggedIn && <div className="hint" style={{ marginBottom: 8 }}
-          data-en="Current points balance">当前积分：<b className="mono">{cfg.balanceLabel || '—'}</b>
-          {cfg.balanceLabel === '♾️' && <span className="dim"> · 管理员积分可用于兑换能量，始终显示为 ♾️</span>}
-        </div>}
-        {cfg?.bound ? (
-          <div className="hint" style={{ marginBottom: 8 }}>
-            <span className="badge ok" data-en="NodeLoc bound">已绑定</span>{' '}
-            <span className="mono">{cfg.bound.username}</span> <span className="dim">#{cfg.bound.userId}</span>
-          </div>
-        ) : (
-          <div className="alert a-warn" style={{ marginBottom: 8 }}
-            data-en="Bind your NodeLoc account in Profile first, otherwise a transfer cannot identify the recipient.">
-            还没绑定 NodeLoc 账号。请先到「个人资料」绑定，否则转能量无法确认收款人。
-          </div>
-        )}
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-          <div className="field" style={{ flex: '1 1 180px', minWidth: 0 }}>
-            <label data-en="Energy amount">能量数量</label>
-            <input className="input" type="number" min={cfg?.outMin || 1} max={cfg?.outMax || 100000}
-              value={outAmount} onChange={(e) => setOutAmount(e.target.value)}
-              placeholder={`${cfg?.outMin || 10} – ${cfg?.outMax || 2000}`} />
-          </div>
-          <span className="hint" style={{ paddingBottom: 10 }}>
-            {outAmount && Number(outAmount) > 0 ? `消耗 ${outPoints(Number(outAmount))} 积分` : `每 1 能量消耗 ${cfg?.outPointsPerEnergy || 3} 积分`}
-          </span>
-          <button className="btn" disabled={busy || !cfg?.outEnabled || !cfg?.bound} onClick={() => void withdraw()}
-            data-en="Exchange">兑换</button>
-        </div>
-      </section>
-
-      {/* 订单 */}
-      <section style={{ marginTop: 18, borderTop: '1px solid var(--zx-hair, #e6e6e6)', paddingTop: 14 }}>
-        <div className="hint" style={{ marginTop: 6 }}
-          data-en="Completed points → energy orders can be refunded: pay the same energy back at the NodeLoc checkout, and points are returned only after the server verifies the order.">
-          已完成的「积分 → 能量」订单可点「申请退款」：在 NodeLoc 收银台把等量能量付回，<b>服务端查单确认后</b>积分才原额返还；卡在待处理的订单可点「撤销」。
-        </div>
-        <div className="head-row">
-          <b style={{ fontSize: 13 }} data-en="My orders">我的兑换订单</b>
-          <button className="btn sm ghost" onClick={() => void load()} data-en="Refresh">刷新</button>
-        </div>
-        {orders.length === 0
-          ? <div className="empty" style={{ padding: 18 }} data-en="No orders yet">还没有兑换订单</div>
-          : <div className="tablewrap" style={{ marginTop: 8 }}><table>
-              <thead><tr>
-                <th data-en="Order">订单</th><th data-en="Direction">方向</th>
-                <th data-en="Amount">能量 / 积分</th><th data-en="Status">状态</th>
-                <th data-en="Time">时间</th><th></th>
-              </tr></thead>
-              <tbody>{orders.map((o) => <tr key={o.orderId}>
-                <td className="mono" style={{ fontSize: 11 }}>{o.orderId}</td>
-                <td>{o.kind === 'in' ? '能量 → 积分' : o.kind === 'refund' ? '退回能量（退款）'
-                  : o.kind === 'reserved' ? '保留域名兑换' : '积分 → 能量'}</td>
-                <td>{o.amount} / {o.points}</td>
-                <td><span className={o.status === 'completed' ? 'badge ok' : (o.status === 'failed' ? 'badge warn' : 'badge')}>
-                  {statusLabel[o.status] || o.status}</span></td>
-                <td className="nowrap dim" style={{ fontSize: 11 }}>{fmt(o.createdAt)}</td>
-                <td>
-                  {(o.kind === 'in' || o.kind === 'refund') && o.status === 'pending' &&
-                    <button className="btn sm ghost" onClick={() => void check(o.orderId)} data-en="Recheck">检查支付</button>}
-                  {o.kind === 'out' && o.status === 'completed' &&
-                    <button className="btn sm ghost" disabled={busy} onClick={() => void refundOut(o.orderId)}
-                      data-en="Refund">申请退款</button>}
-                  {o.kind === 'out' && o.status === 'pending' &&
-                    <button className="btn sm ghost" disabled={busy} onClick={() => void cancelOut(o.orderId)}
-                      data-en="Cancel">撤销</button>}
-                  {o.refundOf && <div className="dim" style={{ fontSize: 11 }} data-en="Refund for">对应原单 {o.refundOf}</div>}
-                  {o.targetFqdn && <div className="mono dim" style={{ fontSize: 11 }}>{o.targetFqdn}</div>}
-                </td>
-              </tr>)}</tbody>
-            </table></div>}
-      </section>
-    </div>
-  );
-}
-
-/** 独立页：文档式章节 + 本页目录，未登录也能读说明 */
-export default function EnergyPage() {
-  const [authed, setAuthed] = useState(() => !!(readUserCache() && readUserCache().id));
-
-  useEffect(() => {
-    document.body.className = '';
-    document.documentElement.setAttribute('data-skin', 'doc');
-    (window as any).MEOY_PUBLIC_PAGE = true;
-    let alive = true;
-    (async () => {
-      try { await mountShell('energy', { optional: true }); } catch { /* 公开页容错 */ }
-      authProbe().then((u) => { if (alive) setAuthed(!!(u && u.id)); });
-      if (alive) refreshRuntime();
-    })();
-    return () => { alive = false; cleanupPage(); };
-  }, []);
-
-  return (
-    <div className="page-root" data-ready="0">
-      <style>{`
-        .ne-layout { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 18px; align-items: start; }
-        .ne-toc { position: sticky; top: 74px; padding: 14px; }
-        .ne-toc a { display: block; padding: 6px 8px; border-radius: 10px; font-size: 12.5px; color: var(--zx-ink, #1b1b1b); text-decoration: none; }
-        .ne-toc a:hover { background: var(--zx-soft, #f3f3f3); }
-        .ne-sec { scroll-margin-top: 84px; margin-bottom: 16px; padding: 18px 20px; }
-        .ne-sec h2 { font-size: 17px; margin: 0 0 10px; }
-        .ne-sec p, .ne-sec li { font-size: 13px; line-height: 1.9; }
-        @media (max-width: 860px) { .ne-layout { grid-template-columns: minmax(0, 1fr); } .ne-toc { position: static; } }
-      `}</style>
-      <div id="bg"></div>
-      <header className="topbar" id="topbar"></header>
-      <aside className="sidebar" id="sidebar"></aside>
-      <main className="main"><div className="main-in"><div className="wrap" style={{ maxWidth: 1000 }}>
-        <div className="page-head">
-          <h1 className="page-title" data-en="NodeLoc energy exchange">NodeLoc 能量兑换</h1>
-          <p className="page-sub" data-en="Exchange NodeLoc community energy for site points, or spend points to receive energy">
-            用 NodeLoc 社区能量兑换本站积分，或用积分换回能量
+      <main className="np-main">
+        <div className="np-head">
+          <span className="np-kicker" data-en="NOXC · ENERGY CHECKOUT">NOXC · ENERGY CHECKOUT</span>
+          <h1 data-en="Pay with NodeLoc energy">用能量兑换积分</h1>
+          <p data-en="Pick a package, confirm at the official NodeLoc checkout. Points are credited only after server-side verification.">
+            选一个套餐，在 NodeLoc 官方收银台确认支付。服务端验签并主动查单后才会入账。
           </p>
         </div>
 
-        <div className="ne-layout">
-          <nav className="card ne-toc" aria-label="本页目录">
-            <b style={{ fontSize: 12.5 }} data-en="On this page">本页目录</b>
-            <div style={{ marginTop: 8 }}>
-              <a href="#ne-overview" data-en="Overview">概览</a>
-              <a href="#ne-flow" data-en="How it works">兑换流程</a>
-              <a href="#ne-exchange" data-en="Exchange">开始兑换</a>
-              <a href="#ne-orders" data-en="Orders">订单与状态</a>
-              <a href="#ne-faq" data-en="FAQ">常见问题</a>
-            </div>
-            <div className="hint" style={{ marginTop: 12, fontSize: 11.5, lineHeight: 1.7 }}>
-              <a href="/docs/energy.html" data-en="Full documentation">完整服务文档 →</a>
-            </div>
-          </nav>
-
-          <div style={{ minWidth: 0 }}>
-            <section className="card ne-sec" id="ne-overview">
-              <h2 data-en="Overview">概览</h2>
-              <p data-en="Energy is NodeLoc's community currency. This page connects the site's points system to NodeLoc's official Energy Planet payment API. Two directions can be enabled independently by the site owner.">
-                「能量」是 NodeLoc 的社区积分。本页把站点积分体系接到 NodeLoc 官方「能量星球支付」接口，两个方向由站长分别开关：
-              </p>
-              <ul style={{ paddingLeft: 18, margin: 0 }}>
-                <li data-en="Energy → points: create an order, pay at the official NodeLoc checkout, and the site credits points after server-side verification."><b>能量 → 积分</b>：本站下单，你在 NodeLoc 收银台付能量，服务端查单确认后入账积分。</li>
-                <li data-en="Points → energy: spend site points and the site's payment app transfers energy to your bound NodeLoc account."><b>积分 → 能量</b>：消耗本站积分，由站点的支付应用向你绑定的 NodeLoc 账号转能量。</li>
-              </ul>
-              <p className="hint" style={{ marginTop: 10 }}
-                data-en="The site never sees your NodeLoc password and never asks for your personal token. The payment app credentials live only in Site Settings on the server.">
-                本站<b>不会索要你的 NodeLoc 密码或个人令牌</b>；支付应用凭证只保存在服务端「站点设置」里，后台只显示掩码。
-              </p>
-              <p className="hint" style={{ marginTop: 8 }}
-                data-en="If the Energy Planet page says 'No payment apps yet', the site owner must click New App first. NodeLoc offers two protocols: the native API (pay_ / tk_ credentials, HMAC-SHA256) and the EPay-compatible API (pid + key, MD5 or RSA, async notify returning success). The owner picks one in Site Settings; both credit points only after a server-side status query.">
-                站长那边如果能量星球首页显示<b>「还没有收款应用」</b>，要先点右上角<b>「新建应用」</b>，
-                提交后<b>等管理员审核</b>。获批后打开「详情」，
-                <b>两套凭据是同时给出的</b>（商户号 + 密钥 + 易支付地址 + 汇率，
-                以及 <span className="mono">pay_</span> 编号 + 原生令牌），按后台所选协议取用一组即可：
-                <b>选原生时商户号和密钥完全不读，留空无妨</b>；密钥在详情里是掩码，
-                只有切到易支付才需要点「显示」复制明文填进后台。
-                官方表单只填<b>一个回调地址</b>：原生填 <span className="mono">/api/energy/callback</span>，
-                易支付建议 <span className="mono">/api/energy/notify</span>；
-                已登记成 <span className="mono">/api/energy/callback</span> 也不用改，两个端点都兼容。
-                NodeLoc 有<b>两套协议</b>：原生拿 <span className="mono">pay_</span> /
-                <span className="mono">tk_</span>（HMAC-SHA256）；易支付拿商户号 pid + 密钥
-                （MD5 旧版 / RSA V2，<span className="mono">/pay/create</span> 成功
-                <span className="mono">code:0</span>、地址在 <span className="mono">pay_info</span>，
-                查单状态 <span className="mono">1 已付 / 2 已退款 / 0 其他</span>）。
-                后台选其一即可，两套都坚持「服务端主动查单后才入账」。
-              </p>
-            </section>
-
-            <section className="card ne-sec" id="ne-flow">
-              <h2 data-en="How it works">兑换流程与安全口径</h2>
-              <ol style={{ paddingLeft: 18, margin: 0 }}>
-                <li data-en="Choose a package. The site creates a unique order number and calls the official /payment/pay/{id}/process API with an HMAC-SHA256 signature.">选套餐，站点生成唯一订单号，用 HMAC-SHA256 签名调用官方下单接口。</li>
-                <li data-en="You land on www.nodeloc.com's official checkout and pay with energy; the order expires after 30 minutes.">你跳到 <span className="mono">www.nodeloc.com</span> 官方收银台用能量付款，订单 30 分钟未付自动过期。</li>
-                <li data-en="Native: the browser returns to /api/energy/callback; EPay: NodeLoc sends a signed async GET to /api/energy/notify. Both are verified, but NEITHER credits points directly: the server queries the order status, matches order id and amount, then credits exactly once. The notify endpoint answers with plain text success so NodeLoc stops retrying.">原生模式浏览器回到 <span className="mono">/api/energy/callback</span>；易支付模式由 NodeLoc 向 <span className="mono">/api/energy/notify</span> 发<b>带签名的服务端异步 GET</b>（核对签名、商户号、<span className="mono">out_trade_no</span>、<span className="mono">trade_no</span>、<span className="mono">money</span>、<span className="mono">trade_status=TRADE_SUCCESS</span>）。两者都先验签，但<b>绝不凭通知直接入账</b>——服务端再主动查单（易支付状态 <span className="mono">1</span> 已付），确认订单号与金额一致才幂等加分一次；异步通知回纯文本 <span className="mono">success</span> + HTTP 2xx，避免平台重试 5 次。</li>
-                <li data-en="For points → energy, points are deducted first; if the official transfer fails (bad user ID/username, insufficient app balance, rate limit), points are rolled back automatically.">积分转能量：先扣积分，官方转账失败（用户 ID / 用户名不匹配、应用余额不足、限流等）自动原额回滚。</li>
-              </ol>
-              <p className="hint" style={{ marginTop: 10 }}
-                data-en="Closing the checkout page is safe: come back and tap Recheck on the pending order; the server-side query decides the result.">
-                中途关掉收银台也不会丢单：回来在订单上点「检查支付」即可，结果以服务端查单为准。
-              </p>
-            </section>
-
-            <section id="ne-exchange" style={{ scrollMarginTop: 84 }}>
-              {authed
-                ? <EnergyCard />
-                : <div className="card ne-sec">
-                    <h2 data-en="Start exchanging">开始兑换</h2>
-                    <p data-en="Sign in to create orders, view your balance and exchange in either direction. This guide is public.">
-                      登录后可以下单、查看订单并在两个方向兑换；本页说明公开可读。
-                    </p>
-                    <a className="btn primary sm" href="/login" data-en="Sign in to exchange">登录后兑换 →</a>
-                  </div>}
-            </section>
-
-            <section className="card ne-sec" id="ne-orders">
-              <h2 data-en="Orders & status">订单与状态</h2>
-              <p data-en="Each order has a unique number, energy amount, point amount and status: pending, completed, failed or refunded. Only the server-side query can move an order from pending to completed.">
-                每笔订单都有唯一订单号、能量数、积分数与状态（待支付 / 已完成 / 失败 / 已退款）。只有服务端查单能把订单从待支付推进到已完成。
-              </p>
-              <p data-en="Reserved names (www, mail, admin …) can be bought with NodeLoc energy at a price set by the site owner in Site Settings. After the official checkout confirms payment, the server activates the domain automatically — no points spent, no manual review.">
-                系统保留域名（www / mail / admin …）也可用 <b>NodeLoc 能量（NL）</b>兑换，价格由站长在「站点设置 → 保留域名」自定义（默认价 + 逐名定价）。官方收银台确认到账后由服务端自动开通，不扣本站积分、不走人工审核。入口在注册页输入保留名称时显示。
-              </p>
-              <p data-en="Energy → points orders can be fully refunded by the site owner (energy returns to the payer, credited points are rolled back). Points → energy orders are refunded by the user: pay the same energy back at the NodeLoc checkout, and points return only after the server verifies the order. Admin points always display as ♾️ but have a real balance usable for energy exchange.">
-                能量 → 积分订单由站长全额退款（能量原路退回、回滚积分）。<b>积分 → 能量订单由用户自己申请退款</b>：在 NodeLoc 收银台把等量能量付回，服务端查单确认后积分原额返还；官方没有从用户账户反向扣能量的接口，所以这一步必须由用户本人完成。管理员积分对外恒显示 ♾️，内部有真实余额，可正常兑换成能量。
-              </p>
-            </section>
-
-            <section className="card ne-sec" id="ne-faq">
-              <h2 data-en="FAQ">常见问题</h2>
-              <p data-en="Why isn't my order credited after payment? The browser redirect is not proof. Use Recheck on the order; the server queries NodeLoc and credits only after status completed with a matching amount."><b>付了钱为什么没到账？</b> 浏览器跳转不是到账凭证。点订单里的「检查支付」，服务端会主动查单，只有状态 completed 且金额一致才入账。</p>
-              <p data-en="Do I need a NodeLoc account? Yes. To pay with energy you sign in at NodeLoc's official checkout; to receive energy you must bind your NodeLoc account in Profile (user ID and username must both match)."><b>需要 NodeLoc 账号吗？</b> 需要。付能量时在 NodeLoc 官方收银台登录；收能量则要先在「个人资料」绑定 NodeLoc 账号，用户 ID 与用户名必须同时正确。</p>
-              <p data-en="Is there a fee? NodeLoc charges the payment app owner a platform fee on incoming payments, and a transfer fee (by trust level) on outgoing transfers. Neither is deducted from your site points."><b>有手续费吗？</b> 收款的平台手续费与转出的转账手续费都由支付应用申请人（站长）承担，<b>不从你的本站积分里扣</b>。</p>
-              <p style={{ marginBottom: 0 }}><a href="/docs/energy.html" data-en="Read the full guide">阅读完整服务文档 →</a></p>
-            </section>
+        {/* 图 2 那张卡：品牌行 → 确认支付 → 套餐 → 摘要 → 主按钮 → 小字 */}
+        <section className="np-card" id="energyCard">
+          <div className="np-card-top">
+            <span className="np-node">node<em>loc</em> <span className="np-sub">· 官方收银台</span></span>
+            <span className="np-pill" data-en="OFFICIAL PAYMENT">官方支付</span>
           </div>
+          <h2 data-en="Confirm payment">确认支付</h2>
+          <p className="np-sub" data-en="Choose a package below, then continue to nodeloc.com to pay with energy.">
+            选择下方套餐，然后跳转到 nodeloc.com 用能量付款。
+          </p>
+
+          <div className="np-plans" role="group" aria-label="能量套餐">
+            {plans.length === 0 && <div className="np-plan on"><b>—</b><span className="np-eq">载入套餐中…</span></div>}
+            {plans.map((a) => (
+              <button key={a} type="button" className={pkg === a ? 'np-plan on' : 'np-plan'}
+                disabled={busy || !cfg?.enabled} onClick={() => setPkg(a)}>
+                <b>{a} 能量</b>
+                <span className="np-eq">→ {inPoints(a)} 积分{moneyOf(a) ? ` · 应付 ${moneyOf(a)}` : ''}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="np-summary">
+            <div className="np-row"><span data-en="Payment app">收款应用</span><b>Noxc 能量兑换</b></div>
+            <div className="np-row"><span data-en="Item">商品</span><b>Noxc 积分兑换 · {pkg || 0} 能量</b></div>
+            <div className="np-row"><span data-en="Amount">金额</span><b className="np-amt">{pkg || 0} 能量</b></div>
+            <div className="np-row"><span data-en="Points credited">到帐积分</span><b className="np-inf">+ {inPoints(pkg || 0)} 积分</b></div>
+            {!!moneyOf(pkg || 0) && <div className="np-row"><span>应付（应用币种）</span><b>{moneyOf(pkg || 0)}</b></div>}
+            <div className="np-row"><span data-en="Your balance">你的余额</span>
+              <b>{authed ? (cfg?.balanceLabel || '—') : '—'}
+                {cfg?.balanceLabel === '♾️' && <span className="np-eq"> · 管理员显示为 ♾️</span>}
+              </b>
+            </div>
+          </div>
+
+          {msg && <div className={msg.err ? 'np-alert err' : 'np-alert'}>{msg.text}</div>}
+
+          <button className="np-pay" disabled={busy || !cfg?.enabled || !pkg} onClick={() => void create()}>
+            {payLabel}
+          </button>
+          <p className="np-note">
+            确认后跳转 <b>nodeloc.com</b> 官方收银台，能量立即扣除；<b>订单将在 30 分钟后过期</b>。<br />
+            浏览器回跳不算到账，<b>服务端验签 + 主动查单确认后</b>才入账；中途关掉页面可回来点「检查支付」。
+            {cfg ? ` 当前比例：100 能量 = ${cfg.pointsPer100} 积分。` : ''}
+            {cfg?.protocol === 'epay' && ` 易支付模式下 1 个应用币种单位 = ${cfg.energyPerMoney} 能量。`}
+          </p>
+        </section>
+
+        {/* ② 积分 → 能量：收进折叠，首屏保持干净 */}
+        <details className="np-card np-sec">
+          <summary data-en="Points → NodeLoc energy">本站积分 → NodeLoc 能量</summary>
+          <div className="np-sec-body">
+            <p data-en="Requires a bound NodeLoc account (user ID and username must both match). Points are deducted first; if the official transfer fails, they are rolled back automatically.">
+              需要已绑定 NodeLoc 账号（用户 ID 与用户名须同时匹配）。先扣积分，官方转账失败自动原额回滚；手续费由支付应用申请人承担，不从你的积分里扣。
+              {cfg?.emergencyStop && <b> 转出已紧急暂停，请联系站长。</b>}
+              {!!cfg?.outDailyCap && <span> 全站每日上限 {cfg.outDailyCap} 能量。</span>}
+            </p>
+            {cfg?.loggedIn && <p className="hint">当前积分：<b>{cfg.balanceLabel || '—'}</b>
+              {cfg.balanceLabel === '♾️' && ' · 管理员积分可用于兑换能量，始终显示为 ♾️'}</p>}
+            {cfg?.bound ? (
+              <p className="hint"><span className="np-badge ok">已绑定</span> {cfg.bound.username} #{cfg.bound.userId}</p>
+            ) : (
+              <div className="np-alert warn">还没绑定 NodeLoc 账号。请先到「个人资料」绑定，否则转能量无法确认收款人。</div>
+            )}
+            <div className="np-inline">
+              <div className="field">
+                <label data-en="Energy amount">能量数量</label>
+                <input className="input" type="number" min={cfg?.outMin || 1} max={cfg?.outMax || 100000}
+                  value={outAmount} onChange={(e) => setOutAmount(e.target.value)}
+                  placeholder={`${cfg?.outMin || 10} – ${cfg?.outMax || 2000}`} />
+              </div>
+              <span className="hint" style={{ paddingBottom: 12 }}>
+                {outAmount && Number(outAmount) > 0 ? `消耗 ${outPoints(Number(outAmount))} 积分` : `每 1 能量消耗 ${cfg?.outPointsPerEnergy || 3} 积分`}
+              </span>
+              <button className="np-btn" disabled={busy || !cfg?.outEnabled || !cfg?.bound || !authed}
+                onClick={() => void withdraw()} data-en="Exchange">兑换</button>
+            </div>
+          </div>
+        </details>
+
+        {/* 订单：检查支付 / 申请退款 / 撤销 全部保留，自己就能操作 */}
+        <details className="np-card np-sec">
+          <summary data-en="My orders">我的兑换订单 <span className="np-badge">{orders.length}</span></summary>
+          <div className="np-sec-body">
+            <p className="hint">
+              已完成的「积分 → 能量」订单可点「申请退款」：在 NodeLoc 收银台把等量能量付回，<b>服务端查单确认后</b>积分才原额返还；卡在待处理的订单可点「撤销」。
+            </p>
+            <button className="btn-sm" onClick={() => void load()} data-en="Refresh">刷新</button>
+            {orders.length === 0
+              ? <div className="np-alert" data-en="No orders yet">还没有兑换订单</div>
+              : <div className="np-tablewrap"><table>
+                  <thead><tr>
+                    <th data-en="Order">订单</th><th data-en="Direction">方向</th>
+                    <th data-en="Amount">能量 / 积分</th><th data-en="Status">状态</th>
+                    <th data-en="Time">时间</th><th></th>
+                  </tr></thead>
+                  <tbody>{orders.map((o) => <tr key={o.orderId}>
+                    <td>{o.orderId}</td>
+                    <td>{o.kind === 'in' ? '能量 → 积分' : o.kind === 'refund' ? '退回能量（退款）'
+                      : o.kind === 'reserved' ? '域名 NL 兑换' : '积分 → 能量'}</td>
+                    <td>{o.amount} / {o.points}</td>
+                    <td><span className={o.status === 'completed' ? 'np-badge ok' : (o.status === 'failed' ? 'np-badge warn' : 'np-badge')}>
+                      {statusLabel[o.status] || o.status}</span></td>
+                    <td>{fmt(o.createdAt)}</td>
+                    <td>
+                      {(o.kind === 'in' || o.kind === 'refund') && o.status === 'pending' &&
+                        <button className="btn-sm" onClick={() => void check(o.orderId)} data-en="Recheck">检查支付</button>}
+                      {o.kind === 'out' && o.status === 'completed' &&
+                        <button className="btn-sm" disabled={busy} onClick={() => void refundOut(o.orderId)}
+                          data-en="Refund">申请退款</button>}
+                      {o.kind === 'out' && o.status === 'pending' &&
+                        <button className="btn-sm" disabled={busy} onClick={() => void cancelOut(o.orderId)}
+                          data-en="Cancel">撤销</button>}
+                      {o.refundOf && <div className="hint">对应原单 {o.refundOf}</div>}
+                      {o.targetFqdn && <div className="hint">{o.targetFqdn}</div>}
+                    </td>
+                  </tr>)}</tbody>
+                </table></div>}
+          </div>
+        </details>
+
+        {/* 文档式单栏说明：没有左侧目录，用折叠分节 */}
+        <details className="np-card np-sec">
+          <summary data-en="How it works & FAQ">兑换流程与常见问题</summary>
+          <div className="np-sec-body">
+            <p><b>能量是什么？</b>「能量」是 NodeLoc 的社区积分。本页把站点积分体系接到 NodeLoc 官方「能量星球支付」接口，两个方向由站长分别开关。</p>
+            <ol>
+              <li>选套餐，站点生成唯一订单号，用 HMAC-SHA256 签名调用官方下单接口。</li>
+              <li>你跳到 <b>www.nodeloc.com</b> 官方收银台用能量付款，订单 30 分钟未付自动过期。</li>
+              <li>原生模式浏览器回到 <b>/api/energy/callback</b>；易支付模式由 NodeLoc 向 <b>/api/energy/notify</b> 发带签名的服务端异步通知。两者都先验签，但<b>绝不凭通知直接入账</b>——服务端再主动查单，确认订单号与金额一致才幂等加分一次。</li>
+              <li>积分转能量：先扣积分，官方转账失败自动原额回滚。</li>
+            </ol>
+            <p><b>付了钱为什么没到账？</b> 浏览器跳转不是到账凭证。点订单里的「检查支付」，服务端会主动查单，只有状态已完成且金额一致才入账。</p>
+            <p><b>需要 NodeLoc 账号吗？</b> 需要。付能量时在官方收银台登录；收能量则要先在「个人资料」绑定 NodeLoc 账号，用户 ID 与用户名必须同时正确。</p>
+            <p><b>有手续费吗？</b> 收款的平台手续费与转出的转账手续费都由支付应用申请人承担，<b>不从你的本站积分里扣</b>。</p>
+            <p><b>套餐在哪里改？</b> 站点设置 → NodeLoc 能量兑换 →「能量兑换套餐」，逗号分隔整数；本页套餐与到帐积分都从同一份配置实时读取。</p>
+            <p style={{ marginBottom: 0 }}><a href="/docs/energy.html" data-en="Read the full guide">阅读完整服务文档 →</a></p>
+          </div>
+        </details>
+
+        <div className="np-foot">
+          Noxc · <span data-en="Free subdomains & DNS">二级域名分发与 DNS 管理</span> · <a href="/docs/energy.html">Docs</a>
+          <br /><span data-en="Never share your NodeLoc token with this site">本站不会索要你的 NodeLoc 密码或个人令牌</span>
         </div>
-      </div></div></main>
+      </main>
       <div id="toast"></div>
     </div>
   );
