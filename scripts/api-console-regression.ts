@@ -20,7 +20,7 @@ import path from 'node:path';
 import { webcrypto } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { Hono } from 'hono';
-import { userKeyRoutes, openApiRoutes } from '../src/routes/apiKeys.js';
+import { userKeyRoutes, openApiRoutes, adminKeyRoutes } from '../src/routes/apiKeys.js';
 import adminRoutes from '../src/routes/admin.js';
 import subdomainRoutes from '../src/routes/subdomains.js';
 import { setApiAccess, ensureApiTables, listApiKeys } from '../src/lib/apiKeys.js';
@@ -76,6 +76,7 @@ app.use('*', async (c, next) => { c.set('user', currentUser); await next(); });
 app.route('/api/api-keys', userKeyRoutes);
 app.route('/api/open/v1', openApiRoutes);
 app.route('/api/admin', adminRoutes);
+app.route('/api/admin', adminKeyRoutes);
 app.route('/api/subdomains', subdomainRoutes);
 
 const req = (p: string, init?: RequestInit) => app.request(p, init, env, {
@@ -297,9 +298,12 @@ async function run() {
     'F4 · 开放 API 复用网页注册同一段 createDomainCore（只跳过滑块）');
   check(/checkLabelFor/.test(routes) && /export async function checkLabelFor/.test(sub),
     'F5 · /check 与网页注册页共用同一份可用性 / 定价判定');
-  check(/users\/:id\/api-access/.test(admin) && /data-access=/.test(adminUi)
+  check(/users\/:id\/api-access/.test(routes) && /data-access=/.test(adminUi)
     && /apiAccess/.test(admin),
     'F6 · 后台逐用户授权端点 + 用户列表按钮 + 列表状态字段三处同源');
+  check(idx.includes("app.route('/api/admin', adminKeyRoutes)")
+    && !/users\/:id\/api-access/.test(admin),
+    'F6b · 授权端点独立成模块挂在 /api/admin，不混进 routes/admin.ts（App 契约扫描只管 App 接口）');
   check(/authorized/.test(page) && /examples\[tab\]/.test(page)
     && /cURL|PHP|Node\.js/.test(page) && /ak-console|ak-main/.test(page + css),
     'F7 · 控制台页有授权态、三种服务端接入示例与单栏形态层');

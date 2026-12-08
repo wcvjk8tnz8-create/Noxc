@@ -39,7 +39,7 @@ import {
 import { parseRootRegLimits, serializeRootRegLimits } from '../lib/rootLimits.js';
 import { parsePausedRoots, serializePausedRoots } from '../lib/applyGate.js';
 import { invalidateSettings } from '../lib/settingsCache.js';
-import { ensureApiTables, setApiAccess, apiAccessOf } from '../lib/apiKeys.js';
+import { ensureApiTables } from '../lib/apiKeys.js';
 import { clearAnynsConfigCache, anynsTokenSource,
          anynsAdminFetchDomains, anynsAdminAddRoots } from '../lib/anynsBackend.js';
 import { clearSeusBackendCache } from '../lib/seusBackend.js';
@@ -242,24 +242,6 @@ app.post('/users/:id/points', async (c) => {
 });
 
 // 封禁 / 解封
-/* ★ 逐用户开通「API 控制台」：只有被授权的用户才能生成 key，
-   让第三方站点以他自己的身份注册本站域名。关闭时把该用户所有 key
-   一并停用，访问立即失效，不用逐个撤销。 */
-app.post('/users/:id/api-access', async (c) => {
-  const u = c.get('user');
-  const id = Number(c.req.param('id'));
-  const b: any = await c.req.json().catch(() => ({}));
-  const target: any = await c.env.DB.prepare('SELECT id, email, role FROM users WHERE id = ?')
-    .bind(id).first().catch(() => null);
-  if (!target) return fail(c, '用户不存在', 404);
-  const enabled = !!b.enabled;
-  await setApiAccess(c.env, id, enabled, u.id, b.note);
-  const after = await apiAccessOf(c.env, id);
-  await audit(c, u.id, 'admin.api-access', String(id),
-    `${target.email} API 控制台${enabled ? '已开通' : '已关闭'}${enabled ? '' : '（其全部 key 同步停用）'}`);
-  return ok(c, { id, email: target.email, enabled: after.enabled, note: after.note });
-});
-
 app.post('/users/:id/ban', async (c) => {
   const u = c.get('user');
   const id = Number(c.req.param('id'));

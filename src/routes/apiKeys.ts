@@ -17,7 +17,7 @@ import { ok, fail, now, audit } from '../lib/util.js';
 import {
   ensureApiTables, apiAccessOf, listApiKeys, createApiKey, revokeApiKey,
   toggleApiKey, verifyApiKey, extractApiKey, apiCorsHeaders,
-  API_KEY_SCOPES,
+  setApiAccess, API_KEY_SCOPES,
 } from '../lib/apiKeys.js';
 import { defaultRoot, listRoots } from '../lib/roots.js';
 import { createDomainCore, checkLabelFor } from './subdomains.js';
@@ -82,6 +82,27 @@ userKeyRoutes.post('/:id/toggle', async (c) => {
   if (!(await toggleApiKey(c.env, u.id, id, enabled))) return fail(c, 'key 不存在或已撤销', 404);
   await audit(c, u.id, enabled ? 'api-key.enable' : 'api-key.disable', String(id), '临时启用 / 停用');
   return ok(c, { enabled });
+});
+
+/* ───────────────── A2. 管理端：逐用户开通 / 关闭 ─────────────────
+   独立成一个 Hono 子路由挂到 /api/admin，而不是写进 routes/admin.ts：
+   后者被 App 专用接口回归整体扫描成「App 契约写接口」，而这个端点是
+   网页后台用的，不属于 App 契约；分层后两边各管各的，不互相污染。 */
+export const adminKeyRoutes = new Hono();
+
+adminKeyRoutes.post('/users/:id/api-access', async (c) => {
+  const u = c.get('user');
+  const id = Number(c.req.param('id'));
+  const b: any = await c.req.json().catch(() => ({}));
+  const target: any = await c.env.DB.prepare('SELECT id, email, role FROM users WHERE id = ?')
+    .bind(id).first().catch(() => null);
+  if (!target) return fail(c, '用户不存在', 404);
+  const enabled = !!b.enabled;
+  await setApiAccess(c.env, id, enabled, u.id, b.note);
+  const after = await apiAccessOf(c.env, id);
+  await audit(c, u.id, 'admin.api-access', String(id),
+    `${target.email} API 控制台${enabled ? '已开通' : '已关闭'}${enabled ? '' : '（其全部 key 同步停用）'}`);
+  return ok(c, { id, email: target.email, enabled: after.enabled, note: after.note });
 });
 
 /* ───────────────── B. 开放 API（第三方站点服务端调用） ───────────────── */
