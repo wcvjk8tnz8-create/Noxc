@@ -54,6 +54,7 @@ import showcaseRoutes from './routes/showcase.js';
 import { createAppRoutes } from './routes/app.js';
 import appAuthRoutes, { authorizePage } from './routes/appAuth.js';
 import { energyRoutes, energyAdminRoutes } from './routes/energy.js';
+import { userKeyRoutes, openApiRoutes } from './routes/apiKeys.js';
 
 const app = new Hono();
 
@@ -469,6 +470,16 @@ app.use('/api/abuse/admin', requireAuth, requireAdmin);
 app.use('/api/abuse/admin/*', requireAuth, requireAdmin);
 app.use('/api/abuse/mine', requireAuth);
 app.route('/api/abuse', abuseRoutes);
+
+/* 开放 API v1：第三方站点服务端用 Bearer API key 调用，不走 session。
+   必须挂在 /api/* 兜底之前；它自己用 verifyApiKey 鉴权，不套 requireAuth。
+   注册域名复用 createDomainCore，与网页注册同一套配额 / 积分 / 审核判定。 */
+app.route('/api/open/v1', openApiRoutes);
+
+/* 用户自己的 API 控制台：需要网页登录态，且必须由管理员逐用户授权。 */
+app.use('/api/api-keys', requireAuth);
+app.use('/api/api-keys/*', requireAuth);
+app.route('/api/api-keys', userKeyRoutes);
 
 // API 兜底
 app.all('/api/*', (c) => fail(c, '接口不存在', 404));

@@ -98,18 +98,18 @@ export async function lookupLabel(c, rawLabel, rootOverride) {
   };
 }
 
-// 可用性检查
-app.get('/check', async (c) => {
-  const r = await lookupLabel(c, c.req.query('label'), c.req.query('root'));
-  const u = c.get('user');
+// 可用性检查 · 单一真源：网页 /check 与开放 API /v1/check 共用同一份判定，
+// 避免「第三方站点查询说可注册、真下单却被拒」。
+export async function checkLabelFor(c, u, rawLabel, rawRoot, rawDc) {
+  const r = await lookupLabel(c, rawLabel, rawRoot);
   const isAdmin = !!(u && u.role === 'admin');
   const rules = await pointRules(c.env);
-  const label = String(c.req.query('label') || '').toLowerCase();
+  const label = String(rawLabel || '').toLowerCase();
   const { cost, short, rootOverride } = domainCost(
     label,
     { domainCost: rules.domainCost, shortCost: rules.shortCost, shortLen: rules.shortLen, rootCosts: rules.rootCosts },
     isAdmin,
-    String(c.req.query('root') || '')
+    String(rawRoot || '')
   );
   /* ★ 积分池隔离：单字域名只认 short 池，正常域名只认 normal 池。
      rootOverride 只覆盖价格，不改变池（a.xxx 即使 0 分仍归 short 池）。
@@ -124,7 +124,7 @@ app.get('/check', async (c) => {
   }
   /* DC 积分优惠码只属于 normal 池：单字域名不得用普通券抵扣单字积分，
      否则两池会串味。这里只读预览，不消耗券、不把域名判成不可注册。 */
-  const rawDc = c.req.query('discountCode');
+  // rawDc 由调用方传入（网页取 query、开放 API 取 query）
   const dc = u && !isAdmin && pool === POOL_NORMAL
     ? await resolveDiscountCode(c.env.DB, rawDc, u.id, cost)
     : {
@@ -133,7 +133,7 @@ app.get('/check', async (c) => {
       };
   const payable = isAdmin ? 0 : dc.payable;
   const gate = await applyGate(c.env);
-  const qRoot = String(c.req.query('root') || '').trim().toLowerCase().replace(/\.+$/, '');
+  const qRoot = String(rawRoot || '').trim().toLowerCase().replace(/\.+$/, '');
   const rootPaused = isRootApplyPaused(gate, qRoot) && !isAdmin;
   /* ★ 指定根域名用 NL 注册：把当前查询的后缀传进报价，
      命中站长指定的后缀时整条后缀按 20 NL（≈60 积分）走收银台，
@@ -142,7 +142,7 @@ app.get('/check', async (c) => {
   const nlOffer = !isAdmin && r.ok
     ? await nlOfferOf(c.env, label, !!r.isReserved, !!r.available, offerRoot)
     : null;
-  return ok(c, {
+  return {
     available: r.available,
     applyPaused: (gate.paused || rootPaused) && !isAdmin,
     applyPausedMessage: rootPaused ? rootApplyMessage(qRoot, gate.message) : gate.message,
@@ -173,7 +173,13 @@ app.get('/check', async (c) => {
     nlReserve: nlOffer,
     // 专售标记：前端只给 NL 兑换按钮，不显示「提交注册」
     nlOnly: !!(nlOffer && nlOffer.enabled && nlOffer.exclusive),
-  });
+  };
+}
+
+app.get('/check', async (c) => {
+  const u = c.get('user');
+  return ok(c, await checkLabelFor(
+    c, u, c.req.query('label'), c.req.query('root'), c.req.query('discountCode')));
 });
 
 // 计入配额的状态：被驳回（rejected）不占额度
@@ -232,8 +238,11 @@ app.get('/', listMine);
 app.get('/mine', listMine);
 
 // 申请子域名
-const createMine = async (c) => {
-  const u = c.get('user');
+export const createDomainCore = async (c, u, body, opts: any = {}) => {
+  /* 网页注册与「第三方站点用 API key 代注册」共用这一份判定：
+     暂停 / NL 专售 / 占用 / 配额 / 单域名队列 / 后缀次数 / 积分池 /
+     AI 审核 / 有效期 / 审计，一个都不绕过。opts.skipCaptcha 只给开放 API，
+     因为第三方站点服务器没法过本站滑块验证（滑块不是 API 的鉴权手段）。 */
   await ensureExpiryColumns(c.env);
   // 旧库补齐 AI 批量审核用的列；失败也不影响申请（退分会回退查积分流水）
   await ensureAiColumns(c.env);
@@ -243,13 +252,13 @@ const createMine = async (c) => {
   const gate = await applyGate(c.env);
   if (gate.paused && u.role !== 'admin') return fail(c, gate.message, 403, { applyPaused: true });
 
-  const { label, note, root: rootReq, captchaToken, discountCode } = await c.req.json().catch(() => ({}));
+  const { label, note, root: rootReq, captchaToken, discountCode } = body || {};
   const isAdmin = u.role === 'admin';
 
   /* 滑块验证：管理员「开通」不拦，普通用户必须先拿到一次性 passToken。
      放在 label 校验之前 —— 未通过验证不给探测名称是否可用的机会。
      与 /api/config、/captcha 共用同一份开关判定，关掉即全链路放行。 */
-  if (!isAdmin && (await captchaEnabled(c.env))) {
+  if (!opts.skipCaptcha && !isAdmin && (await captchaEnabled(c.env))) {
     if (!(await consumePass(c.env, captchaToken, u.id))) {
       return fail(c, '请先完成滑块验证', 403, { captchaRequired: true });
     }
@@ -490,7 +499,8 @@ const createMine = async (c) => {
     );
   }
 
-  const detail = [status, `来源 ${approvalSource}`];
+  const detail = [status, `来源 ${approvalSource}`,
+    opts.source === 'api' ? `API key ${String(opts.keyPrefix || '').slice(0, 24)} 代注册` : '网页注册'];
   if (isAdmin) detail.push('管理员自建，免审核（AI 未调用）');
   else if (ai) detail.push(`AI 自动审核：${aiApproved ? '通过' : '驳回'} · 模型 ${ai.model || '自动探测'} · 耗时 ${aiElapsedMs}ms · ${ai.reason}`);
   else if (noApprovalRequired) detail.push(`全局免审核直接开通，AI 未参与（${aiDiag?.skipText || '未触发'}）`);
@@ -543,6 +553,12 @@ const createMine = async (c) => {
     poolLabel: POOL_LABEL[pool],
     points: pointsAfter,
   });
+};
+
+const createMine = async (c) => {
+  const u = c.get('user');
+  const body = await c.req.json().catch(() => ({}));
+  return createDomainCore(c, u, body, { source: 'web' });
 };
 
 app.post('/', createMine);

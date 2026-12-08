@@ -20,6 +20,7 @@ import ReportPage from './pages/Report';
 import ShowcasePage from './pages/Showcase';
 import ExternalDomainsPage from './pages/ExternalDomains';
 import EnergyPage from './pages/Energy';
+import ApiConsolePage from './pages/ApiConsole';
 
 /* 保留旧 URL，书签 / 站内链接 / Worker 重定向全部继续可用 */
 const ROUTES: Record<string, () => JSX.Element> = {
@@ -67,6 +68,9 @@ const ROUTES: Record<string, () => JSX.Element> = {
   /* NodeLoc 能量兑换：独立直达页，和 /docs 一样可直接打开 / 刷新 */
   '/energy': EnergyPage,
   '/energy.html': EnergyPage,
+  /* API 控制台：管理员逐用户授权，独立直达页（和 /docs 一样可刷新 / 外链） */
+  '/api-console': ApiConsolePage,
+  '/api-console.html': ApiConsolePage,
 };
 
 function keyOf(pathname: string): string {

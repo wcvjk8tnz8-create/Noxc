@@ -270,6 +270,9 @@ jobs:
       # 按池扣款 / 驳回退款 / DC 码门禁（同样需要 Node 24）
       - name: 单字积分池隔离回归
         run: npx tsx scripts/point-pool-regression.ts
+      # API 控制台 / 第三方站点接入：逐用户授权、key 哈希、开放 API 代注册
+      - name: API 控制台与开放 API 回归
+        run: npx tsx scripts/api-console-regression.ts
       - name: 切回 Node 20（构建与部署沿用既有版本）
         uses: actions/setup-node@v4
         with:
