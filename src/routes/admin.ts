@@ -25,8 +25,8 @@ import { DEFAULT_FOOTER_ICP_HTML } from '../lib/footerIcp.js';
 import { DEFAULT_FOOTER_CONTACT_HTML } from '../lib/footerContact.js';
 import { normalizeReservedExtra, reservedOverview } from '../lib/reserved.js';
 import {
-  parseReservedNlPrices, serializeReservedNlPrices,
-  RESERVED_NL_KEYS, RESERVED_NL_DEFAULT_PRICE,
+  parseReservedNlPrices, serializeReservedNlPrices, normalizeRoot,
+  RESERVED_NL_KEYS, RESERVED_NL_DEFAULT_PRICE, RESERVED_NL_ROOT_DEFAULT_PRICE,
 } from '../lib/reservedNl.js';
 import { nodelocConfig, maskSecret, NODELOC_CALLBACK_PATH, NODELOC_PROFILES_KEY,
          nodelocPublicProfiles, httpsCallbackUrl } from '../lib/nodeloc.js';
@@ -475,6 +475,8 @@ app.get('/settings', async (c) => {
   if (raw.nl_reserved_nl_enabled === undefined) items.nl_reserved_nl_enabled = '0';
   if (raw.nl_reserved_nl_default === undefined) items.nl_reserved_nl_default = String(RESERVED_NL_DEFAULT_PRICE);
   if (raw.nl_reserved_nl_prices === undefined) items.nl_reserved_nl_prices = '';
+  if (raw.nl_reserved_nl_all === undefined) items.nl_reserved_nl_all = '0';
+  if (raw.nl_reserved_nl_exclusive === undefined) items.nl_reserved_nl_exclusive = '1';
   // 滑块验证：老库没跑新迁移时显示实际生效的默认值（默认开启 + 四张图）
   if (raw.captcha_enabled === undefined) items.captcha_enabled = '1';
   if (raw.captcha_images === undefined) items.captcha_images = 'typhoon,meoy,miku,cloud';
@@ -925,10 +927,40 @@ app.post('/settings', async (c) => {
     await set(RESERVED_NL_KEYS.prices, next);
     await audit(c, u.id, 'admin.reserved-nl-prices', 'site', next || '(清空逐名定价)');
   }
-  if (body.reservedNlEnabled !== undefined || body.reservedNlDefault !== undefined || body.reservedNlPrices !== undefined) {
+  /* ★ 指定域名 NL 注册：所有可用名称都按默认价（默认关） /
+     指定名单里的名称必须走 NL 通道、不可用积分绕过（默认开） */
+  if (body.reservedNlAll !== undefined) {
+    await set(RESERVED_NL_KEYS.allNames, body.reservedNlAll ? '1' : '0');
+  }
+  if (body.reservedNlExclusive !== undefined) {
+    await set(RESERVED_NL_KEYS.exclusive, body.reservedNlExclusive ? '1' : '0');
+  }
+  /* ★ 指定一个根域名用 NL 注册：该后缀下所有可用名称按 rootPrice（默认 20 NL）
+     走收银台，其它后缀仍走积分。价格在注册页显示 20 NL ≈ 60 积分（1:3）。
+     根域名必须是当前生效列表里的一个，避免配出一个根本申请不到的后缀。 */
+  if (body.reservedNlRootEnabled !== undefined) {
+    await set(RESERVED_NL_KEYS.rootEnabled, body.reservedNlRootEnabled ? '1' : '0');
+  }
+  if (body.reservedNlRootDomain !== undefined) {
+    const r = normalizeRoot(body.reservedNlRootDomain);
+    if (r && !listRoots(c.env).some((x) => x.domain === r)) {
+      return fail(c, `「${r}」不在当前生效的根域名列表中，请在后台根域名设置里先启用该后缀`);
+    }
+    await set(RESERVED_NL_KEYS.rootDomain, r.slice(0, 253));
+  }
+  if (body.reservedNlRootPrice !== undefined) {
+    const n = Number(body.reservedNlRootPrice);
+    const price = Number.isInteger(n) && n >= 0 && n <= 1_000_000
+      ? n : RESERVED_NL_ROOT_DEFAULT_PRICE;
+    await set(RESERVED_NL_KEYS.rootPrice, String(price));
+  }
+  if (body.reservedNlEnabled !== undefined || body.reservedNlDefault !== undefined
+      || body.reservedNlPrices !== undefined || body.reservedNlAll !== undefined
+      || body.reservedNlExclusive !== undefined || body.reservedNlRootEnabled !== undefined
+      || body.reservedNlRootDomain !== undefined || body.reservedNlRootPrice !== undefined) {
     invalidateSettings();
     await audit(c, u.id, 'admin.reserved-nl', 'site',
-      `enabled=${body.reservedNlEnabled ? 1 : 0} default=${body.reservedNlDefault ?? '(未改)'} custom=${String(body.reservedNlPrices ?? '(未改)').slice(0, 200)}`);
+      `enabled=${body.reservedNlEnabled ? 1 : 0} default=${body.reservedNlDefault ?? '(未改)'} custom=${String(body.reservedNlPrices ?? '(未改)').slice(0, 200)} all=${body.reservedNlAll ? 1 : 0} exclusive=${body.reservedNlExclusive ? 1 : 0} root=${body.reservedNlRootEnabled ? 1 : 0}@${normalizeRoot(body.reservedNlRootDomain ?? '(未改)')}:${body.reservedNlRootPrice ?? '(未改)'}`);
   }
   /* 注册滑块验证：开关 + 图库子集。图名按白名单过滤，
      防止管理员填了不存在的名字让验证图 404；留空回落到四张全量。 */

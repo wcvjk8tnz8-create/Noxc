@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { ok, fail, now, audit } from '../lib/util.js';
 import { validateLabel } from '../lib/records.js';
 import { reservedLabelsOf } from '../lib/reserved.js';
-import { reservedNlPriceOf } from '../lib/reservedNl.js';
+import { nlOfferOf } from '../lib/reservedNl.js';
 import { cfDelete, cfErrorMessage } from '../lib/cf.js';
 import { UNLIMITED_POINTS, ensurePoints, addPoints, domainCost } from '../lib/points.js';
 import { pointRules } from './points.js';
@@ -135,6 +135,13 @@ app.get('/check', async (c) => {
   const gate = await applyGate(c.env);
   const qRoot = String(c.req.query('root') || '').trim().toLowerCase().replace(/\.+$/, '');
   const rootPaused = isRootApplyPaused(gate, qRoot) && !isAdmin;
+  /* ★ 指定根域名用 NL 注册：把当前查询的后缀传进报价，
+     命中站长指定的后缀时整条后缀按 20 NL（≈60 积分）走收银台，
+     其它后缀不受影响。/check、普通申请拦截、下单三处口径一致。 */
+  const offerRoot = qRoot || defaultRoot(c.env);
+  const nlOffer = !isAdmin && r.ok
+    ? await nlOfferOf(c.env, label, !!r.isReserved, !!r.available, offerRoot)
+    : null;
   return ok(c, {
     available: r.available,
     applyPaused: (gate.paused || rootPaused) && !isAdmin,
@@ -159,11 +166,13 @@ app.get('/check', async (c) => {
     discountReason: dc.reason,
     discountValid: !!dc.row,
     enough: isAdmin || !u || points < 0 || points >= payable,
-    // 保留域名：原本直接拒绝，现在给出「用多少 NL 兑换」的可自定义价格。
-    // 只有非管理员、名称确为保留、且兑换已启用时才能点；price 是能量整数。
-    nlReserve: r.status === 'reserved' && !isAdmin
-      ? await reservedNlPriceOf(c.env, label)
-      : null,
+    /* ★ NL 指定域名：不再只服务系统保留名。后台价格表写了 `abc=20`，
+       注册页输入 abc 就会拿到 20 NL（≈60 积分，按 1:3）的报价；
+       保留名仍按默认价走。/check 与下单、查单确认共用 nlOfferOf，
+       页面显示多少就扣多少。管理员不弹兑换。 */
+    nlReserve: nlOffer,
+    // 专售标记：前端只给 NL 兑换按钮，不显示「提交注册」
+    nlOnly: !!(nlOffer && nlOffer.enabled && nlOffer.exclusive),
   });
 });
 
@@ -267,6 +276,17 @@ const createMine = async (c) => {
 
   const lk = await lookupLabel(c, v.label, reqRoot);
   if (!lk.ok) return fail(c, lk.message);
+  /* ★ NL 专售：后台「指定域名」列出的名称必须走 NodeLoc 收银台，
+     否则用户能用普通积分 / 免费渠道绕过站长定的 NL 价格。
+     放在占用校验之前，提示更明确；管理员自建不受限。 */
+  if (!isAdmin) {
+    const nl = await nlOfferOf(c.env, v.label, !!lk.isReserved, !!lk.available, reqRoot);
+    if (nl.enabled && nl.exclusive) {
+      return fail(c,
+        `该域名需使用 ${nl.price} NL（≈${nl.pointsEquivalent} 积分）兑换，请在注册页点「用 NL 兑换」`,
+        409, { nlRequired: true, nlPrice: nl.price, pointsEquivalent: nl.pointsEquivalent });
+    }
+  }
   if (!lk.available) return fail(c, lk.message, 409);
   // 直接复用 lookupLabel 的判定：一次申请只查一次名单，审计与返回值不再另算
   const isReserved = !!lk.isReserved;

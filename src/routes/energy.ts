@@ -20,7 +20,7 @@ import {
   applyPointsDelta, getAdminPoints, ADMIN_POINTS_LABEL,
 } from '../lib/points.js';
 import { reservedLabelsOf } from '../lib/reserved.js';
-import { reservedNlPriceOf } from '../lib/reservedNl.js';
+import { nlOfferOf, reservedNlConfig } from '../lib/reservedNl.js';
 import { validateLabel } from '../lib/records.js';
 import { defaultRoot, isAllowedRoot } from '../lib/roots.js';
 import { expiryRules, computeExpiry } from '../lib/expiry.js';
@@ -239,7 +239,7 @@ async function settle(c: any, id: string): Promise<{ ok: boolean; duplicate?: bo
     return { ok: true, message: `退款完成：${Number(o.amount)} 能量已退回，${Number(o.points)} 积分已返还`, order: o };
   }
   if (kind === 'reserved') {
-    // 保留域名兑换：能量已确认到账，现在才真正开通域名。
+    // 指定域名 NL 兑换：能量已确认到账，现在才真正开通域名。
     // 下单与确认之间可能被人抢注 / 管理员自建 / 配额用满，所以再校验一次；
     // 冲突时绝不白吞能量 —— 走官方全额退款把能量原路退回付款人。
     const fqdn = String(o.target_fqdn || '');
@@ -289,7 +289,7 @@ async function settle(c: any, id: string): Promise<{ ok: boolean; duplicate?: bo
        (label, root_domain, fqdn, user_id, status, note, reason, expires_at, perpetual, created_at, updated_at, reviewed_at)
        VALUES (?,?,?,?,'approved',?,'',?,0,?,?,NULL)`
     ).bind(label, root, fqdn, uid,
-      `NodeLoc 能量兑换保留域名（${id}，${Number(o.amount)} NL）`,
+      `NodeLoc 能量兑换域名（${id}，${Number(o.amount)} NL）`,
       expiresAt, ts, ts).run();
     if (Number(ins.meta?.changes ?? 1) === 0) {
       await audit(c, uid, 'energy.reserved.insert_failed', id, `${fqdn} 写入失败，需人工处理`);
@@ -297,8 +297,8 @@ async function settle(c: any, id: string): Promise<{ ok: boolean; duplicate?: bo
     }
     await bumpRootRegCount(env.DB, uid, root, ts).catch(() => {});
     await audit(c, uid, 'energy.reserved.redeem', id,
-      `${Number(o.amount)} NL 兑换保留域名 ${fqdn} 已开通`);
-    return { ok: true, message: `兑换成功，保留域名 ${fqdn} 已开通`, order: o };
+      `${Number(o.amount)} NL 兑换域名 ${fqdn} 已开通`);
+    return { ok: true, message: `兑换成功，域名 ${fqdn} 已开通`, order: o };
   }
   const g = await applyPointsDelta(env.DB, Number(o.user_id), Number(o.points),
     'nodeloc_energy', `NodeLoc 能量兑换 ${Number(o.amount)} 能量 → +${Number(o.points)} 积分（${id}）`);
@@ -623,12 +623,22 @@ app.post('/orders/:id/cancel', async (c) => {
 /** 公开：当前保留域名 NL 兑换配置（价格表，不含任何凭据）。 */
 app.get('/reserved/config', async (c) => {
   const cfg = await nlPayConfig(c.env, c.req.url);
-  const sample = await reservedNlPriceOf(c.env, 'www');
+  const rsv = await reservedNlConfig(c.env);
   return ok(c, {
-    enabled: sample.configEnabled && payReady(cfg),
-    configEnabled: sample.configEnabled,
+    enabled: rsv.channelEnabled && payReady(cfg),
+    configEnabled: rsv.channelEnabled,
     payReady: payReady(cfg),
-    defaultPrice: sample.defaultPrice,
+    defaultPrice: rsv.defaultPrice,
+    /** 1 NL 折多少积分（与能量充值同真源，默认 3）；20 NL ≈ 60 积分 */
+    pointsPerEnergy: rsv.pointsPerEnergy,
+    pointsEquivalentSample: Math.floor(rsv.defaultPrice * rsv.pointsPerEnergy),
+    allNames: rsv.allNames,
+    exclusive: rsv.exclusive,
+    /** ★ 指定根域名：该后缀下所有可用名称按 rootPrice（默认 20 NL）走收银台 */
+    rootEnabled: rsv.rootEnabled,
+    rootDomain: rsv.rootDomain,
+    rootPrice: rsv.rootPrice,
+    rootPointsEquivalent: Math.floor(rsv.rootPrice * rsv.pointsPerEnergy),
   });
 });
 
@@ -645,13 +655,20 @@ app.post('/reserved/redeem', async (c) => {
   if (!isAllowedRoot(c.env, root)) return fail(c, '该根域名不在可申请列表中');
   const fqdn = `${label}.${root}`;
 
-  // 必须是保留名称；普通域名走免费/积分申请，不允许用能量插队
-  if (!(await reservedLabelsOf(c.env)).has(label)) {
-    return fail(c, `${label} 不是保留域名，请直接申请`);
-  }
-  const price = await reservedNlPriceOf(c.env, label);
-  if (!price.configEnabled || price.price <= 0) {
-    return fail(c, '该保留域名暂未开放 NL 兑换');
+  /* ★ 不再要求「必须是保留名」：后台价格表写 `abc=20` 就能用 20 NL
+     买 abc（≈60 积分，按 1:3）。保留名仍按默认价走，两者共用 nlOfferOf，
+     与注册页 /check、普通申请拦截、查单确认完全一致。 */
+  const isReservedLabel = (await reservedLabelsOf(c.env)).has(label);
+  const taken0: any = await c.env.DB.prepare(
+    "SELECT id FROM subdomains WHERE fqdn = ? AND status <> 'rejected'"
+  ).bind(fqdn).first().catch(() => null);
+  /* 传 root：指定后缀模式下按该后缀的统一价（默认 20 NL ≈ 60 积分）下单，
+     与注册页 /check 显示的价格逐字一致，不允许「页面 20、下单 100」。 */
+  const offer = await nlOfferOf(c.env, label, isReservedLabel, !taken0, root);
+  if (!offer.configEnabled || !offer.enabled || offer.price <= 0) {
+    return fail(c, offer.configEnabled
+      ? '该域名未开放 NL 兑换（可在后台「指定域名 NL 定价」里添加）'
+      : '站点尚未启用 NL 兑换域名');
   }
   const cfg = await nlPayConfig(c.env, c.req.url);
   if (!payReady(cfg)) return fail(c, 'NodeLoc 能量收银台尚未启用，请等待站长配置支付应用', 400);
@@ -696,7 +713,7 @@ app.post('/reserved/redeem', async (c) => {
     });
   }
 
-  const amount = price.price;
+  const amount = offer.price;
   const id = orderId('NLRV');
   const ts = now();
   const money = cfg.protocol === 'epay' ? (amount / cfg.energyPerMoney).toFixed(2) : '';
@@ -708,7 +725,7 @@ app.post('/reserved/redeem', async (c) => {
   ).bind(id, u.id, 'reserved', amount, 0, cfg.protocol, money,
     fqdn, label, root, ts, ts).run();
 
-  const desc = `Noxc 保留域名兑换 · ${fqdn} · ${amount} NL`;
+  const desc = `Noxc 域名兑换 · ${fqdn} · ${amount} NL（≈${offer.pointsEquivalent} 积分）`;
   const r = cfg.protocol === 'epay'
     ? await createEpayOrder(cfg, amount, id, desc)
     : await createOrder(cfg, amount, id, desc);
@@ -724,10 +741,12 @@ app.post('/reserved/redeem', async (c) => {
     'UPDATE nodeloc_energy_orders SET transaction_id = ?, payment_url = ?, updated_at = ? WHERE order_id = ?'
   ).bind(String(r.data.transaction_id || ''), String(r.data.payment_url), now(), id).run();
   await audit(c, u.id, 'energy.reserved.order', id,
-    `${fqdn} 兑换单：${amount} NL（${price.source === 'custom' ? '逐名定价' : '默认价'}），待付款`);
+    `${fqdn} 兑换单：${amount} NL ≈ ${offer.pointsEquivalent} 积分（${offer.source === 'custom' ? '逐名指定' : '默认价'}），待付款`);
   return ok(c, {
     orderId: id, paymentUrl: String(r.data.payment_url),
-    amount, fqdn, priceSource: price.source, expiresIn: 1800, resume: false,
+    amount, fqdn, pointsEquivalent: offer.pointsEquivalent,
+    pointsPerEnergy: offer.pointsPerEnergy, priceSource: offer.source,
+    expiresIn: 1800, resume: false,
   });
 });
 

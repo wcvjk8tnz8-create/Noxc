@@ -1962,6 +1962,37 @@ check(/oauth-multi-host-regression\.ts/.test(mhOauthCI),
 check(/备用网址与第三方登录/.test(read('docs-src/accounts.md'))
   && /Alternate domains & OAuth/.test(read('docs-src/en/accounts.md')),
   '中英文档都写了备用网址 / 多套 OAuth 应用的配置口径');
+/* ── 指定根域名用 NL 注册（1:3 · 20 NL ≈ 60 积分） ── */
+const rsvLib = read('src/lib/reservedNl.ts');
+const rsvSub = read('src/routes/subdomains.ts');
+const rsvEnergy = read('src/routes/energy.ts');
+const rsvAdmin = read('src/routes/admin.ts');
+const rsvAdminUi = read('src/app/legacy/admin.ts');
+const rsvReg = read('src/app/legacy/register.ts');
+check(/rootEnabled/.test(rsvLib) && /rootDomain/.test(rsvLib)
+  && /RESERVED_NL_ROOT_DEFAULT_PRICE = 20/.test(rsvLib)
+  && /nlPointsPerEnergy/.test(rsvLib),
+  '指定根域名 NL 注册：独立配置 + 默认 20 NL + 与能量充值同比例的积分换算');
+check(/nlOfferOf\([^)]*offerRoot\)/.test(rsvSub)
+  && /nlOfferOf\([^)]*reqRoot\)/.test(rsvSub)
+  && /nlOfferOf\([^)]*!taken0, root\)/.test(rsvEnergy),
+  '/check、普通申请拦截、下单三处都传当前后缀，显示价与扣款价同源');
+check(/nlRequired: true/.test(rsvSub) && /rootPointsEquivalent/.test(rsvEnergy),
+  '指定后缀专售不可绕过 + 公开配置回传 20 NL ≈ 60 积分样本');
+check(/reservedNlRootEnabled/.test(rsvAdmin) && /reservedNlRootDomain/.test(rsvAdmin)
+  && /reservedNlRootPrice/.test(rsvAdmin)
+  && /sReservedNlRootEnabled/.test(rsvAdminUi) && /sReservedNlRootPrice/.test(rsvAdminUi),
+  '后台三项可配（开关 / 后缀 / 价格），且校验后缀在生效列表里');
+check(/rootMode/.test(rsvReg) && /按后缀统一价/.test(rsvReg),
+  '注册页区分「指定后缀 · NL 注册」与逐名定价');
+check(!/nl_root_nl_enabled|nl_root_nl_price/.test(read('schema.sql')),
+  '新配置只存 settings JSON，不改 schema.sql（本轮部署零远程 D1 初始化）');
+check(/P\. 指定根域名用 NL 注册/.test(read('scripts/energy-regression.ts'))
+  && /energy-regression\.ts/.test(read('.github/workflows/deploy.yml')),
+  '指定根域名 NL 专项回归进 CI');
+check(/指定根域名 · 整条后缀用 NL 注册/.test(read('docs-src/energy.md'))
+  && /One suffix · register the whole root with NL/.test(read('docs-src/en/energy.md')),
+  '中英文档写明 1 NL = 3 积分 / 20 NL = 60 积分');
 check(/invalidatePublicConfig\(\);[\s\S]{0,600}invalidateSettings\(\);/.test(idxSrc),
   '写操作同时失效 config 与统一配置缓存，保存即生效不破');
 check(/inflight\.get\(key\)|const pending = fresh/.test(scSrc)
@@ -2651,8 +2682,8 @@ check(/欠能量闸门/.test(read('docs-src/energy.md')) &&
   '中英文档与 README 说明付回前无法使用任何功能');
 check(/nl_reserved_nl_enabled/.test(read('schema.sql')) &&
       /RESERVED_NL_KEYS/.test(read('src/lib/reservedNl.ts')) &&
-      /reservedNlPriceOf/.test(read('src/routes/subdomains.ts')),
-  '保留域名 NL 兑换：定价单一真源 + schema 默认值 + /check 同口径');
+      /nlOfferOf\(c\.env, label, !!r\.isReserved, !!r\.available, offerRoot\)/.test(read('src/routes/subdomains.ts')),
+  '保留域名 NL 兑换：定价单一真源 + schema 默认值 + /check 传当前后缀同口径');
 check(/reservedNlEnabled/.test(read('src/routes/admin.ts')) &&
       /sReservedNlDefault/.test(read('src/app/legacy/admin.ts')) &&
       /sReservedNlPrices/.test(read('src/app/legacy/admin.ts')),

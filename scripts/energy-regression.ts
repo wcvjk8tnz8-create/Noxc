@@ -35,8 +35,9 @@ import { clearEnergyDebtCache, ENERGY_DEBT_CODE, ENERGY_DEBT_GATE_KEY } from '..
 import { invalidateSettings } from '../src/lib/settingsCache.js';
 import subdomainRoutes from '../src/routes/subdomains.js';
 import {
-  parseReservedNlPrices, serializeReservedNlPrices,
-  reservedNlConfig, reservedNlPriceOf, RESERVED_NL_KEYS,
+  parseReservedNlPrices, serializeReservedNlPrices, normalizeRoot,
+  reservedNlConfig, reservedNlPriceOf, nlOfferOf,
+  RESERVED_NL_KEYS, RESERVED_NL_ROOT_DEFAULT_PRICE, NL_POINTS_PER_100_KEY,
 } from '../src/lib/reservedNl.js';
 
 // Node 24 的 globalThis.crypto 是 WebCrypto；老版本兜底
@@ -1482,8 +1483,10 @@ let firstOrder = '';
         chkReserved.nlReserve?.enabled === true && chkReserved.nlReserve?.price === 500,
     '注册页 /check 对保留名回传「可用 500 NL 兑换」，与下单同口径');
   const chkNormal = await chk('myblog');
-  check(chkNormal.nlReserve === null && chkNormal.status !== 'reserved',
-    '普通域名不带 NL 兑换信息，仍走积分申请');
+  /* 现在支持「任意指定名称」：普通名称会拿到一份 enabled=false 的报价对象，
+     而不是 null；关键是它仍走积分申请、不带可用 NL 通道。 */
+  check(chkNormal.nlReserve?.enabled === false && chkNormal.status === 'available',
+    '未列入名单的普通名称不带可用 NL 兑换，仍走积分申请');
   const chkZero = await chk('mail');
   check(chkZero.nlReserve?.enabled === false, '逐名设 0 的名称 /check 显示不可兑换');
   asUser({ id: 1, role: 'admin' });
@@ -1497,8 +1500,8 @@ let firstOrder = '';
     '未登录不能下单兑换');
   asUser({ id: 2, role: 'user' });
   check((await j(await post('/api/energy/reserved/redeem', { label: 'myblog' }))).success === false &&
-        /不是保留域名/.test(String((await j(await post('/api/energy/reserved/redeem', { label: 'myblog' }))).message)),
-    '普通域名不能用 NL 插队兑换');
+        /未开放 NL 兑换/.test(String((await j(await post('/api/energy/reserved/redeem', { label: 'myblog' }))).message)),
+    '未列入名单的普通域名不能用 NL 插队兑换（要买得先在后台指定定价）');
   check((await j(await post('/api/energy/reserved/redeem', { label: 'www', root: 'evil.com' }))).success === false,
     '非本站根域名直接拒绝');
   check((await j(await post('/api/energy/reserved/redeem', { label: 'mail' }))).success === false,
@@ -1535,7 +1538,7 @@ let firstOrder = '';
     '服务端查单确认 500 NL 到账后，自动开通保留域名');
   const dom = subOf(`www.${ROOT}`);
   check(dom?.status === 'approved' && Number(dom.user_id) === 2 &&
-        /NodeLoc 能量兑换保留域名/.test(String(dom.note)) && !!dom.expires_at,
+        /NodeLoc 能量兑换域名/.test(String(dom.note)) && !!dom.expires_at,
     '开通即 approved、归属付款人、按站点有效期规则、带兑换来源审计');
   check(pointsOf(2) > 0, '兑换保留域名不扣本站积分（points=0）');
   const dupPaid = await j(await post(`/api/energy/orders/${order.orderId}/check`, {}));
@@ -1601,6 +1604,195 @@ let firstOrder = '';
   await resetNl({ enabled: '0' });
   mock.queryStatus = 'pending'; mock.queryRef = null; mock.queryAmount = null;
   mock.refundFail = false;
+  delete (env as any).ROOT_DOMAIN;
+  asUser({ id: 1, role: 'admin' });
+}
+
+/* ---------------- P. 指定根域名用 NL 注册（1 NL = 3 积分 · 20 NL ≈ 60 积分） ---------------- */
+{
+  const ROOT = 'noxc.uk';
+  const OTHER = 'other.uk';
+  (env as any).ROOT_DOMAIN = ROOT;
+  delete (env as any).ROOT_DOMAINS;
+
+  const setRootCfg = (o: {
+    enabled?: string; def?: string; prices?: string; all?: string; exclusive?: string;
+    rootEnabled?: string; rootDomain?: string; rootPrice?: string; per100?: string;
+  } = {}) => {
+    setSetting(RESERVED_NL_KEYS.enabled, o.enabled ?? '0');
+    setSetting(RESERVED_NL_KEYS.defaultPrice, o.def ?? '100');
+    setSetting(RESERVED_NL_KEYS.prices, o.prices ?? '');
+    setSetting(RESERVED_NL_KEYS.allNames, o.all ?? '0');
+    setSetting(RESERVED_NL_KEYS.exclusive, o.exclusive ?? '1');
+    setSetting(RESERVED_NL_KEYS.rootEnabled, o.rootEnabled ?? '1');
+    setSetting(RESERVED_NL_KEYS.rootDomain, o.rootDomain ?? ROOT);
+    setSetting(RESERVED_NL_KEYS.rootPrice, o.rootPrice ?? String(RESERVED_NL_ROOT_DEFAULT_PRICE));
+    setSetting(NL_POINTS_PER_100_KEY, o.per100 ?? '300');
+    invalidateSettings();
+  };
+  const pSub = (fqdn: string) => raw.prepare('SELECT * FROM subdomains WHERE fqdn=?').get(fqdn) as any;
+  const clearP = () => {
+    raw.prepare("DELETE FROM nodeloc_energy_orders WHERE kind='reserved'").run();
+    raw.prepare('DELETE FROM subdomains WHERE fqdn=?').run(`myblog.${ROOT}`);
+  };
+  const pApp = new Hono();
+  pApp.use('*', async (c, next) => { c.set('user', currentUser); await next(); });
+  pApp.route('/api/subdomains', subdomainRoutes);
+  const pReq = (path: string, init?: RequestInit) => pApp.request(path, init, env);
+  const pPost = (path: string, body: any = {}) => pReq(path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  const checkP = async (label: string, root: string) => await j(await pReq(
+    `/api/subdomains/check?label=${encodeURIComponent(label)}&root=${encodeURIComponent(root)}`));
+
+  // ① 纯函数：只开根域名模式，默认 20 NL ≈ 60 积分
+  setRootCfg({});
+  const cfgP = await reservedNlConfig(env);
+  check(cfgP.rootEnabled === true && cfgP.rootDomain === ROOT && cfgP.rootPrice === 20
+    && cfgP.channelEnabled === true && cfgP.pointsPerEnergy === 3,
+    'P1 · 只开「指定根域名」也能启用 NL 通道；默认 20 NL、1 NL = 3 积分');
+  const o1 = await nlOfferOf(env, 'myblog', false, true, ROOT);
+  check(o1.enabled && o1.price === 20 && o1.pointsEquivalent === 60
+    && o1.source === 'root' && o1.rootMode && o1.exclusive,
+    `P2 · 指定后缀下任意空闲名称：20 NL ≈ 60 积分、按后缀统一价、专售（实测 ${o1.price}/${o1.pointsEquivalent}）`);
+  const oOther = await nlOfferOf(env, 'myblog', false, true, OTHER);
+  check(!oOther.enabled && !oOther.rootMode && oOther.source === 'default',
+    'P3 · 其它后缀完全不受影响，仍走积分');
+  const oLegacy = await nlOfferOf(env, 'myblog', false, true);
+  check(!oLegacy.enabled, 'P4 · 不传后缀的旧调用行为不变（不会误判成指定后缀）');
+  const oReserved = await nlOfferOf(env, 'www', true, false, ROOT);
+  check(oReserved.enabled && oReserved.price === 20 && oReserved.exclusive,
+    'P5 · 该后缀上的系统保留名同样按 20 NL 走收银台且专售');
+  check(normalizeRoot('  NOXC.UK. ') === ROOT,
+    'P6 · 根域名归一：大小写 / 尾点 / 空白不影响命中');
+
+  // ② 价格优先级：两个模式都开时逐名 > 后缀 > 默认价；只开后缀时残留价格表不干扰
+  setRootCfg({ enabled: '1', prices: 'abc=50,ai=0' });
+  check((await nlOfferOf(env, 'abc', false, true, ROOT)).price === 50
+    && (await nlOfferOf(env, 'abc', false, true, ROOT)).source === 'custom',
+    'P7 · 逐名定价优先于后缀统一价（abc=50）');
+  check(!(await nlOfferOf(env, 'ai', false, true, ROOT)).enabled,
+    'P8 · 逐名设 0 的名称即使在指定后缀也彻底不开放');
+  check((await nlOfferOf(env, 'xyz', false, true, ROOT)).price === 20
+    && (await nlOfferOf(env, 'xyz', false, true, ROOT)).source === 'root',
+    'P9 · 未逐名指定的名称按后缀统一价 20 NL');
+  setRootCfg({ enabled: '0', prices: 'abc=50' });
+  check((await nlOfferOf(env, 'abc', false, true, ROOT)).price === 20
+    && (await nlOfferOf(env, 'abc', false, true, ROOT)).source === 'root',
+    'P10 · 关掉逐名模式后残留价格表不改写后缀价，两种模式互不干扰');
+
+  // ③ 比例联动 / 开关边界
+  setRootCfg({ per100: '500' });
+  check((await nlOfferOf(env, 'myblog', false, true, ROOT)).pointsEquivalent === 100,
+    'P11 · 比例改成 1:5 后 20 NL ≈ 100 积分，与能量充值同真源');
+  setRootCfg({ rootPrice: '0' });
+  check(!(await nlOfferOf(env, 'myblog', false, true, ROOT)).enabled,
+    'P12 · 后缀价填 0 = 暂时不开放该后缀的 NL 通道');
+  setRootCfg({ rootEnabled: '0' });
+  check(!(await nlOfferOf(env, 'myblog', false, true, ROOT)).enabled
+    && !(await reservedNlConfig(env)).channelEnabled,
+    'P13 · 关闭指定根域名模式后 NL 通道整体关闭');
+  setRootCfg({});
+
+  // ④ 真跑 /check：注册页拿到的报价与纯函数一致
+  asUser({ id: 2, role: 'user' });
+  const c1 = await checkP('myblog', ROOT);
+  check(c1.nlReserve?.enabled === true && c1.nlReserve.price === 20
+    && c1.nlReserve.pointsEquivalent === 60 && c1.nlReserve.source === 'root'
+    && c1.nlOnly === true,
+    'P14 · 注册页 /check 回传「用 20 NL 兑换（≈60 积分）」且锁住积分申请');
+  const c2 = await checkP('myblog', OTHER);
+  check(c2.nlReserve?.enabled === false && c2.nlOnly === false,
+    'P15 · 选其它后缀时 /check 不弹 NL 兑换，仍正常走积分');
+  asUser({ id: 1, role: 'admin' });
+  check(!(await checkP('myblog', ROOT)).nlReserve,
+    'P16 · 管理员仍可免费自建，不弹 NL 兑换');
+  asUser({ id: 2, role: 'user' });
+
+  // ⑤ 真跑普通申请拦截：专售，不能用积分/免费渠道绕过
+  setSetting('captcha_enabled', '0');
+  invalidateSettings();
+  const blocked = await j(await pPost('/api/subdomains', { label: 'myblog', root: ROOT, note: '' }));
+  check(blocked.success === false && blocked.nlRequired === true
+    && blocked.nlPrice === 20 && blocked.pointsEquivalent === 60,
+    'P17 · 普通积分申请被 409 拦下并提示「需使用 20 NL（≈60 积分）兑换」');
+
+  // ⑥ 真跑下单 → 查单确认 → 自动开通（金额锁定 20 NL）
+  const cfgReady = await j(await req('/api/energy/reserved/config'));
+  check(cfgReady.enabled === true && cfgReady.rootEnabled === true
+    && cfgReady.rootDomain === ROOT && cfgReady.rootPrice === 20
+    && cfgReady.rootPointsEquivalent === 60,
+    'P18 · 公开配置回传指定后缀与 20 NL ≈ 60 积分样本');
+  clearP();
+  mock.queryStatus = 'pending'; mock.queryRef = null; mock.queryAmount = null;
+  const ordP = await j(await post('/api/energy/reserved/redeem', { label: 'myblog', root: ROOT }));
+  check(ordP.success === true && ordP.amount === 20
+    && ordP.pointsEquivalent === 60 && ordP.priceSource === 'root'
+    && ordP.fqdn === `myblog.${ROOT}` && !!ordP.paymentUrl,
+    `P19 · 下单金额锁定 20 NL（≈60 积分），返回官方收银台（${ordP.message || 'ok'}）`);
+  const rowP: any = orderOf(ordP.orderId);
+  check(Number(rowP?.amount) === 20 && Number(rowP?.points) === 0
+    && rowP?.target_root === ROOT && rowP?.status === 'pending',
+    'P20 · 订单落库：20 NL、不发放积分、锁定目标后缀、待支付');
+  check(!pSub(`myblog.${ROOT}`), 'P21 · 仅下单时域名绝不提前开通');
+  const againP = await j(await post('/api/energy/reserved/redeem', { label: 'myblog', root: ROOT }));
+  check(againP.success === true && againP.resume === true && againP.orderId === ordP.orderId,
+    'P22 · 重复点兑换返回同一张单，不重复扣款');
+  mock.queryRef = ordP.orderId; mock.queryAmount = 20; mock.queryStatus = 'pending';
+  const notPaidP = await j(await post(`/api/energy/orders/${ordP.orderId}/check`, {}));
+  check(notPaidP.status !== 'completed' && !pSub(`myblog.${ROOT}`),
+    'P23 · 查单未确认时不开通（浏览器回跳不算到账）');
+  mock.queryStatus = 'completed';
+  const paidP = await j(await post(`/api/energy/orders/${ordP.orderId}/check`, {}));
+  check(paidP.status === 'completed' && /已开通/.test(String(paidP.message))
+    && pSub(`myblog.${ROOT}`)?.status === 'approved'
+    && Number(pSub(`myblog.${ROOT}`)?.user_id) === 2,
+    'P24 · 服务端查单确认 20 NL 到账后自动开通域名，归属付款人');
+  check(Number(orderOf(ordP.orderId)?.points) === 0,
+    'P25 · 兑换不扣本站积分、不进任何积分池（points=0）');
+
+  // ⑦ 反向对照：关掉 rootEnabled 后下单立刻被拒（证明 P19 不是恒真）
+  setRootCfg({ rootEnabled: '0' });
+  clearP();
+  const offP = await j(await post('/api/energy/reserved/redeem', { label: 'myblog', root: ROOT }));
+  check(offP.success === false, 'P26 · 反向对照：关掉指定后缀模式后同一请求被拒，证明 P19 不是恒真');
+
+  // ⑧ 静态防回流：四处调用点、后台、前端、文档、schema 不变
+  const subRouteSrc = read('src/routes/subdomains.ts');
+  const energyRouteSrc = read('src/routes/energy.ts');
+  const adminSrc = read('src/routes/admin.ts');
+  const adminUiSrc = read('src/app/legacy/admin.ts');
+  const regSrc = read('src/app/legacy/register.ts');
+  const rsvLibSrc = read('src/lib/reservedNl.ts');
+  check(/nlOfferOf\(c\.env, label, !!r\.isReserved, !!r\.available, offerRoot\)/.test(subRouteSrc)
+    && /nlOfferOf\(c\.env, v\.label, !!lk\.isReserved, !!lk\.available, reqRoot\)/.test(subRouteSrc)
+    && /nlOfferOf\(c\.env, label, isReservedLabel, !taken0, root\)/.test(energyRouteSrc),
+    'P27 · /check、普通申请拦截、下单三处都传当前后缀，口径一致');
+  check(/rootEnabled/.test(rsvLibSrc) && /rootMatch/.test(rsvLibSrc)
+    && /source: listed \? 'custom' : rootMatch \? 'root' : 'default'/.test(rsvLibSrc)
+    && /RESERVED_NL_ROOT_DEFAULT_PRICE = 20/.test(rsvLibSrc),
+    'P28 · 单一真源：按后缀选组 + 价格优先级 + 默认 20 NL');
+  check(/reservedNlRootEnabled/.test(adminSrc) && /reservedNlRootDomain/.test(adminSrc)
+    && /reservedNlRootPrice/.test(adminSrc)
+    && /sReservedNlRootEnabled/.test(adminUiSrc) && /sReservedNlRootPrice/.test(adminUiSrc)
+    && /reservedNlRootPrice/.test(adminUiSrc),
+    'P29 · 后台可配开关 / 后缀 / 价格，并校验后缀在生效列表里');
+  check(/rootMode/.test(regSrc) && /按后缀统一价/.test(regSrc),
+    'P30 · 注册页区分「指定后缀 · NL 注册」与逐名定价');
+  check(/rootPointsEquivalent/.test(energyRouteSrc),
+    'P31 · 公开配置下发后缀价与等值积分样本');
+  check(!/nl_root_nl_enabled|nl_root_nl_price/.test(read('schema.sql')),
+    'P32 · 新配置只存 settings JSON，不改 schema.sql（本轮零远程 D1 初始化）');
+  check(/指定根域名 · 整条后缀用 NL 注册/.test(read('docs-src/energy.md'))
+    && /One suffix · register the whole root with NL/.test(read('docs-src/en/energy.md')),
+    'P33 · 中英文档写明 1:3 / 20 NL = 60 积分的口径');
+
+  // 收尾
+  clearP();
+  setRootCfg({ rootEnabled: '0' });
+  setSetting('captcha_enabled', '1');
+  invalidateSettings();
+  mock.queryStatus = 'pending'; mock.queryRef = null; mock.queryAmount = null;
   delete (env as any).ROOT_DOMAIN;
   asUser({ id: 1, role: 'admin' });
 }

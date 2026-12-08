@@ -1,30 +1,62 @@
 /**
- * 保留域名 · NodeLoc 能量（NL）兑换定价（单一真源）
+ * 指定域名 · NodeLoc 能量（NL）定价（单一真源）
  *
- * 系统保留名称（www / mail / admin …）普通用户原本完全不能申请。
- * 开启后，用户可以用 NodeLoc 能量在官方收银台「买」下某个保留名称；
- * 价格由站长在「站点设置 → 保留域名」自定义：
- *   · 默认价 nl_reserved_nl_default：所有保留名统一价（默认 100 NL）
- *   · 逐名价 nl_reserved_nl_prices：`www=500,mail=300,ai=1000`
- *     命中逐名价时覆盖默认价；把某个名称设为 0 = 该名称不开放兑换。
+ * 旧版只服务「系统保留名称」：普通用户原本不能申请 www/mail/admin…，
+ * 开启后可以用 NL 在官方收银台买下。现在按站长要求扩展到**任意指定域名**：
+ * 后台价格表里写 `abc=20`，abc 就能（且只能，默认）用 20 NL 买。
  *
- * 判定只读 settingsCache（稳态 0 次 D1），/check、下单、查单确认三处
- * 共用 reservedNlPriceOf，避免「页面显示一个价、实际扣另一个价」。
- * 所有价格都是「能量整数」，不是钱、不是本站积分。
+ * 三个层次，互不串味：
+ *   1) 逐名定价表 nl_reserved_nl_prices 命中 → 用该价，**不论是不是保留名**；
+ *      `abc=0` 显式关闭；命中的名称默认「NL 专售」，普通积分申请被拒，
+ *      避免「用积分/免费渠道绕过 NL 定价」。
+ *   2) 系统保留名 → 用默认价 nl_reserved_nl_default（默认 20 NL），旧行为保留。
+ *   3) nl_reserved_nl_all=1 → 所有**可用**名称都按默认价开放 NL 入口。
+ *
+ * NL ↔ 积分比例对齐能量充值：nlPayConfig.pointsPer100（默认 300，即
+ * 100 NL = 300 积分、1 NL = 3 积分）。同一份 settingsCache Map 顺带读出，
+ * **0 次额外 D1**。于是 `abc=20` 在注册页会显示「20 NL ≈ 60 积分」。
+ * 下单仍按 NL 整数走 NodeLoc 收银台，等值积分只是展示与审计口径，
+ * 不扣本站积分、不进积分池。
+ *
+ * 判定只读 settingsCache（稳态 0 次 D1），/check、普通申请拦截、下单、
+ * 查单确认四处共用 nlOfferOf，避免「页面显示一个价、实际扣另一个价」。
+ *
+ * 2026-12-06 追加「指定根域名用 NL 注册」：站长选一个后缀（如 noxc.uk），
+ * 该后缀下**所有可用名称**一律按 nl_root_nl_price（默认 20 NL）走收银台，
+ * 其它后缀仍走积分。价格优先级：逐名定价 > 后缀价 > 保留名默认价。
+ * NL ↔ 积分比例与能量充值同真源（默认 1 NL = 3 积分），于是
+ * 20 NL ≈ 60 积分 —— 正好「用 20 NL 买一个子域名」。
  */
 import { readSetting } from './settingsCache.js';
+import { NL_PAY_DEFAULTS } from './nodelocPay.js';
 
 export const RESERVED_NL_KEYS = {
   enabled: 'nl_reserved_nl_enabled',
   defaultPrice: 'nl_reserved_nl_default',
   prices: 'nl_reserved_nl_prices',
+  /** 所有可用名称都按默认价开放 NL 入口（默认关，只开放指定/保留名） */
+  allNames: 'nl_reserved_nl_all',
+  /** 指定名单 / 全开模式下的名称必须走 NL 通道，普通积分申请被拒（默认开） */
+  exclusive: 'nl_reserved_nl_exclusive',
+  /** 指定一个根域名：该后缀下所有可用名称都用 NL 注册（默认关） */
+  rootEnabled: 'nl_root_nl_enabled',
+  /** 哪个后缀（小写、不带点） */
+  rootDomain: 'nl_root_nl_domain',
+  /** 该后缀每个子域名多少 NL（默认 20 ≈ 60 积分） */
+  rootPrice: 'nl_root_nl_price',
 } as const;
 
-export const RESERVED_NL_DEFAULT_PRICE = 100;
+/** 默认 20 NL ≈ 60 积分（1:3），对应「用 20 NL 买一个子域名」 */
+export const RESERVED_NL_DEFAULT_PRICE = 20;
+/** 指定根域名模式的独立默认价，同样是 20 NL ≈ 60 积分。
+    独立于「保留名默认价」，避免旧库里那个 100 NL 默认值把新口径带偏。 */
+export const RESERVED_NL_ROOT_DEFAULT_PRICE = 20;
+/** 100 NL 兑换多少积分的默认比例（1:3 → 300）；管理员可在能量后台改 */
+export const NL_POINTS_PER_100_KEY = 'nl_pay_points_per_100';
 const MAX_PRICE = 1_000_000;
 const LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
-/** 逐名定价表：`www=500,mail=300,ai=0`，非法项静默丢弃。 */
+/** 逐名定价表：`abc=20,www=500,ai=0`，非法项静默丢弃。 */
 export function parseReservedNlPrices(raw: unknown): Record<string, number> {
   const out: Record<string, number> = {};
   for (const seg of String(raw ?? '').split(/[\s,，;；]+/)) {
@@ -38,7 +70,12 @@ export function parseReservedNlPrices(raw: unknown): Record<string, number> {
   return out;
 }
 
-/** 存库前序列化（去重、去空格、去掉默认价可省略；保留 0 = 显式关闭）。 */
+/** 存库前序列化（去重、去空格、保留 0 = 显式关闭）。 */
+/** 根域名归一：小写、去尾点、去首尾空白。不接受 scheme / 路径。 */
+export function normalizeRoot(v: unknown): string {
+  return String(v ?? '').trim().toLowerCase().replace(/\.+$/, '');
+}
+
 export function serializeReservedNlPrices(map: Record<string, number>): string {
   return Object.entries(map || {})
     .filter(([l, n]) => LABEL_RE.test(l) && Number.isInteger(n) && n >= 0 && n <= MAX_PRICE)
@@ -52,6 +89,20 @@ function clampPrice(v: unknown, fallback: number): number {
   return Number.isInteger(n) && n >= 0 && n <= MAX_PRICE ? n : fallback;
 }
 
+function clampInt(v: unknown, fallback: number, min: number, max: number): number {
+  const n = Number(v);
+  return Number.isInteger(n) && n >= min && n <= max ? n : fallback;
+}
+
+/** 1 NL = 多少积分（展示 / 审计口径）。与能量充值同真源。 */
+export async function nlPointsPerEnergy(env: any): Promise<number> {
+  const per100 = clampInt(
+    await readSetting(env, NL_POINTS_PER_100_KEY),
+    NL_PAY_DEFAULTS.pointsPer100, 1, 100000,
+  );
+  return per100 / 100;
+}
+
 /** 后台展示用完整配置。 */
 export async function reservedNlConfig(env: any) {
   const enabled = String(await readSetting(env, RESERVED_NL_KEYS.enabled) ?? '0').trim() === '1';
@@ -59,23 +110,113 @@ export async function reservedNlConfig(env: any) {
     await readSetting(env, RESERVED_NL_KEYS.defaultPrice), RESERVED_NL_DEFAULT_PRICE,
   );
   const prices = parseReservedNlPrices(await readSetting(env, RESERVED_NL_KEYS.prices));
-  return { enabled, defaultPrice, prices };
+  const allNames = String(await readSetting(env, RESERVED_NL_KEYS.allNames) ?? '0').trim() === '1';
+  const exclusive = String(await readSetting(env, RESERVED_NL_KEYS.exclusive) ?? '1').trim() !== '0';
+  /* 指定根域名：独立于「逐名 / 保留名 / 全开」那一组开关，两种模式可单独开。 */
+  const rootEnabled = String(await readSetting(env, RESERVED_NL_KEYS.rootEnabled) ?? '0').trim() === '1';
+  const rootDomain = normalizeRoot(await readSetting(env, RESERVED_NL_KEYS.rootDomain));
+  const rootPrice = clampPrice(
+    await readSetting(env, RESERVED_NL_KEYS.rootPrice), RESERVED_NL_ROOT_DEFAULT_PRICE,
+  );
+  const pointsPerEnergy = await nlPointsPerEnergy(env);
+  return {
+    enabled, defaultPrice, prices, allNames, exclusive,
+    rootEnabled, rootDomain, rootPrice,
+    /** NL 通道整体是否开启（任一模式开即可），供 /reserved/config 与下单判断 */
+    channelEnabled: enabled || rootEnabled,
+    pointsPerEnergy,
+  };
 }
 
+export type NlOffer = {
+  /** 是否可以走 NL 通道（价格 > 0 且总开关开） */
+  enabled: boolean;
+  /** 总开关（不含价格判断），后台界面用 */
+  configEnabled: boolean;
+  price: number;
+  defaultPrice: number;
+  /** custom = 逐名指定；root = 指定后缀统一价；default = 保留名默认价 */
+  source: 'custom' | 'root' | 'default';
+  /** 当前名称是否命中「指定根域名用 NL 注册」 */
+  rootMode: boolean;
+  /** 生效的指定后缀（后台展示用） */
+  rootDomain: string;
+  /** 该名称是否由站长明确指定（逐名表命中），决定专售拦截 */
+  listed: boolean;
+  /** 是否系统保留名 */
+  isReserved: boolean;
+  /** 是否必须用 NL（普通积分申请被拒） */
+  exclusive: boolean;
+  /** 1 NL 折多少积分 */
+  pointsPerEnergy: number;
+  /** 等值积分 = price × pointsPerEnergy（向下取整，仅展示/审计） */
+  pointsEquivalent: number;
+};
+
 /**
- * 某个保留名称的兑换价。price <= 0（含逐名设 0 / 默认设 0）表示不开放。
- * 返回 source 便于前端写清「按默认价 / 按单独定价」。
+ * 某个名称的 NL 报价（/check、下单、查单确认共用）。
+ * @param isReserved 是否系统保留名（由 lookupLabel 一次查好传入，避免重复读名单）
+ * @param available  名称是否空闲；已占用的普通名称不给报价（下单必冲突）
  */
-export async function reservedNlPriceOf(env: any, label: string) {
+export async function nlOfferOf(
+  env: any, label: string, isReserved = false, available = true, root = '',
+): Promise<NlOffer> {
   const cfg = await reservedNlConfig(env);
   const l = String(label || '').trim().toLowerCase();
-  const custom = cfg.prices[l];
-  const price = custom !== undefined ? custom : cfg.defaultPrice;
+  /* ★ 指定根域名：当前查询/申请的后缀命中 → 该后缀下所有可用名称按 rootPrice 走 NL。
+     不传 root（旧调用点）时行为与之前完全一致，不误伤其它后缀。 */
+  const rootNorm = normalizeRoot(root);
+  const rootMatch = !!(rootNorm && cfg.rootEnabled && cfg.rootDomain
+    && rootNorm === cfg.rootDomain);
+  /* 逐名定价表只在「逐名/保留名模式」开启时生效：只开根域名模式时，
+     之前残留的价格表不该悄悄改写该后缀的统一价（两种模式互不干扰）。 */
+  const custom = cfg.enabled ? cfg.prices[l] : undefined;
+  const listed = custom !== undefined;
+  /* 价格优先级：逐名 > 后缀 > 保留名默认价 */
+  const price = listed ? custom : rootMatch ? cfg.rootPrice : cfg.defaultPrice;
+
+  /* 名单里显式写 0 = 这个名称彻底不开放 NL（即使它是保留名/全开/指定后缀） */
+  const hardOff = listed && price <= 0;
+  /* 只有「对应模式真的开着」才给报价：只开了根域名模式时，
+     别的后缀上的保留名不能顺带拿到 NL 报价。 */
+  const eligible = rootMatch
+    || (cfg.enabled && (listed || isReserved || (cfg.allNames && available)));
+  const enabled = cfg.channelEnabled && !hardOff && price > 0 && eligible
+    && (isReserved || available);
+
   return {
-    enabled: cfg.enabled && price > 0,
-    configEnabled: cfg.enabled,
+    enabled,
+    configEnabled: cfg.channelEnabled,
     price: price > 0 ? price : 0,
     defaultPrice: cfg.defaultPrice,
-    source: custom !== undefined ? 'custom' : 'default',
+    source: listed ? 'custom' : rootMatch ? 'root' : 'default',
+    rootMode: rootMatch,
+    rootDomain: cfg.rootDomain,
+    listed,
+    isReserved: !!isReserved,
+    /* 指定后缀下**一律专售**（含系统保留名），否则能用积分/免费渠道绕过；
+       关闭全局 exclusive 开关则允许积分并行。 */
+    exclusive: cfg.exclusive && (rootMatch || (!isReserved && (listed || cfg.allNames))),
+    pointsPerEnergy: cfg.pointsPerEnergy,
+    pointsEquivalent: price > 0 ? Math.floor(price * cfg.pointsPerEnergy) : 0,
+  };
+}
+
+/** 后台保存校验：逐名定价里若出现系统保留名之外的名称，也要能配 */
+export function isNlListed(prices: Record<string, number>, label: string): boolean {
+  return Object.prototype.hasOwnProperty.call(prices, String(label || '').trim().toLowerCase());
+}
+
+/** 向后兼容：旧调用点仍取「保留名价格」，内部统一走 nlOfferOf。 */
+export async function reservedNlPriceOf(env: any, label: string) {
+  const o = await nlOfferOf(env, label, true, true);
+  return {
+    enabled: o.enabled,
+    configEnabled: o.configEnabled,
+    price: o.price,
+    defaultPrice: o.defaultPrice,
+    source: o.source,
+    pointsPerEnergy: o.pointsPerEnergy,
+    pointsEquivalent: o.pointsEquivalent,
   };
 }

@@ -50,6 +50,49 @@ export async function mountRegister(_root: HTMLElement | null): Promise<void> {
   var PAUSED_ROOTS = [];
   var APPLY_MSG = '';
   var IS_ADMIN = false;
+  /* 当前查询到的名称是「NL 专售」：普通提交按钮必须锁住，
+     否则用户能用积分/免费渠道绕过站长定的 NL 价格（后端也会拦，
+     这里只是不让按钮可点）。loadPending / clearApplyPaused 解锁前都问它。 */
+  var nlOnlyNow = false;
+
+  function nlCardHtml(r: any, compact: boolean): string {
+    var o = r.nlReserve || {};
+    var p = Number(o.price || 0);
+    var eq = Number(o.pointsEquivalent || 0);
+    var ratio = Number(o.pointsPerEnergy || 3);
+    var kind = o.rootMode ? '指定后缀 · NL 注册' : (o.isReserved ? '系统保留域名' : '指定域名');
+    var eqText = eq > 0 ? ' <span class="dim">≈ ' + eq + ' 积分（1 NL = ' + ratio + ' 积分）</span>' : '';
+    var head = compact
+      ? '<div style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--line)"><b>' + kind + '</b> · 也可用 <b>' + p + ' NL</b> 兑换' + eqText + '</div>'
+      : '<b>' + kind + '</b> · 可用 <b>' + p + ' NL</b>（NodeLoc 能量）兑换 <span class="mono">' + esc(r.fqdn) + '</span>' + eqText
+        + '<span class="dim"> · ' + (o.source === 'custom' ? '单独定价' : (o.source === 'root' ? '按后缀统一价' : '默认价')) + '</span>'
+        + '<br><span class="hint">付款走 NodeLoc 官方收银台，服务端确认到账后自动开通，不扣本站积分、不需人工审核。</span>';
+    return (compact ? '' : '<div class="alert a-info" style="margin-top:14px">')
+      + head
+      + '<div style="margin-top:10px"><button type="button" class="btn primary" id="btnNlReserveRedeem">'
+      + '用 ' + p + ' NL 兑换 →</button></div>'
+      + (compact ? '' : '</div>');
+  }
+
+  function bindNlRedeem(v: string): void {
+    var nlBtn = document.getElementById('btnNlReserveRedeem');
+    if (!nlBtn) return;
+    nlBtn.onclick = async function(){
+      /* 这是 NL 兑换按钮，不是「提交注册」按钮：用属性开关，
+         不碰 btn.disabled 赋值，避免与注册暂停锁的统一入口混淆。 */
+      nlBtn.setAttribute('disabled', '');
+      try {
+        var d = await api.post('/api/energy/reserved/redeem', {
+          label: v, root: currentRoot() || ''
+        });
+        toast(d.resume ? '已回到上次未完成的兑换单' : '订单已创建，正在前往 NodeLoc 收银台…');
+        if (d.paymentUrl) { location.href = d.paymentUrl; return; }
+        toast('未拿到收银台地址，请联系站长', 'err');
+      } catch (e: any) {
+        toast(e?.message || '兑换下单失败', 'err');
+      } finally { nlBtn.removeAttribute('disabled'); }
+    };
+  }
 
   /* 「提交注册」硬锁的唯一判定：全局暂停 ∪ 当前后缀单独暂停。
      React 的滑块验证回调、loadPending、切后缀、onclick、doSubmit 全部问它，
@@ -136,7 +179,7 @@ export async function mountRegister(_root: HTMLElement | null): Promise<void> {
       var el = document.getElementById(id);
       if (el) (el as HTMLButtonElement).disabled = false;
     });
-    unlockApplyButton(document.getElementById('btnApply'), true);
+    unlockApplyButton(document.getElementById('btnApply'), !nlOnlyNow);
     try { loadPending(); } catch (e) {}
   }
 
@@ -373,7 +416,18 @@ export async function mountRegister(_root: HTMLElement | null): Promise<void> {
       if (dcTip) dcTip.textContent = isShortPool
         ? '单字域名使用独立的单字积分，积分优惠码（DC）不适用'
         : (dcValue() ? (r.discountValid ? '优惠码可用：本次最多抵扣 ' + (r.discount || 0) + ' 分' : (r.discountReason || '优惠码不可用')) : '');
-      if (r.available && r.cost > 0) {
+      /* ★ NL 专售（后台指定的名称 / 全开模式）：只给 NL 兑换卡，
+         锁住普通「提交注册」，避免用积分或免费渠道绕过 NL 定价。 */
+      nlOnlyNow = !!(r.nlOnly && r.nlReserve && r.nlReserve.enabled);
+      var applyBtn = document.getElementById('btnApply');
+      if (nlOnlyNow) lockApplyButton(applyBtn);
+      else if (!applyLockNow().paused) unlockApplyButton(applyBtn, true);
+
+      if (nlOnlyNow) {
+        costBox.style.display = '';
+        costBox.innerHTML = nlCardHtml(r, false);
+        bindNlRedeem(v);
+      } else if (r.available && r.cost > 0) {
         costBox.style.display = '';
         costBox.innerHTML = '<div class="alert ' + (r.enough ? 'a-info' : 'a-red') + '" style="margin-top:14px">'
           + (isShortPool ? '<b>单字域名 · 单字积分池</b> · ' : (r.short && !r.rootOverride ? '<b>单字域名</b> · ' : ''))
@@ -382,42 +436,23 @@ export async function mountRegister(_root: HTMLElement | null): Promise<void> {
           + (r.enough ? '' : (isShortPool
               ? '<br>单字积分不足：单字积分与普通积分完全隔离，签到 / 奖励 / 兑换码不会增加单字积分，请联系站长发放'
               : '<br>积分不足，可前往签到地每日领取'))
+          + (r.nlReserve && r.nlReserve.enabled ? nlCardHtml(r, true) : '')
           + '</div>';
+        if (r.nlReserve && r.nlReserve.enabled) bindNlRedeem(v);
       } else if (r.available) {
         costBox.style.display = '';
         costBox.innerHTML = '<div class="alert a-info" style="margin-top:14px">'
           + (r.isAdmin ? '管理员申请不消耗积分' : (r.rootOverride ? '该后缀已设为 0 分，本次免费' : '本次不消耗积分'))
           + dcLine
+          + (r.nlReserve && r.nlReserve.enabled ? nlCardHtml(r, true) : '')
           + '</div>';
+        if (r.nlReserve && r.nlReserve.enabled) bindNlRedeem(v);
       } else if (r.nlReserve && r.nlReserve.enabled) {
-        /* 保留域名：原本直接拒绝，开启 NL 兑换后给出站长自定义的价与入口。
-           价格由 /check 从 reservedNlPriceOf 回传，与服务端下单同口径。 */
-        var nlPrice = Number(r.nlReserve.price || 0);
+        /* 系统保留名（available=false）：原本直接拒绝，开启 NL 兑换后
+           给出站长自定义的价与入口。价格由 /check 与下单共用同一份判定。 */
         costBox.style.display = '';
-        costBox.innerHTML = '<div class="alert a-info" style="margin-top:14px">'
-          + '<b>系统保留域名</b> · 可用 <b>' + nlPrice + ' NL</b>（NodeLoc 能量）兑换 '
-          + '<span class="mono">' + esc(r.fqdn) + '</span>'
-          + '<span class="dim"> · ' + (r.nlReserve.source === 'custom' ? '单独定价' : '默认价') + '</span>'
-          + '<br><span class="hint">付款走 NodeLoc 官方收银台，服务端确认到账后自动开通，不扣本站积分、不需人工审核。</span>'
-          + '<div style="margin-top:10px"><button type="button" class="btn primary" id="btnNlReserveRedeem">'
-          + '用 ' + nlPrice + ' NL 兑换 →</button></div>'
-          + '</div>';
-        var nlBtn = document.getElementById('btnNlReserveRedeem');
-        if (nlBtn) nlBtn.onclick = async function(){
-          /* 这是 NL 兑换按钮，不是「提交注册」按钮：用属性开关，
-             不碰 btn.disabled 赋值，避免与注册暂停锁的统一入口混淆。 */
-          nlBtn.setAttribute('disabled', '');
-          try {
-            var d = await api.post('/api/energy/reserved/redeem', {
-              label: v, root: currentRoot() || ''
-            });
-            toast(d.resume ? '已回到上次未完成的兑换单' : '订单已创建，正在前往 NodeLoc 收银台…');
-            if (d.paymentUrl) { location.href = d.paymentUrl; return; }
-            toast('未拿到收银台地址，请联系站长', 'err');
-          } catch (e: any) {
-            toast(e?.message || '兑换下单失败', 'err');
-          } finally { nlBtn.removeAttribute('disabled'); }
-        };
+        costBox.innerHTML = nlCardHtml(r, false);
+        bindNlRedeem(v);
       } else {
         costBox.style.display = 'none';
       }
@@ -436,6 +471,8 @@ export async function mountRegister(_root: HTMLElement | null): Promise<void> {
         // 暂停态优先：任何异步回调都不得把「提交注册」重新启用
         if (applyLockNow().paused) { setApplyPaused(APPLY_MSG); return; }
         labelEl.disabled = false;
+        /* NL 专售名称绝不能被「无待审核申请」的异步回调重新解锁 */
+        if (nlOnlyNow) { lockApplyButton(btn); return; }
         unlockApplyButton(btn, true);
         return;
       }

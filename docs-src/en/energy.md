@@ -169,6 +169,41 @@ and quota / per-root application pauses still apply.
 - This is energy **paid to the site**, so it does **not** count as an energy debt
   (only site→user transfers do)
 
+## One suffix · register the whole root with NL
+
+Besides per-name pricing, the owner can **designate one root domain**: every
+available name under that suffix is bought with NL at the official checkout,
+while other suffixes keep using points.
+
+Site settings → Reserved names → One suffix · register the whole root with NL:
+
+1. Enable it and enter an active suffix (e.g. `noxc.uk`)
+2. Set the price to `20` (NL per name — 20 is the default)
+3. Save → selecting that suffix on the register page shows
+   "Redeem with 20 NL (≈ 60 points)" for any free name
+
+**Rate: 1 NL = 3 points** → 20 NL = 60 points, i.e. "buy a subdomain for 20 NL".
+The rate shares one source with Energy → points (points per 100 energy,
+default 300). Changing it updates the ≈ points label, but the **checkout always
+charges a whole NL amount**: no site points are spent, no pool is touched,
+no manual review.
+
+| Priority | Source | Example |
+|---|---|---|
+| 1 | Per-name price hit | `abc=50` → abc costs 50 NL |
+| 2 | Designated suffix price | other names under noxc.uk cost 20 NL |
+| 3 | Reserved-name default | system reserved names (www / mail …) use the default |
+
+- The suffix is **exclusive** by default: points / free / discount-code
+  applications are blocked so the NL price cannot be bypassed; turn off
+  "listed names must use NL" to allow points in parallel.
+- Payment uses the official NodeLoc checkout; the domain is opened only after
+  **server-side signature check + active order query**. If the name is taken
+  or quota is full between order and confirmation, the energy is fully refunded.
+- Not counted by the debt gate (the user pays energy to the site, not vice versa);
+  admins can still create subdomains for free.
+- Legacy calls without a suffix behave exactly as before; other suffixes are untouched.
+
 ## Debt gate (must pay back before using anything)
 
 **A temporary limit, not a ban.** An account that exchanged points for NodeLoc

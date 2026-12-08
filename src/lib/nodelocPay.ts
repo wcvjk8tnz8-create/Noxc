@@ -54,7 +54,10 @@ export const NL_EPAY_LEGACY_API = '/payment/api/api.php';
 
 /** 后台没配时的默认值：100 能量 = 100 积分；转出 3 积分 = 1 能量。 */
 export const NL_PAY_DEFAULTS = {
-  pointsPer100: 100,
+  /** 100 NL 兑换多少积分：默认 300 = 1 NL : 3 积分（20 NL = 60 积分）。
+      站长在「站点设置 → NodeLoc 能量兑换」可改；改了以后注册页里
+      指定域名的「≈N 积分」等值显示也跟着变（同一份 settings 真源）。 */
+  pointsPer100: 300,
   outPointsPerEnergy: 3,
   outMin: 10,
   outMax: 2000,

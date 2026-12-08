@@ -924,13 +924,27 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
               <div class="hint">系统基线始终生效，包含 ai、dash、nic、www、mail、admin、whois 等，不能在这里删除。</div>
               <div class="hint">用逗号分隔，保存后立即生效，无需重新部署；管理员仍可自建保留名称。留空表示只使用系统基线。</div>
               <div style="margin-top:10px;border-top:1px solid var(--zx-hair, #e6e6e6);padding-top:10px">
-                <div class="hint" style="margin-bottom:8px"><b>用 NodeLoc 能量（NL）兑换保留域名</b> · 普通用户原本不能申请保留名，开启后可在注册页用 NL 付款买下，价格由你自定义。</div>
-                <label class="check"><input type="checkbox" id="sReservedNlEnabled" ${String(s.nl_reserved_nl_enabled ?? '0') === '1' ? 'checked' : ''}> 启用 NL 兑换保留域名</label>
+                <div class="hint" style="margin-bottom:8px"><b>指定域名 · 用 NodeLoc 能量（NL）注册</b> · 在下面写 <span class="mono">abc=20</span>，注册页输入 abc 就会显示「用 20 NL 兑换（≈60 积分）」。系统保留名（www / mail …）仍按默认价，也照样能买。<b>比例对齐能量充值：1 NL = 3 积分，20 NL = 60 积分</b>，改能量页「每 100 能量兑换积分数」（默认 300）等值显示会跟着变。</div>
+                <label class="check"><input type="checkbox" id="sReservedNlEnabled" ${String(s.nl_reserved_nl_enabled ?? '0') === '1' ? 'checked' : ''}> 启用「指定域名 NL 注册」</label>
                 <div class="grid2" style="margin-top:8px">
-                  <div><span class="dim">默认价格（NL / 个）</span><input id="sReservedNlDefault" type="number" min="0" max="1000000" placeholder="100" value="${esc(s.nl_reserved_nl_default ?? '100')}"></div>
-                  <div><span class="dim">逐名定价（可选）</span><input id="sReservedNlPrices" type="text" autocomplete="off" placeholder="www=500,mail=300,ai=0" value="${esc(s.nl_reserved_nl_prices || '')}"></div>
+                  <div><span class="dim">默认价格（NL / 个，默认 20 ≈ 60 积分）</span><input id="sReservedNlDefault" type="number" min="0" max="1000000" placeholder="20" value="${esc(s.nl_reserved_nl_default ?? '20')}"></div>
+                  <div><span class="dim">指定域名定价（名称=NL数）</span><input id="sReservedNlPrices" type="text" autocomplete="off" placeholder="abc=20,shop=30,www=500,ai=0" value="${esc(s.nl_reserved_nl_prices || '')}"></div>
                 </div>
-                <div class="hint" style="margin-top:6px">逐名定价格式 <span class="mono">名称=NL数</span>，逗号分隔，命中时覆盖默认价；填 <span class="mono">0</span> 表示该名称不开放兑换。默认价填 0 则整体不开放。付款走 NodeLoc 官方收银台，<b>服务端验签 + 主动查单确认后</b>才自动开通域名，不扣本站积分、不走人工审核。管理员仍可免费自建。</div>
+                <div style="margin-top:8px">
+                  <label class="check"><input type="checkbox" id="sReservedNlAll" ${String(s.nl_reserved_nl_all ?? '0') === '1' ? 'checked' : ''}> 所有可用名称都按默认价开放 NL 入口（不限名单）</label>
+                  <label class="check" style="margin-top:4px"><input type="checkbox" id="sReservedNlExclusive" ${String(s.nl_reserved_nl_exclusive ?? '1') !== '0' ? 'checked' : ''}> 指定域名必须走 NL，普通积分 / 免费申请不可绕过</label>
+                </div>
+                <div class="hint" style="margin-top:6px">逐名定价格式 <span class="mono">名称=NL数</span>，逗号分隔；<b>普通名称也能指定</b>，命中时覆盖默认价；填 <span class="mono">0</span> 表示该名称彻底不开放 NL。默认价填 0 则整体不开放。付款走 NodeLoc 官方收银台，<b>服务端验签 + 主动查单确认后</b>才自动开通域名，不扣本站积分、不走人工审核、不计入欠能量闸门。管理员仍可免费自建。价格是能量整数，注册页 /check 与下单共用同一份判定，显示多少就扣多少。</div>
+                <div style="margin-top:10px;border-top:1px dashed var(--line);padding-top:10px">
+                  <div class="hint" style="margin-bottom:8px"><b>指定根域名 · 整条后缀用 NL 注册</b> · 选一个后缀（如 <span class="mono">noxc.uk</span>），该后缀下<b>所有可用名称</b>一律按下面的价格走 NodeLoc 收银台，其它后缀仍走积分。<b>比例 1 NL = 3 积分，默认 20 NL = 60 积分</b>，正好「用 20 NL 买一个子域名」。价格优先级：逐名定价 &gt; 后缀价 &gt; 保留名默认价。</div>
+                  <label class="check"><input type="checkbox" id="sReservedNlRootEnabled" ${String(s.nl_root_nl_enabled ?? '0') === '1' ? 'checked' : ''}> 启用「指定根域名 NL 注册」</label>
+                  <div class="grid2" style="margin-top:8px">
+                    <div><span class="dim">根域名（后缀，必须是已启用的）</span><input id="sReservedNlRootDomain" type="text" list="nlRootDomainList" autocomplete="off" placeholder="noxc.uk" value="${esc(s.nl_root_nl_domain || '')}"></div>
+                    <div><span class="dim">价格（NL / 个，默认 20 ≈ 60 积分）</span><input id="sReservedNlRootPrice" type="number" min="0" max="1000000" placeholder="20" value="${esc(s.nl_root_nl_price ?? '20')}"></div>
+                  </div>
+                  <datalist id="nlRootDomainList">${(d.rootDomains || []).map((r: string) => '<option value="' + esc(r) + '"></option>').join('')}</datalist>
+                  <div class="hint" style="margin-top:6px">填 <span class="mono">0</span> = 暂时不开放该后缀的 NL 通道。该后缀默认<b>专售</b>：普通积分 / 免费 / 优惠码申请会被拦，只能用 NL 兑换（关掉上面的「必须走 NL」开关才允许积分并行）。等值积分展示跟能量页「每 100 能量兑换积分数」联动，改比例后 20 NL 的 ≈ 积分会一起变。管理员仍可免费自建。</div>
+                </div>
               </div>
             </div>
             <div class="field">
@@ -1256,6 +1270,11 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
             reservedNlEnabled: !!document.getElementById('sReservedNlEnabled')?.checked,
             reservedNlDefault: document.getElementById('sReservedNlDefault')?.value,
             reservedNlPrices: document.getElementById('sReservedNlPrices')?.value,
+            reservedNlAll: !!document.getElementById('sReservedNlAll')?.checked,
+            reservedNlExclusive: !!document.getElementById('sReservedNlExclusive')?.checked,
+            reservedNlRootEnabled: !!document.getElementById('sReservedNlRootEnabled')?.checked,
+            reservedNlRootDomain: document.getElementById('sReservedNlRootDomain')?.value || '',
+            reservedNlRootPrice: document.getElementById('sReservedNlRootPrice')?.value ?? '20',
             captchaEnabled: (document.getElementById('sCaptchaEnabled') as HTMLInputElement).checked,
             captchaImages: (document.getElementById('sCaptchaImages') as HTMLInputElement).value,
             nodelocEnabled: (document.getElementById('sNodelocEnabled') as HTMLInputElement).checked,

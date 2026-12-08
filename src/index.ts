@@ -10,7 +10,7 @@ import { emailRuleHint, emailRuleOf } from './lib/emailRule.js';
 import { DEFAULT_FOOTER_ICP_HTML } from './lib/footerIcp.js';
 import { DEFAULT_FOOTER_CONTACT_HTML } from './lib/footerContact.js';
 import { reservedLabelsOf } from './lib/reserved.js';
-import { reservedNlConfig } from './lib/reservedNl.js';
+import { reservedNlConfig, RESERVED_NL_DEFAULT_PRICE } from './lib/reservedNl.js';
 import { publicStats, invalidatePublicStats } from './lib/publicStats.js';
 import { getConfigCache, setConfigCache, CONFIG_CACHE_CONTROL, invalidatePublicConfig } from './lib/configCache.js';
 import { pickSettings, invalidateSettings } from './lib/settingsCache.js';
@@ -249,7 +249,10 @@ async function buildConfigData(c: any) {
     loadAiConfig(c.env).catch(() => null),
     emailRuleOf(c.env),
     reservedLabelsOf(c.env).then((r) => [...r]),
-    reservedNlConfig(c.env).catch(() => ({ enabled: false, defaultPrice: 100, prices: {} })),
+    reservedNlConfig(c.env).catch(() => ({
+      enabled: false, defaultPrice: RESERVED_NL_DEFAULT_PRICE, prices: {},
+      allNames: false, exclusive: true, pointsPerEnergy: 3,
+    })),
     captchaEnabled(c.env),
     nodelocEnabled(c.env),
     githubEnabled(c.env),
