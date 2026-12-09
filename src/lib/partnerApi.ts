@@ -1,28 +1,30 @@
 /**
- * 合作方深度接入 · nic.fj.kg（站长 zerexa）· 单一真源
+ * 合作方深度接入 · nic.fj.kg / Zerexa Domains · 单一真源
  *
- * 站长口径：「接入 nic.fj.kg 的 api 接口…应该是 fj.kg 和 awa.bz 这两个根域名
- * 可以在 noxc 注册，不过等做完接口那些你再显示可注册」。聊天截图里对方提议
- * 「各开一个无限额的账户，互相通过 api 请求」或「深度接入，单独开接口」，
- * 站长回「這個可行」选的是后者。
+ * 契约来源：站长提供的 NOXC_API.md（2026-12-09）。
+ * 与上一版「按 Noxc 开放 API v1 猜的预设」不同，对方真实接口是
+ *   Authorization: Bearer <NOXC_API_TOKEN>
+ *   POST /api/noxc/register   { email, subdomain, domain, nameservers, whoisPrivacy }
+ *   GET  /api/noxc/quota      ?email=&domain=      （只读额度预检，不建号）
+ *   GET  /api/noxc/domains    ?email=
+ *   GET  /api/noxc/domain     ?email=&fqdn=
+ *   POST /api/noxc/update / whois-privacy / dns/records / transfer / delete
+ *   POST /api/noxc/hosted-zones (+ /hosted-zone, /hosted-zones/transfer, /hosted-zones/delete)
+ * 错误统一 { success:false, code, error }；没配 token 时对方 503 NOXC_NOT_CONFIGURED。
  *
- * 所以这一版做两件事：
- *   A) Noxc → nic.fj.kg：按可配置适配器调对方接口注册 fj.kg / awa.bz，
- *      本地只留一条「镜像域名」挂到当前 Noxc 账号名下（配额 / 积分 /
- *      审计 / 我的域名与网页完全同口径），DNS 由合作方控制台管理。
- *   B) zerexa → Noxc：单独开一组 /api/partner/v1/* 接口，配一个无限配额的
- *      专用服务账号 + 可复制的 API key，对方服务器能直接在 Noxc 侧注册。
+ * ★ 令牌安全：这串 token 是**业务凭据**，只从后台那一个框写进 settings、
+ *   只留在 Worker 内存里、只回掩码。绝不写进源码 / 环境变量 / Worker Secret /
+ *   提交信息 / 日志 / 浏览器。本文件不含任何真实令牌字面量。
  *
  * ★ 两道闸，刻意分开：
  *   · ready  = 开关开 + HTTPS base + 令牌 + 后缀 + **联调测试真的通过**
  *   · visible = ready && displayRoots（后台手动「显示可注册」）
  *   接口没做完 / 没配凭据 / 没测通时，fj.kg 与 awa.bz **完全不出现在**
  *   /api/config、注册页后缀菜单、/check、开放 API /roots，直接指定也会被拒。
- *   这就是站长说的「等做完接口那些你再显示可注册」。
  *
- * 配置存 settings 的单个 JSON key，走统一配置缓存（写操作会立即失效），
- * 避免 /check 每次都直查 D1；令牌只回掩码、留空保留旧值；
- * 镜像表 partner_domains 运行时建表，不改 schema.sql、不触发 CI 远程 DDL。
+ * 配置存 settings 的单个 JSON key，走统一配置缓存（写操作即时失效），
+ * 避免 /check 每次直查 D1。镜像表 partner_domains 运行时建表，不改
+ * schema.sql、不触发 CI 远程 DDL。
  */
 import { randomToken, hashPassword } from './crypto.js';
 import { now } from './util.js';
@@ -33,15 +35,52 @@ import { ensureDefaultApiKey, listApiKeys } from './apiKeys.js';
 export const PARTNER_CONFIG_KEY = 'partner_api_config';
 export const PARTNER_DEFAULT_ROOTS = ['fj.kg', 'awa.bz'];
 export const PARTNER_SERVICE_EMAIL = 'partner-zerexa@service.noxc.local';
+/** NOXC_API.md 明确给出的 Zerexa DNS NS（也确认了聊天截图里 zereza 是笔误） */
+export const ZEREXA_NAMESERVERS = ['ns1.dns.zerexa.net', 'ns2.dns.zerexa.net'];
+
+/** 真实契约的全部端点；后台只暴露三个常改的，其余内置，避免填错 */
+export interface PartnerEndpoints {
+  quota: string;
+  register: string;
+  domains: string;
+  domain: string;
+  update: string;
+  whoisPrivacy: string;
+  dnsRecords: string;
+  transfer: string;
+  deleteDomain: string;
+  hostedZones: string;
+  hostedZone: string;
+  hostedTransfer: string;
+  hostedDelete: string;
+}
+
+export const PARTNER_ENDPOINTS: PartnerEndpoints = {
+  quota: '/api/noxc/quota',
+  register: '/api/noxc/register',
+  domains: '/api/noxc/domains',
+  domain: '/api/noxc/domain',
+  update: '/api/noxc/update',
+  whoisPrivacy: '/api/noxc/whois-privacy',
+  dnsRecords: '/api/noxc/dns/records',
+  transfer: '/api/noxc/transfer',
+  deleteDomain: '/api/noxc/delete',
+  hostedZones: '/api/noxc/hosted-zones',
+  hostedZone: '/api/noxc/hosted-zone',
+  hostedTransfer: '/api/noxc/hosted-zones/transfer',
+  hostedDelete: '/api/noxc/hosted-zones/delete',
+};
 
 export interface PartnerCfg {
   enabled: boolean;
   displayRoots: boolean;
   baseUrl: string;
   token: string;
-  protocol: 'noxc-open-v1' | 'generic';
+  protocol: 'zerexa-noxc-v1' | 'generic';
   roots: string[];
-  endpoints: { roots: string; check: string; create: string };
+  endpoints: PartnerEndpoints;
+  nameservers: string[];
+  whoisPrivacy: boolean;
   partnerName: string;
   consoleUrl: string;
   lastTestAt: number;
@@ -56,14 +95,12 @@ export function defaultPartnerConfig(): PartnerCfg {
     displayRoots: false,
     baseUrl: 'https://nic.fj.kg',
     token: '',
-    protocol: 'noxc-open-v1',
+    protocol: 'zerexa-noxc-v1',
     roots: [...PARTNER_DEFAULT_ROOTS],
-    endpoints: {
-      roots: '/api/open/v1/roots',
-      check: '/api/open/v1/check',
-      create: '/api/open/v1/domains',
-    },
-    partnerName: 'zerexa / nic.fj.kg',
+    endpoints: { ...PARTNER_ENDPOINTS },
+    nameservers: [...ZEREXA_NAMESERVERS],
+    whoisPrivacy: true,
+    partnerName: 'Zerexa Domains / nic.fj.kg',
     consoleUrl: 'https://nic.fj.kg',
     lastTestAt: 0,
     lastTestOk: false,
@@ -82,25 +119,54 @@ function cleanRoots(raw: unknown): string[] {
   return out.slice(0, 8);
 }
 
+/** NS 2–10 个主机名；默认 Zerexa DNS。文档要求必须能解析到 A/AAAA。 */
+export function cleanNameservers(raw: unknown): string[] {
+  const arr = Array.isArray(raw) ? raw : String(raw || '').split(/[\s,，]+/);
+  const out: string[] = [];
+  const re = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
+  for (const n of arr) {
+    const v = normalizeDomain(n);
+    if (v && re.test(v) && !out.includes(v)) out.push(v);
+  }
+  return out.slice(0, 10);
+}
+
+function mergeEndpoints(raw: any, def: PartnerEndpoints): PartnerEndpoints {
+  const ep = raw && typeof raw === 'object' ? raw : {};
+  const out = { ...def };
+  for (const k of Object.keys(def) as (keyof PartnerEndpoints)[]) {
+    const v = String(ep[k] ?? '').trim();
+    if (v) out[k] = v.startsWith('/') ? v : '/' + v;
+  }
+  /* 旧版预设（roots/check/create）→ 真实契约，避免升级后还在调不存在的路径 */
+  if (!raw || typeof raw !== 'object') return out;
+  if (ep.roots && !ep.quota) out.quota = out.quota;
+  if (ep.create && !ep.register) out.register = String(ep.create).startsWith('/') ? ep.create : '/' + ep.create;
+  return out;
+}
+
 export async function loadPartnerConfig(env: any): Promise<PartnerCfg> {
   const def = defaultPartnerConfig();
   let raw: any = null;
   try { raw = JSON.parse(String((await readSetting(env, PARTNER_CONFIG_KEY)) || '{}')); }
   catch { raw = {}; }
   if (!raw || typeof raw !== 'object') raw = {};
-  const ep = raw.endpoints && typeof raw.endpoints === 'object' ? raw.endpoints : {};
+
+  /* 旧协议值归一：线上还没打开过 displayRoots，迁移是安全的 */
+  const protocol = raw.protocol === 'generic' ? 'generic' : 'zerexa-noxc-v1';
+  const rootsRaw = raw.roots ?? def.roots;
+  const roots = cleanRoots(rootsRaw);
+  const ns = cleanNameservers(raw.nameservers ?? def.nameservers);
   return {
     enabled: !!raw.enabled,
     displayRoots: !!raw.displayRoots,
     baseUrl: String(raw.baseUrl || def.baseUrl).trim().replace(/\/+$/, ''),
     token: String(raw.token || '').trim(),
-    protocol: raw.protocol === 'generic' ? 'generic' : 'noxc-open-v1',
-    roots: cleanRoots(raw.roots ?? def.roots),
-    endpoints: {
-      roots: String(ep.roots || def.endpoints.roots).trim(),
-      check: String(ep.check || def.endpoints.check).trim(),
-      create: String(ep.create || def.endpoints.create).trim(),
-    },
+    protocol,
+    roots: roots.length ? roots : [...def.roots],
+    endpoints: mergeEndpoints(raw.endpoints, def.endpoints),
+    nameservers: ns.length >= 2 ? ns : [...def.nameservers],
+    whoisPrivacy: raw.whoisPrivacy === undefined ? true : !!raw.whoisPrivacy,
     partnerName: String(raw.partnerName || def.partnerName).slice(0, 80),
     consoleUrl: String(raw.consoleUrl || def.consoleUrl).trim().replace(/\/+$/, ''),
     lastTestAt: Number(raw.lastTestAt) || 0,
@@ -129,7 +195,8 @@ export function validatePartnerUrl(url: string): string | null {
 /** 接口是否真的做完：凭据齐 + 联调通过。displayRoots 单独由站长点开。 */
 export function partnerStatus(cfg: PartnerCfg) {
   const hasBase = !validatePartnerUrl(cfg.baseUrl);
-  const ready = cfg.enabled && hasBase && !!cfg.token && cfg.roots.length > 0 && cfg.lastTestOk;
+  const ready = cfg.enabled && hasBase && !!cfg.token && cfg.roots.length > 0
+    && cfg.nameservers.length >= 2 && cfg.lastTestOk;
   return {
     ready,
     visible: ready && cfg.displayRoots,
@@ -139,8 +206,9 @@ export function partnerStatus(cfg: PartnerCfg) {
     missing: [
       !cfg.enabled && '总开关未开',
       !hasBase && '接口地址未配或不合法',
-      !cfg.token && '对方 API 令牌未填',
+      !cfg.token && 'NOXC_API_TOKEN 未填',
       !cfg.roots.length && '合作根域名未配',
+      cfg.nameservers.length < 2 && 'NS 至少需要 2 台',
       !cfg.lastTestOk && '联调测试未通过',
     ].filter(Boolean) as string[],
   };
@@ -148,12 +216,11 @@ export function partnerStatus(cfg: PartnerCfg) {
 
 /** 后台 GET 用：令牌只回掩码，绝不把明文塞进公开响应。 */
 export function publicPartnerConfig(cfg: PartnerCfg) {
-  const st = partnerStatus(cfg);
   return {
     ...cfg,
     token: '',
     tokenMasked: cfg.token ? maskSecret(cfg.token) : '',
-    status: st,
+    status: partnerStatus(cfg),
   };
 }
 
@@ -183,7 +250,10 @@ function joinUrl(base: string, path: string): string {
   return base + (p.startsWith('/') ? p : '/' + p);
 }
 
-async function callPartner(env: any, cfg: PartnerCfg, path: string, init: RequestInit = {}) {
+/** 通用请求：Bearer 只在这里拼，token 不出 Worker。 */
+export async function partnerCall(
+  env: any, cfg: PartnerCfg, path: string, init: RequestInit = {},
+) {
   const url = joinUrl(cfg.baseUrl, path);
   const headers: Record<string, string> = {
     'Authorization': `Bearer ${cfg.token}`,
@@ -195,85 +265,184 @@ async function callPartner(env: any, cfg: PartnerCfg, path: string, init: Reques
   try {
     res = await fetch(url, { ...init, headers });
   } catch (e: any) {
-    return { ok: false, status: 0, data: null as any, message: `合作方接口连接失败：${String(e?.message || e).slice(0, 120)}` };
+    return {
+      ok: false, status: 0, data: null as any, code: 'PARTNER_UNREACHABLE',
+      message: `合作方接口连接失败：${String(e?.message || e).slice(0, 120)}`,
+    };
   }
   let data: any = null;
   try { data = await res.json(); } catch { data = null; }
+  /* 真实契约错误体：{ success:false, code, error } */
   return {
-    ok: res.ok,
+    ok: res.ok && data?.success !== false,
     status: res.status,
     data,
-    message: String(data?.message || data?.error || (res.ok ? '' : `HTTP ${res.status}`)).slice(0, 200),
+    code: String(data?.code || (res.ok ? '' : `HTTP_${res.status}`)).slice(0, 80),
+    message: String(data?.error || data?.message || (res.ok ? '' : `HTTP ${res.status}`)).slice(0, 200),
   };
 }
 
-/** 查询对方某个名称是否可注册。Noxc 开放 API 预设与通用协议都用同一套宽容解析。 */
-export async function partnerCheck(env: any, label: string, root: string) {
+function qs(params: Record<string, string | undefined>): string {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v) q.set(k, v);
+  return q.toString();
+}
+
+/** 错误文案：把对方 code 透给用户，别包装成一句「合作方失败」。 */
+export function partnerErrorMessage(code: string, fallback: string): string {
+  const known: Record<string, string> = {
+    NOXC_NOT_CONFIGURED: '对方尚未配置 NOXC_API_TOKEN，接口整体禁用',
+    NOXC_UNAUTHORIZED: '令牌缺失或错误（NOXC_UNAUTHORIZED）',
+    QUOTA_EXCEEDED: '对方账号普通域名额度已用完（QUOTA_EXCEEDED）',
+    PSL_QUOTA_EXCEEDED: '对方账号 PSL 额度已用完（PSL_QUOTA_EXCEEDED）',
+    WEB3_QUOTA_EXCEEDED: '对方账号 Web3 上限已满（WEB3_QUOTA_EXCEEDED）',
+    DOMAIN_TAKEN: '该名称在对方已被注册（DOMAIN_TAKEN）',
+    DOMAIN_RESERVED: '该名称被待支付订单占用（DOMAIN_RESERVED）',
+    DOMAIN_BUSY: '对方正在并发处理，稍后重试（DOMAIN_BUSY）',
+    ACCOUNT_BUSY: '对方账号正在处理，稍后重试（ACCOUNT_BUSY）',
+    ACCOUNT_BANNED: '该邮箱在对方被封禁（ACCOUNT_BANNED）',
+    INVALID_SUBDOMAIN: '前缀不合法或过长（INVALID_SUBDOMAIN）',
+    INVALID_DOMAIN: '该后缀在对方不可注册（INVALID_DOMAIN）',
+    INVALID_NAMESERVERS: 'NS 数量/格式不合法或无法解析（INVALID_NAMESERVERS）',
+    INVALID_PARAMETERS: '缺少字段或邮箱格式不合法（INVALID_PARAMETERS）',
+    EMAIL_MISMATCH: '邮箱与域名所有者不一致（EMAIL_MISMATCH）',
+    NOT_NOXC_DOMAIN: '该域名不是 NOXC 注册的，不能通过这组接口管理',
+    CUSTOM_NAMESERVERS: '域名未委派到 Zerexa DNS，不能管理解析记录',
+    HOSTED_DNS_NOT_CONFIGURED: '对方 Zerexa DNS 托管未配置',
+  };
+  return known[code] ? `${known[code]}` : (fallback || (code ? `合作方返回 ${code}` : '合作方接口失败'));
+}
+
+/**
+ * 额度预检（只读，文档明确「预检不会真的创建账号」）。
+ * 真实契约里**没有「查名是否可用」接口**，所以 /check 阶段只能判额度 +
+ * 本地占用；名字被别人抢注要等提交时 409 DOMAIN_TAKEN 才知道，不编接口。
+ */
+export async function partnerQuotaCheck(env: any, email: string, root: string) {
   const cfg = await loadPartnerConfig(env);
-  if (!partnerStatus(cfg).ready) return { ok: false, available: false, message: '合作方接口尚未就绪' };
-  const q = new URLSearchParams({ label, root });
-  const r = await callPartner(env, cfg, `${cfg.endpoints.check}?${q.toString()}`);
+  if (!partnerStatus(cfg).ready) return { ok: false, canRegister: false, message: '合作方接口尚未就绪' };
+  const r = await partnerCall(env, cfg,
+    `${cfg.endpoints.quota}?${qs({ email, domain: root })}`);
   const d = r.data || {};
-  const available = cfg.protocol === 'noxc-open-v1'
-    ? (d.success !== false && d.available !== false)
-    : (d.success !== false && (d.available ?? true) !== false);
+  const canRegister = r.ok && d.canRegister !== false && !d.banned;
   return {
-    ok: r.ok && available,
-    available: !!(r.ok && available),
-    taken: r.status === 409 || /已注册|占用|exists|taken/i.test(r.message),
-    message: r.message || (available ? '可注册' : '该名称在合作方已被注册'),
+    ok: canRegister,
+    canRegister,
+    banned: !!d.banned,
+    code: r.code,
+    message: r.ok ? (canRegister ? '可注册' : partnerErrorMessage(r.code, '对方额度不足'))
+      : partnerErrorMessage(r.code, r.message),
+    accountExists: !!d.accountExists,
+    willCreateAccount: !!d.willCreateAccount,
+    accountStatus: String(d.accountStatus || ''),
+    account: d.account || null,
+    quota: d.quota || null,
     raw: d,
   };
 }
 
-/** 在对方站点真正创建域名。返回 fqdn / 对方侧 id，供本地镜像与排错。 */
-export async function partnerCreate(env: any, label: string, root: string, note: string) {
+/** 在对方站点真正注册域名。nameservers 是必填字段，默认走 Zerexa DNS。 */
+export async function partnerCreate(
+  env: any, params: { email: string; label: string; root: string; note?: string },
+) {
+  /* params.note 只写本地 subdomains 备注，不转发给对方（文档 register 无此字段） */
   const cfg = await loadPartnerConfig(env);
-  if (!partnerStatus(cfg).ready) return { ok: false, message: '合作方接口尚未就绪', taken: false };
-  const r = await callPartner(env, cfg, cfg.endpoints.create, {
+  if (!partnerStatus(cfg).ready) {
+    return { ok: false, message: '合作方接口尚未就绪', code: 'PARTNER_NOT_READY', taken: false };
+  }
+  const r = await partnerCall(env, cfg, cfg.endpoints.register, {
     method: 'POST',
-    body: JSON.stringify({ label, root, note: String(note || '').slice(0, 200) }),
+    body: JSON.stringify({
+      email: params.email,
+      subdomain: params.label,
+      domain: params.root,
+      nameservers: cfg.nameservers,
+      whoisPrivacy: cfg.whoisPrivacy,
+    }),
   });
   const d = r.data || {};
   const okCreate = r.ok && d.success !== false;
   return {
     ok: okCreate,
-    fqdn: String(d.fqdn || d.domain || `${label}.${root}`),
-    partnerId: String(d.id ?? d.domainId ?? ''),
+    fqdn: String(d.fqdn || d.displayFqdn || `${params.label}.${params.root}`),
+    partnerId: String(d.fqdn || ''),
+    alreadyRegistered: !!d.alreadyRegistered,
+    account: d.account || null,
+    quota: d.quota || null,
+    managedBy: String(d.managedBy || 'noxc'),
     partnerName: cfg.partnerName,
     consoleUrl: cfg.consoleUrl,
-    message: r.message || (okCreate ? '' : '合作方注册失败'),
-    taken: r.status === 409 || /已注册|占用|exists|taken/i.test(r.message),
+    nameservers: cfg.nameservers,
+    code: r.code,
+    message: okCreate ? '' : partnerErrorMessage(r.code, r.message),
+    taken: r.code === 'DOMAIN_TAKEN' || r.code === 'DOMAIN_RESERVED',
   };
 }
 
+/** 删除对方域名（本地释放时同步调用，否则对方额度不释放、用户后台还挂着）。 */
+export async function partnerDeleteDomain(env: any, email: string, fqdn: string) {
+  const cfg = await loadPartnerConfig(env);
+  const r = await partnerCall(env, cfg, cfg.endpoints.deleteDomain, {
+    method: 'POST', body: JSON.stringify({ email, fqdn }),
+  });
+  const alreadyGone = r.status === 404 || r.code === 'DOMAIN_NOT_FOUND';
+  return {
+    ok: r.ok || alreadyGone,
+    alreadyGone,
+    code: r.code,
+    message: partnerErrorMessage(r.code, r.message),
+  };
+}
+
+/* ── 其余管理端点：全部按真实契约封装，供以后接 UI / 单独接口用 ──
+   本轮不接「注册页 NS 选择」（Z.33 明确暂不做），但客户端不能缺。 */
+
+/** 带配置的管理调用：一次读配置，逐端点复用，Bearer 只在这里拼。 */
+export async function partnerManage(
+  env: any, key: keyof PartnerEndpoints,
+  opts: { method?: string; query?: Record<string, string>; body?: any } = {},
+) {
+  const cfg = await loadPartnerConfig(env);
+  const path = cfg.endpoints[key] || PARTNER_ENDPOINTS[key];
+  const suffix = opts.query ? `?${qs(opts.query)}` : '';
+  return partnerCall(env, cfg, path + suffix, {
+    method: opts.method || 'GET',
+    ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
+  });
+}
+
 /**
- * 联调测试：只做「列后缀 + 用一个随机名称查可用性」，**不真注册**。
- * 通过后 lastTestOk = true，才允许打开「显示可注册」。
+ * 联调测试：只调只读的额度预检 + 域名列表，**不注册、不建号**。
+ * 文档明确 quota 预检不会创建影子账号，用它验证 token 与连通性最安全。
  */
 export async function partnerTest(env: any) {
   const cfg = await loadPartnerConfig(env);
   if (!cfg.enabled) return { ok: false, message: '请先启用合作方接入总开关' };
   const urlErr = validatePartnerUrl(cfg.baseUrl);
   if (urlErr) return { ok: false, message: urlErr };
-  if (!cfg.token) return { ok: false, message: '请填写对方提供的 API 令牌' };
+  if (!cfg.token) return { ok: false, message: '请填写 NOXC_API_TOKEN' };
   if (!cfg.roots.length) return { ok: false, message: '请填写合作根域名' };
+  if (cfg.nameservers.length < 2) return { ok: false, message: 'NS 至少需要 2 台' };
 
-  const rootsCall = await callPartner(env, cfg, cfg.endpoints.roots);
-  const probe = 'noxc-probe-' + randomToken(4);
-  const checkCall = await callPartner(env, cfg,
-    `${cfg.endpoints.check}?${new URLSearchParams({ label: probe, root: cfg.roots[0] }).toString()}`);
-  const ok = rootsCall.ok && checkCall.ok;
+  const probeEmail = 'noxc-probe@' + (cfg.roots[0] || 'example.invalid');
+  const quotaCall = await partnerCall(env, cfg,
+    `${cfg.endpoints.quota}?${qs({ email: probeEmail, domain: cfg.roots[0] })}`);
+  const listCall = await partnerCall(env, cfg,
+    `${cfg.endpoints.domains}?${qs({ email: probeEmail })}`);
+  const ok = quotaCall.ok && listCall.ok;
   const message = ok
-    ? `连通成功：${cfg.baseUrl} · 后缀 ${cfg.roots.join('、')} · 查询接口正常`
-    : `联调失败：${rootsCall.message || checkCall.message || '请检查地址、令牌与端点路径'}`;
+    ? `连通成功：${cfg.baseUrl} · Bearer 有效 · 后缀 ${cfg.roots.join('、')} · 额度预检与域名列表只读通过`
+    : `联调失败：${partnerErrorMessage(quotaCall.code, quotaCall.message) || partnerErrorMessage(listCall.code, listCall.message) || '请检查地址、令牌与端点路径'}`;
   cfg.lastTestAt = now();
   cfg.lastTestOk = ok;
   cfg.lastTestMessage = message;
-  /* 测试没过就顺手关掉显示，避免上次测通过、这次改坏地址还挂着可注册 */
   if (!ok) cfg.displayRoots = false;
   await writePartnerConfig(env, cfg);
-  return { ok, message, rootsEcho: Array.isArray(rootsCall.data?.roots) ? rootsCall.data.roots : [] };
+  return {
+    ok, message,
+    quotaType: quotaCall.data?.quota?.type || '',
+    willCreateAccount: !!quotaCall.data?.willCreateAccount,
+  };
 }
 
 /* ───────────────────── 本地镜像表（不改 schema.sql） ───────────────────── */
@@ -290,22 +459,30 @@ export async function ensurePartnerTables(env: any): Promise<void> {
     partner_name  TEXT NOT NULL,
     partner_fqdn  TEXT NOT NULL,
     partner_id    TEXT NOT NULL DEFAULT '',
+    owner_email   TEXT NOT NULL DEFAULT '',
     console_url   TEXT NOT NULL DEFAULT '',
     created_at    INTEGER NOT NULL
   )`).run();
+  /* 老库补列：CREATE TABLE IF NOT EXISTS 不会给已存在的表加列 */
+  try {
+    await db.prepare("ALTER TABLE partner_domains ADD COLUMN owner_email TEXT NOT NULL DEFAULT ''").run();
+  } catch { /* 列已存在 */ }
   if (typeof db === 'object') ensured.add(db);
 }
 
 export async function markPartnerDomain(
-  env: any, subdomainId: number, root: string, fqdn: string, partnerId: string,
+  env: any, subdomainId: number, root: string, fqdn: string, partnerId: string, ownerEmail: string,
 ) {
   await ensurePartnerTables(env);
   const cfg = await loadPartnerConfig(env);
   await env.DB.prepare(
-    `INSERT INTO partner_domains (subdomain_id, partner_root, partner_name, partner_fqdn, partner_id, console_url, created_at)
-     VALUES (?,?,?,?,?,?,?)
-     ON CONFLICT(subdomain_id) DO UPDATE SET partner_fqdn = excluded.partner_fqdn, partner_id = excluded.partner_id`
-  ).bind(subdomainId, root, cfg.partnerName, fqdn, partnerId, cfg.consoleUrl, now()).run();
+    `INSERT INTO partner_domains
+       (subdomain_id, partner_root, partner_name, partner_fqdn, partner_id, owner_email, console_url, created_at)
+     VALUES (?,?,?,?,?,?,?,?)
+     ON CONFLICT(subdomain_id) DO UPDATE SET
+       partner_fqdn = excluded.partner_fqdn, partner_id = excluded.partner_id,
+       owner_email = excluded.owner_email`
+  ).bind(subdomainId, root, cfg.partnerName, fqdn, partnerId, String(ownerEmail || ''), cfg.consoleUrl, now()).run();
 }
 
 export async function partnerDomainInfo(env: any, subdomainId: number) {
@@ -317,6 +494,7 @@ export async function partnerDomainInfo(env: any, subdomainId: number) {
     partnerRoot: String(r.partner_root),
     partnerName: String(r.partner_name),
     partnerFqdn: String(r.partner_fqdn),
+    ownerEmail: String(r.owner_email || ''),
     consoleUrl: String(r.console_url),
   } : { partnerManaged: false };
 }
@@ -331,10 +509,7 @@ export async function partnerDnsBlock(env: any, subdomainId: number): Promise<st
 
 /* ───────────────────── 给 zerexa 的专用服务账号 ───────────────────── */
 
-/**
- * 单独开一组接口用的服务账号：无限配额、独立邮箱、可复制的 API key。
- * 重复调用幂等（不会重复建号 / 重复发 key）。
- */
+/** 单独开一组接口用的服务账号：无限配额、独立邮箱、可复制的 API key，幂等。 */
 export async function ensurePartnerServiceAccount(env: any) {
   const cfg = await loadPartnerConfig(env);
   let uid = cfg.serviceUserId;
@@ -346,12 +521,11 @@ export async function ensurePartnerServiceAccount(env: any) {
       .bind(PARTNER_SERVICE_EMAIL).first().catch(() => null);
   }
   if (!user) {
-    const ts = now();
     const pwd = await hashPassword(randomToken(20));
     const made: any = await env.DB.prepare(
       `INSERT INTO users (email, password_hash, role, status, quota, created_at)
        VALUES (?, ?, 'user', 'active', -1, ?)`
-    ).bind(PARTNER_SERVICE_EMAIL, pwd, ts).run();
+    ).bind(PARTNER_SERVICE_EMAIL, pwd, now()).run();
     uid = Number(made.meta?.last_row_id);
   } else {
     uid = Number(user.id);

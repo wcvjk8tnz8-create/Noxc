@@ -88,6 +88,15 @@ echo $res['fqdn'] ?? $res['message'];
 「联调测试」（只查后缀与查名，不真注册）→ 点「显示可注册」。改了地址 /
 令牌 / 端点会自动清空联调结论并收回显示。
 
+**已按对方 `NOXC_API.md` 真实契约对齐**：`Authorization: Bearer` 调用
+`/api/noxc/*` 13 个端点，注册体为
+`email / subdomain / domain / nameservers / whoisPrivacy`，默认 NS 为
+`ns1.dns.zerexa.net` + `ns2.dns.zerexa.net`（即由对方托管 DNS）。
+邮箱没在对方注册过会自动创建**待激活影子账号**并消耗对方额度
+（新账号 PSL 额度为 0，`fj.kg` / `awa.bz` 属 PSL 类，可能返回
+`PSL_QUOTA_EXCEEDED`）；额度与错误码会原样透传，不包装成「注册失败」。
+令牌只存在本站服务端，后台只回掩码。
+
 显示后注册这些后缀时，本站会先通过对方 API 真正创建域名，再在本地写一条
 **镜像域名**挂到你账号名下（配额、积分、审计与网页一致），DNS 记录请在
 对方控制台管理 —— 本站 DNS 写入会被拦下并给出跳转地址。对方接口失败时

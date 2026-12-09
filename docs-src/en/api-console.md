@@ -74,6 +74,16 @@ token → click "Run integration test" (lists suffixes + probes a name, never
 registers) → click "Show as registrable". Changing the URL / token / endpoints
 clears the test result and hides the suffixes again.
 
+**Aligned with the partner's real `NOXC_API.md` contract**: Bearer token on
+`/api/noxc/*` (13 endpoints), registration body
+`email / subdomain / domain / nameservers / whoisPrivacy`, default NS
+`ns1.dns.zerexa.net` + `ns2.dns.zerexa.net` (partner-hosted DNS).
+If the email has no account there, a **pending-activation shadow account**
+is created and consumes the partner's quota (a new account has **0 PSL
+quota**, and `fj.kg` / `awa.bz` are PSL suffixes, so `PSL_QUOTA_EXCEEDED`
+is possible). Quota details and error codes are passed through verbatim.
+The token lives only on our server; the admin panel shows a mask only.
+
 Once shown, registering these suffixes first creates the domain on the partner
 side via their API, then writes a **mirror record** under your account here
 (same quota, points and audit rules). DNS records are managed in the partner

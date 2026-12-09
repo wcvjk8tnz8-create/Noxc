@@ -10,7 +10,8 @@ import { expiryRules, computeExpiry, expiryState, renewExpiry, migrateLegacyPerp
 import { defaultRoot, isAllowedRoot, listRoots } from '../lib/roots.js';
 /* 合作方深度接入：隐藏闸 / 对方可用性 / 代注册 / 本地镜像 */
 import {
-  partnerVisibleRoots, isConfiguredPartnerRoot, partnerCheck, partnerCreate,
+  partnerVisibleRoots, isConfiguredPartnerRoot, partnerQuotaCheck, partnerCreate,
+  partnerDeleteDomain, partnerDomainInfo,
   markPartnerDomain, ensurePartnerTables,
 } from '../lib/partnerApi.js';
 import { rootRegLimitOf, userRootRegCount, bumpRootRegCount } from '../lib/rootLimits.js';
@@ -114,10 +115,29 @@ export async function checkLabelFor(c, u, rawLabel, rawRoot, rawDc) {
   const hiddenPartner = !visiblePartner && !!qRoot0 && await isConfiguredPartnerRoot(c.env, qRoot0);
   let partnerAvail = true;
   let partnerMsg = '';
+  let partnerQuota: any = null;
   if (visiblePartner) {
-    const pr = await partnerCheck(c.env, String(rawLabel || '').toLowerCase(), qRoot0);
-    partnerAvail = pr.available;
-    partnerMsg = pr.message;
+    if (u && u.email) {
+      /* 真实契约没有「查名」接口，只有只读额度预检（不建号、不注册）。
+         名字被别人占用要等提交时 409 DOMAIN_TAKEN，不编接口。 */
+      const pq = await partnerQuotaCheck(c.env, String(u.email), qRoot0);
+      partnerAvail = pq.canRegister;
+      partnerMsg = pq.message;
+      partnerQuota = {
+        canRegister: pq.canRegister,
+        banned: pq.banned,
+        code: pq.code,
+        accountExists: pq.accountExists,
+        willCreateAccount: pq.willCreateAccount,
+        accountStatus: pq.accountStatus,
+        quotaType: pq.quota?.type || '',
+        remaining: pq.quota?.remaining ?? null,
+      };
+    } else {
+      /* 公开首页未登录查询：不发对方请求（没有所有者邮箱），
+         只按本地占用判定；真正提交时必须登录并做额度预检。 */
+      partnerQuota = { needLogin: true };
+    }
   }
   const r = await lookupLabel(c, rawLabel, rawRoot);
   const isAdmin = !!(u && u.role === 'admin');
@@ -170,6 +190,7 @@ export async function checkLabelFor(c, u, rawLabel, rawRoot, rawDc) {
       : !partnerAvail ? `合作方：${partnerMsg || '该名称不可注册'}` : r.message,
     partnerHidden: !!hiddenPartner,
     partnerManaged: visiblePartner,
+    partnerQuota,
     fqdn: r.fqdn,
     status: r.status,
     cost: isAdmin ? 0 : cost,
@@ -491,12 +512,18 @@ export const createDomainCore = async (c, u, body, opts: any = {}) => {
      AI 已判定驳回就不再打扰对方；任何失败都不写库、不扣分，券原额回滚。 */
   let partnerResp: any = null;
   if (visiblePartner && !aiRejected) {
-    partnerResp = await partnerCreate(c.env, v.label, reqRoot, String(note || ''));
+    partnerResp = await partnerCreate(c.env, {
+      email: String(u.email || ''), label: v.label, root: reqRoot,
+      note: String(note || ''),
+    });
     if (!partnerResp.ok) {
       if (useDiscount) await rollbackDiscountCode(c.env.DB, dc.row, u.id);
       return fail(c,
-        `合作方注册失败：${partnerResp.message || '请稍后重试'}${partnerResp.taken ? '（该名称可能已被占用）' : ''}`,
-        502, { partnerFailed: true, partnerTaken: !!partnerResp.taken });
+        `合作方注册失败：${partnerResp.message || '请稍后重试'}${partnerResp.code ? ` [${partnerResp.code}]` : ''}`,
+        502, {
+          partnerFailed: true, partnerTaken: !!partnerResp.taken,
+          partnerCode: partnerResp.code || '',
+        });
     }
   }
 
@@ -528,7 +555,7 @@ export const createDomainCore = async (c, u, body, opts: any = {}) => {
   if (visiblePartner && partnerResp?.ok) {
     try {
       await markPartnerDomain(c.env, Number(res.meta?.last_row_id), reqRoot,
-        partnerResp.fqdn || fqdn, String(partnerResp.partnerId || ''));
+        partnerResp.fqdn || fqdn, String(partnerResp.partnerId || ''), String(u.email || ''));
     } catch { /* 镜像标记失败不回滚已成功的注册 */ }
   }
 
@@ -610,6 +637,10 @@ export const createDomainCore = async (c, u, body, opts: any = {}) => {
     points: pointsAfter,
     partnerManaged: visiblePartner,
     partnerConsoleUrl: visiblePartner ? String(partnerResp?.consoleUrl || '') : '',
+    partnerAccount: visiblePartner ? partnerResp?.account || null : null,
+    partnerQuotaUsed: visiblePartner ? partnerResp?.quota || null : null,
+    partnerAlreadyRegistered: visiblePartner ? !!partnerResp?.alreadyRegistered : false,
+    partnerNameservers: visiblePartner ? partnerResp?.nameservers || [] : [],
   });
 };
 
@@ -727,6 +758,22 @@ app.delete('/:id', async (c) => {
   const { row, error } = await loadSubdomain(c, id);
   if (error) return fail(c, error, 404);
 
+  /* ★ 合作方镜像域名：先删对方域名，否则对方后台还挂着、额度不释放，
+     本地却已经消失。对方 404 DOMAIN_NOT_FOUND 视为已删除，可继续。
+     网络/权限失败时不静默删本地，避免两边不一致；管理员 ?force=1 可强制。 */
+  let partnerWarn = '';
+  const pInfo = await partnerDomainInfo(c.env, id);
+  if (pInfo.partnerManaged) {
+    const del = await partnerDeleteDomain(c.env, pInfo.ownerEmail, pInfo.partnerFqdn);
+    if (!del.ok && !(c.req.query('force') === '1' && u.role === 'admin')) {
+      return fail(c, `合作方删除失败，本地域名保持不变：${del.message}${del.code ? ` [${del.code}]` : ''}`,
+        502, { partnerDeleteFailed: true, partnerCode: del.code });
+    }
+    if (del.alreadyGone) partnerWarn = '合作方域名已不存在，直接清理本地镜像';
+    else if (!del.ok) partnerWarn = '管理员强制释放，合作方删除失败：' + del.message;
+    await c.env.DB.prepare('DELETE FROM partner_domains WHERE subdomain_id = ?').bind(id).run().catch(() => {});
+  }
+
   const recs = await c.env.DB.prepare('SELECT * FROM dns_records WHERE subdomain_id = ?').bind(id).all();
   const errs = [];
   for (const r of recs.results) {
@@ -737,8 +784,9 @@ app.delete('/:id', async (c) => {
   }
   if (recs.results.length) await c.env.DB.prepare('DELETE FROM dns_records WHERE subdomain_id = ?').bind(id).run();
   await c.env.DB.prepare('DELETE FROM subdomains WHERE id = ?').bind(id).run();
-  await audit(c, u.id, 'subdomain.delete', row.fqdn, errs.join(' | '));
-  return ok(c, { warnings: errs });
+  await audit(c, u.id, 'subdomain.delete', row.fqdn,
+    [partnerWarn, errs.join(' | ')].filter(Boolean).join(' · ') || (pInfo.partnerManaged ? '合作方域名已同步删除' : ''));
+  return ok(c, { warnings: errs, partnerSynced: !!pInfo.partnerManaged });
 });
 
 export default app;

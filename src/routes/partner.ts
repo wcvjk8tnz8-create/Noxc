@@ -14,7 +14,8 @@ import { ok, fail, audit } from '../lib/util.js';
 import {
   loadPartnerConfig, writePartnerConfig, publicPartnerConfig, partnerStatus,
   partnerTest, validatePartnerUrl, partnerVisibleRoots, ensurePartnerServiceAccount,
-  defaultPartnerConfig,
+  defaultPartnerConfig, cleanNameservers, PARTNER_ENDPOINTS, partnerManage,
+  partnerErrorMessage,
 } from '../lib/partnerApi.js';
 import { listRoots, defaultRoot, normalizeDomain } from '../lib/roots.js';
 import { verifyApiKey, extractApiKey, listApiKeys } from '../lib/apiKeys.js';
@@ -70,18 +71,26 @@ partnerAdminRoutes.post('/partner/config', async (c) => {
     || Object.prototype.hasOwnProperty.call(b, 'clearToken');
   const nextToken = b.clearToken ? '' : (b.token ? String(b.token).trim() : cfg.token);
   const ep = b.endpoints && typeof b.endpoints === 'object' ? b.endpoints : {};
-  const nextEndpoints = {
-    roots: String(ep.roots ?? cfg.endpoints.roots).trim(),
-    check: String(ep.check ?? cfg.endpoints.check).trim(),
-    create: String(ep.create ?? cfg.endpoints.create).trim(),
-  };
-  const nextProtocol = b.protocol === 'generic' ? 'generic' : (b.protocol === 'noxc-open-v1' ? 'noxc-open-v1' : cfg.protocol);
+  /* 真实契约 13 个端点：后台只暴露 3 个常改的，其余用文档内置值；
+     显式传了就覆盖，避免以后对方改路径还得发版。 */
+  const nextEndpoints = { ...cfg.endpoints };
+  for (const k of Object.keys(PARTNER_ENDPOINTS) as (keyof typeof PARTNER_ENDPOINTS)[]) {
+    const v = String(ep[k] ?? '').trim();
+    if (v) nextEndpoints[k] = v.startsWith('/') ? v : '/' + v;
+  }
+  /* 兼容旧前端字段名（roots/check/create） */
+  if (ep.create && !ep.register) nextEndpoints.register = String(ep.create).startsWith('/') ? ep.create : '/' + ep.create;
+  const nextProtocol = b.protocol === 'generic' ? 'generic' : 'zerexa-noxc-v1';
+  const nextNs = b.nameservers === undefined ? cfg.nameservers : cleanNameservers(b.nameservers);
+  if (nextNs.length < 2) return fail(c, 'NS 至少需要 2 台主机名（文档要求 2–10 台且能解析到 A/AAAA）');
+  const nextWhois = b.whoisPrivacy === undefined ? cfg.whoisPrivacy : !!b.whoisPrivacy;
 
   /* 任何影响接口的字段变了，联调结论立即作废，显示开关同步收回 ——
      避免「改了地址/令牌却还挂着上次测通过的可注册后缀」。 */
   const interfaceChanged = nextBase !== cfg.baseUrl || nextToken !== cfg.token
     || nextProtocol !== cfg.protocol || JSON.stringify(nextEndpoints) !== JSON.stringify(cfg.endpoints)
-    || JSON.stringify(roots) !== JSON.stringify(cfg.roots);
+    || JSON.stringify(roots) !== JSON.stringify(cfg.roots)
+    || JSON.stringify(nextNs) !== JSON.stringify(cfg.nameservers);
   const nextEnabled = b.enabled === undefined ? cfg.enabled : !!b.enabled;
   const wantVisible = b.displayRoots === undefined ? cfg.displayRoots : !!b.displayRoots;
 
@@ -93,6 +102,8 @@ partnerAdminRoutes.post('/partner/config', async (c) => {
     protocol: nextProtocol,
     roots,
     endpoints: nextEndpoints,
+    nameservers: nextNs,
+    whoisPrivacy: nextWhois,
     partnerName: String(b.partnerName ?? cfg.partnerName).slice(0, 80) || def.partnerName,
     consoleUrl: String(b.consoleUrl ?? cfg.consoleUrl).trim().replace(/\/+$/, '') || def.consoleUrl,
     displayRoots: wantVisible,
@@ -112,7 +123,7 @@ partnerAdminRoutes.post('/partner/config', async (c) => {
   next.displayRoots = canDisplay;
   await writePartnerConfig(c.env, next);
   await audit(c, u.id, 'admin.partner.config', 'nic.fj.kg',
-    `enabled=${next.enabled} displayRoots=${next.displayRoots} roots=${roots.join(',')} base=${nextBase}${tokenTouched ? ' token=***' : ''}`);
+    `enabled=${next.enabled} displayRoots=${next.displayRoots} roots=${roots.join(',')} base=${nextBase} ns=${nextNs.join('+')}${tokenTouched ? ' token=***' : ''}`);
   if (wantVisible && !canDisplay) {
     const missing = interfaceChanged
       ? [...st.missing, '接口字段刚变更，需重新联调测试']
@@ -146,6 +157,26 @@ partnerAdminRoutes.post('/partner/visibility', async (c) => {
   await audit(c, u.id, 'admin.partner.visibility', 'nic.fj.kg',
     want ? '打开「显示可注册」：fj.kg / awa.bz 出现在注册页' : '关闭「显示可注册」：合作后缀立即隐藏');
   return ok(c, { visible: want && st.ready, status: partnerStatus(cfg) });
+});
+
+/* 真实契约 13 个管理端点的受控代理：token 只留在 Worker，
+   前端拿不到也看不到；只有管理员能调，且端点必须在白名单里。 */
+partnerAdminRoutes.post('/partner/manage', async (c) => {
+  const u = c.get('user');
+  const b: any = await c.req.json().catch(() => ({}));
+  const key = String(b.key || '');
+  if (!(key in PARTNER_ENDPOINTS)) return fail(c, '未知的合作方端点', 400, { partnerBadEndpoint: true });
+  const method = String(b.method || 'GET').toUpperCase();
+  if (!['GET', 'POST'].includes(method)) return fail(c, '只支持 GET / POST');
+  const r = await partnerManage(c.env, key as any, {
+    method,
+    query: b.query && typeof b.query === 'object' ? b.query : undefined,
+    body: b.body,
+  });
+  await audit(c, u.id, 'admin.partner.manage', key, `${method} · ${r.status} ${r.code}`);
+  if (!r.ok) return fail(c, partnerErrorMessage(r.code, r.message), r.status >= 400 ? r.status : 502,
+    { partnerCode: r.code, partnerFailed: true });
+  return ok(c, { status: r.status, code: r.code, data: r.data });
 });
 
 partnerAdminRoutes.post('/partner/service-account', async (c) => {

@@ -37,12 +37,14 @@ async function mountPartnerCard(): Promise<void> {
     (document.getElementById('pBase') as HTMLInputElement).value = c.baseUrl || '';
     (document.getElementById('pToken') as HTMLInputElement).value = '';
     (document.getElementById('pRoots') as HTMLInputElement).value = (c.roots || []).join(', ');
-    (document.getElementById('pProtocol') as HTMLSelectElement).value = c.protocol || 'noxc-open-v1';
+    (document.getElementById('pProtocol') as HTMLSelectElement).value = c.protocol || 'zerexa-noxc-v1';
     (document.getElementById('pName') as HTMLInputElement).value = c.partnerName || '';
     (document.getElementById('pConsole') as HTMLInputElement).value = c.consoleUrl || '';
-    (document.getElementById('pEpRoots') as HTMLInputElement).value = c.endpoints?.roots || '';
-    (document.getElementById('pEpCheck') as HTMLInputElement).value = c.endpoints?.check || '';
-    (document.getElementById('pEpCreate') as HTMLInputElement).value = c.endpoints?.create || '';
+    (document.getElementById('pEpQuota') as HTMLInputElement).value = c.endpoints?.quota || '';
+    (document.getElementById('pEpRegister') as HTMLInputElement).value = c.endpoints?.register || '';
+    (document.getElementById('pEpDelete') as HTMLInputElement).value = c.endpoints?.deleteDomain || '';
+    (document.getElementById('pNs') as HTMLInputElement).value = (c.nameservers || []).join(', ');
+    (document.getElementById('pWhois') as HTMLInputElement).checked = c.whoisPrivacy !== false;
     (document.getElementById('pEnabled') as HTMLInputElement).checked = !!c.enabled;
     (document.getElementById('pDisplay') as HTMLInputElement).checked = !!c.displayRoots;
     const tokenHint = document.getElementById('pTokenHint');
@@ -85,9 +87,13 @@ async function mountPartnerCard(): Promise<void> {
         token: val('pToken'),
         protocol: val('pProtocol'),
         roots: val('pRoots'),
+        nameservers: val('pNs'),
+        whoisPrivacy: chk('pWhois'),
         partnerName: val('pName'),
         consoleUrl: val('pConsole'),
-        endpoints: { roots: val('pEpRoots'), check: val('pEpCheck'), create: val('pEpCreate') },
+        endpoints: {
+          quota: val('pEpQuota'), register: val('pEpRegister'), deleteDomain: val('pEpDelete'),
+        },
         displayRoots: chk('pDisplay'),
       });
       settingsFeedback('已保存。接口字段变更会清空联调结论，请重新点「联调测试」。');
@@ -1302,24 +1308,37 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
             <div class="field" id="partnerCard">
               <label>合作方深度接入 · nic.fj.kg / zerexa（fj.kg · awa.bz）</label>
               <div class="hint" style="margin-bottom:10px">
-                <b>默认完全隐藏</b>：接口没做完、凭据没填、联调没通过时，
-                <span class="mono">fj.kg</span> / <span class="mono">awa.bz</span> 不会出现在注册页、首页、/check
-                与开放 API 的后缀清单里，直接指定也会被拒。<b>顺序</b>：① 填对方地址与令牌 → ② 点「联调测试」
-                → ③ 点「显示可注册」。改了地址 / 令牌 / 端点会清空联调结论并自动收回显示。
+                <b>已按 NOXC_API.md 真实契约对齐</b>：<span class="mono">Authorization: Bearer &lt;NOXC_API_TOKEN&gt;</span>
+                调用 <span class="mono">/api/noxc/*</span> 13 个端点（额度预检 / 注册 / 改 NS / WHOIS /
+                DNS 记录 / 转移 / 删除 / 托管区）。令牌只存服务端、只回掩码，<b>绝不下发浏览器</b>。
+                <br><b>默认完全隐藏</b>：凭据没填、联调没通过时 <span class="mono">fj.kg</span> /
+                <span class="mono">awa.bz</span> 不出现在注册页、首页、/check 与开放 API /roots。
+                <b>顺序</b>：① 粘令牌 → ② 点「联调测试」（只读额度预检，不建号不注册）→ ③ 点「显示可注册」。
+                改地址 / 令牌 / 端点 / NS 会清空联调结论并自动收回显示。
               </div>
               <div class="grid2" style="margin-bottom:8px">
                 <div><span class="dim">① 对方接口 Base URL</span><input id="pBase" type="text" autocomplete="off" placeholder="https://nic.fj.kg"></div>
-                <div><span class="dim">② 对方 API 令牌（Bearer）</span><input id="pToken" type="password" autocomplete="new-password" placeholder="留空 = 不修改"><div class="hint" id="pTokenHint"></div></div>
+                <div><span class="dim">② NOXC_API_TOKEN（Bearer，只存服务端）</span><input id="pToken" type="password" autocomplete="new-password" placeholder="留空 = 不修改已保存的令牌"><div class="hint" id="pTokenHint"></div></div>
                 <div><span class="dim">③ 合作根域名（逗号分隔）</span><input id="pRoots" type="text" autocomplete="off" placeholder="fj.kg, awa.bz"></div>
-                <div><span class="dim">④ 协议预设</span><select id="pProtocol"><option value="noxc-open-v1">Noxc 开放 API v1（推荐）</option><option value="generic">通用 JSON 接口</option></select></div>
+                <div><span class="dim">④ 协议预设</span><select id="pProtocol"><option value="zerexa-noxc-v1">Zerexa /api/noxc/*（文档契约，推荐）</option><option value="generic">通用 JSON 接口</option></select></div>
                 <div><span class="dim">合作方名称</span><input id="pName" type="text" autocomplete="off" placeholder="zerexa / nic.fj.kg"></div>
                 <div><span class="dim">对方控制台地址（DNS 管理外链）</span><input id="pConsole" type="text" autocomplete="off" placeholder="https://nic.fj.kg"></div>
               </div>
-              <div class="hint" style="margin:8px 0 4px"><b>端点路径（高级，一般不用改）</b></div>
+              <div class="hint" style="margin:8px 0 4px"><b>端点路径（高级，一般不用改）</b> · 其余 10 个管理端点按文档内置，可通过后台管理代理调用</div>
               <div class="grid2" style="margin-bottom:8px">
-                <div><span class="dim">后缀列表</span><input id="pEpRoots" type="text" autocomplete="off" placeholder="/api/open/v1/roots"></div>
-                <div><span class="dim">查名</span><input id="pEpCheck" type="text" autocomplete="off" placeholder="/api/open/v1/check"></div>
-                <div><span class="dim">注册</span><input id="pEpCreate" type="text" autocomplete="off" placeholder="/api/open/v1/domains"></div>
+                <div><span class="dim">额度预检（只读）</span><input id="pEpQuota" type="text" autocomplete="off" placeholder="/api/noxc/quota"></div>
+                <div><span class="dim">注册域名</span><input id="pEpRegister" type="text" autocomplete="off" placeholder="/api/noxc/register"></div>
+                <div><span class="dim">删除域名</span><input id="pEpDelete" type="text" autocomplete="off" placeholder="/api/noxc/delete"></div>
+              </div>
+              <div class="grid2" style="margin-bottom:8px">
+                <div><span class="dim">NS 主机名（2–10 台，逗号分隔）</span><input id="pNs" type="text" autocomplete="off" placeholder="ns1.dns.zerexa.net, ns2.dns.zerexa.net"></div>
+                <div><label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;margin-top:20px"><input id="pWhois" type="checkbox" checked> 开启 WHOIS 隐私</label></div>
+              </div>
+              <div class="hint" style="margin:0 0 8px">
+                注册请求按文档带 <span class="mono">email / subdomain / domain / nameservers / whoisPrivacy</span>。
+                <b>邮箱没在对方注册过会自动建「待激活影子账号」</b>，消耗对方账号额度
+                （普通免费 5 个、新账号 PSL 额度 0、Web3 上限 10）；额度错误会原样透传给用户，
+                不包装成「注册失败」。填 Zerexa 两台 NS 即由对方托管 DNS，本站 DNS 写入会被拦下并给出跳转。
               </div>
               <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px"><input id="pEnabled" type="checkbox"> 启用合作方接入</label>
               <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;margin-left:14px"><input id="pDisplay" type="checkbox"> 显示可注册（需先联调通过）</label>

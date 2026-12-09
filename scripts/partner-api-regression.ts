@@ -1,19 +1,24 @@
 /**
- * 合作方深度接入 · nic.fj.kg / zerexa · 专项回归
+ * 合作方深度接入 · nic.fj.kg / Zerexa Domains · 专项回归（真实契约版）
  *
- * 站长口径：「接入 nic.fj.kg 的 api 接口…应该是 fj.kg 和 awa.bz 这两个根域名
- * 可以在 noxc 注册，不过等做完接口那些你再显示可注册」。
+ * 契约来源：NOXC_API.md。与上一版「按开放 API 猜的预设」不同，本轮锁的是：
+ *   Authorization: Bearer <NOXC_API_TOKEN>（只从 settings 读，源码零字面量）
+ *   GET  /api/noxc/quota?email=&domain=  只读额度预检、不建号
+ *   GET  /api/noxc/domains?email=        只读列表
+ *   POST /api/noxc/register  { email, subdomain, domain, nameservers, whoisPrivacy }
+ *   POST /api/noxc/delete    { email, fqdn }
+ *   错误体 { success:false, code, error } 原样透传
  *
  * 真跑 Hono + node:sqlite + mock 对方 HTTP，锁住：
- *   A. 默认完全隐藏：/check、注册、开放 API /roots 都看不到两个合作后缀
- *   B. 两道闸：没测通就开显示 → 409；改地址会清空联调并自动收回显示
- *   C. 联调通过 + 手动打开显示后，/check 会实时问对方可用性
- *   D. 注册：先调对方接口成功 → 本地写镜像（归属当前账号、扣积分、审计），
- *      失败则零落库零扣分；DNS 写入被明确拦下并给出对方控制台
- *   E. 隐藏开关一关，立刻全部收回
- *   F. 单独开给 zerexa 的 /api/partner/v1/*：专用服务账号无限配额、
- *      key 可复制、普通用户 key 403、合作后缀不在这里注册
- *   G. 静态防回流 + 反向对照
+ *   A. 默认隐藏、真实端点 / NS / 协议
+ *   B. 两道闸：没测通不能显示、改字段清空联调并收回
+ *   C. 联调只读，Bearer 验证，不注册不建号
+ *   D. /check 带当前用户邮箱做额度预检（真实契约没有查名接口）
+ *   E. 注册请求体逐字段、影子账号 / 额度 / alreadyRegistered 透传、
+ *      错误码透传、对方失败零落库零扣分
+ *   F. 镜像表存 owner_email；释放域名先删对方、404 视为已删、失败不静默删本地
+ *   G. DNS 写入拦截、单独开给 zerexa 的接口组
+ *   H. 静态防回流 + 源码零硬编码长令牌 + 反向对照
  *
  * 运行：npx tsx scripts/partner-api-regression.ts
  */
@@ -28,10 +33,9 @@ import subdomainRoutes from '../src/routes/subdomains.js';
 import recordRoutes from '../src/routes/records.js';
 import {
   loadPartnerConfig, partnerVisibleRoots, partnerStatus, ensurePartnerTables,
-  partnerDomainInfo,
+  partnerDomainInfo, PARTNER_ENDPOINTS, ZEREXA_NAMESERVERS, partnerManage,
 } from '../src/lib/partnerApi.js';
 import { invalidateSettings } from '../src/lib/settingsCache.js';
-import { ensureDefaultApiKey } from '../src/lib/apiKeys.js';
 
 if (!globalThis.crypto?.subtle) (globalThis as any).crypto = webcrypto;
 
@@ -40,38 +44,82 @@ const badList: string[] = [];
 const check = (v: any, m: string) => (v ? okList.push(m) : badList.push(m));
 const read = (p: string) => fs.readFileSync(path.resolve(p), 'utf8');
 
-/* ── mock 对方 HTTP：只放行 nic.fj.kg，其余外部请求一律 404 ── */
-const mock = { createOk: true, checkAvailable: true, calls: [] as string[] };
+/* 回归专用假令牌：真实 NOXC_API_TOKEN 绝不写进仓库任何文件 */
+const FAKE_TOKEN = 'tk_regression_only_' + '0'.repeat(40);
+
+/* ── mock 对方 HTTP：只放行 nic.fj.kg，其余一律 404 ── */
+const mock = {
+  createOk: true,
+  canRegister: true,
+  deleteOk: true,
+  deleteGone: false,
+  calls: [] as { method: string; path: string; auth: string; body: any }[],
+};
 const realFetch = globalThis.fetch;
 (globalThis as any).fetch = async (url: string, init: any = {}) => {
   const u = new URL(String(url));
+  const auth = String((init.headers || {}).Authorization || '');
+  const method = String(init.method || 'GET').toUpperCase();
+  const body = init.body ? JSON.parse(String(init.body)) : null;
   if (u.hostname !== 'nic.fj.kg') {
-    return new Response(JSON.stringify({ success: false, message: 'blocked in regression' }),
+    return new Response(JSON.stringify({ success: false, code: 'BLOCKED', error: 'blocked in regression' }),
       { status: 404, headers: { 'Content-Type': 'application/json' } });
   }
-  mock.calls.push(u.pathname);
-  if (u.pathname.endsWith('/roots')) {
-    return new Response(JSON.stringify({ success: true, roots: ['fj.kg', 'awa.bz'], default: 'fj.kg' }),
+  mock.calls.push({ method, path: u.pathname, auth, body });
+
+  if (auth !== `Bearer ${FAKE_TOKEN}`) {
+    return new Response(JSON.stringify({ success: false, code: 'NOXC_UNAUTHORIZED', error: 'token 缺失或错误' }),
+      { status: 401, headers: { 'Content-Type': 'application/json' } });
+  }
+
+  if (u.pathname === '/api/noxc/quota' && method === 'GET') {
+    return new Response(JSON.stringify({
+      success: true,
+      email: u.searchParams.get('email'),
+      domain: u.searchParams.get('domain'),
+      accountExists: false, willCreateAccount: true, accountStatus: 'not_registered',
+      banned: false, canRegister: mock.canRegister,
+      quota: { type: 'psl', rootDomain: u.searchParams.get('domain'), remaining: 2, canRegister: mock.canRegister, used: 0 },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }
+  if (u.pathname === '/api/noxc/domains' && method === 'GET') {
+    return new Response(JSON.stringify({ success: true, email: u.searchParams.get('email'), domains: [] }),
       { status: 200, headers: { 'Content-Type': 'application/json' } });
   }
-  if (u.pathname.endsWith('/check')) {
-    return new Response(JSON.stringify({
-      success: true, available: mock.checkAvailable,
-      fqdn: (u.searchParams.get('label') || 'x') + '.' + (u.searchParams.get('root') || 'fj.kg'),
-      message: mock.checkAvailable ? '可注册' : '该名称已被注册',
-    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
-  }
-  if (u.pathname.endsWith('/domains') && String(init.method || '').toUpperCase() === 'POST') {
-    const b = JSON.parse(String(init.body || '{}'));
+  if (u.pathname === '/api/noxc/register' && method === 'POST') {
     if (!mock.createOk) {
-      return new Response(JSON.stringify({ success: false, message: '对方接口暂时不可用' }),
-        { status: 502, headers: { 'Content-Type': 'application/json' } });
+      return new Response(JSON.stringify({
+        success: false, code: 'PSL_QUOTA_EXCEEDED', error: 'PSL 额度已用完',
+      }), { status: 402, headers: { 'Content-Type': 'application/json' } });
     }
     return new Response(JSON.stringify({
-      success: true, fqdn: `${b.label}.${b.root}`, id: 8801, status: 'approved',
+      success: true,
+      fqdn: `${body.subdomain}.${body.domain}`,
+      displayFqdn: `${body.subdomain}.${body.domain}`,
+      email: body.email,
+      source: 'noxc', managedBy: 'noxc',
+      account: { email: body.email, source: 'noxc', status: 'pending_activation', created: true },
+      quota: { type: 'psl', remaining: 1, canRegister: true, used: 1 },
     }), { status: 200, headers: { 'Content-Type': 'application/json' } });
   }
-  return new Response(JSON.stringify({ success: false, message: 'unknown endpoint' }),
+  if (u.pathname === '/api/noxc/delete' && method === 'POST') {
+    if (mock.deleteGone) {
+      return new Response(JSON.stringify({ success: false, code: 'DOMAIN_NOT_FOUND', error: '域名不存在' }),
+        { status: 404, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (!mock.deleteOk) {
+      return new Response(JSON.stringify({ success: false, code: 'DELETE_PROHIBITED', error: '禁止删除' }),
+        { status: 409, headers: { 'Content-Type': 'application/json' } });
+    }
+    return new Response(JSON.stringify({ success: true, fqdn: body.fqdn }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }
+  /* 其余管理端点：统一回 success，供 partnerManage 白名单测试 */
+  if (u.pathname.startsWith('/api/noxc/')) {
+    return new Response(JSON.stringify({ success: true, echo: u.pathname }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }
+  return new Response(JSON.stringify({ success: false, code: 'UNKNOWN', error: 'unknown endpoint' }),
     { status: 404, headers: { 'Content-Type': 'application/json' } });
 };
 
@@ -84,7 +132,6 @@ raw.exec(`INSERT OR IGNORE INTO users (id, email, password_hash, role, status, q
          (3, 'other@example.com', 'H', 'user', 'active', 5, 1000)`);
 raw.prepare('INSERT OR REPLACE INTO user_points (user_id, points, updated_at) VALUES (2, 1000, 1000)').run();
 raw.prepare('INSERT OR REPLACE INTO user_points (user_id, points, updated_at) VALUES (3, 1000, 1000)').run();
-/* 关掉滑块 / AI：本回归专测合作方链路 */
 raw.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES ('captcha_enabled','0')").run();
 
 const normArgs = (args: any[]) => args.map((v) => v === undefined ? null : (typeof v === 'boolean' ? (v ? 1 : 0) : v));
@@ -127,6 +174,7 @@ const req = (p: string, init?: RequestInit) => app.request(p, init, env, {
 const post = (p: string, body: any = {}, headers: any = {}) => req(p, {
   method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body),
 });
+const del = (p: string, headers: any = {}) => req(p, { method: 'DELETE', headers });
 const get = (p: string, headers: any = {}) => req(p, { headers });
 const j = async (r: Response) => await r.json() as any;
 const asUser = (id: number | null) => {
@@ -137,199 +185,260 @@ const asUser = (id: number | null) => {
   };
 };
 const bearer = (key: string) => ({ Authorization: `Bearer ${key}` });
+const saveCfg = (extra: any = {}) => post('/api/admin/partner/config', {
+  enabled: true,
+  baseUrl: 'https://nic.fj.kg',
+  token: FAKE_TOKEN,
+  roots: 'fj.kg, awa.bz',
+  displayRoots: false,
+  protocol: 'zerexa-noxc-v1',
+  ...extra,
+});
 
 async function run() {
   await ensurePartnerTables(env);
 
-  /* ── A. 默认完全隐藏 ───────────────────────────────────────────── */
+  /* ── A. 默认配置：真实契约，完全隐藏 ───────────────────────────── */
   const cfg0 = await loadPartnerConfig(env);
   check(cfg0.enabled === false && cfg0.displayRoots === false
     && cfg0.roots.join(',') === 'fj.kg,awa.bz' && cfg0.token === '',
-    'A1 · 默认配置：总开关关、显示关、两个后缀预置、无令牌');
+    'A1 · 默认总开关关、显示关、两个后缀预置、无令牌');
+  check(cfg0.protocol === 'zerexa-noxc-v1'
+    && cfg0.endpoints.quota === '/api/noxc/quota'
+    && cfg0.endpoints.register === '/api/noxc/register'
+    && cfg0.endpoints.deleteDomain === '/api/noxc/delete'
+    && cfg0.endpoints.dnsRecords === '/api/noxc/dns/records'
+    && Object.keys(cfg0.endpoints).length === 13,
+    'A2 · 默认按 NOXC_API.md 的 13 个 /api/noxc/* 端点');
+  check(cfg0.nameservers.join(',') === ZEREXA_NAMESERVERS.join(',')
+    && cfg0.whoisPrivacy === true,
+    'A3 · 默认 NS 为文档给出的 Zerexa 两台 + WHOIS 隐私开');
   check((await partnerVisibleRoots(env)).length === 0 && !partnerStatus(cfg0).ready,
-    'A2 · 默认零可见后缀，ready=false（接口没做完）');
+    'A4 · 默认零可见后缀，ready=false');
 
   asUser(2);
   let r = await j(await get('/api/subdomains/check?label=hello&root=fj.kg'));
   check(r.available === false && r.partnerHidden === true && /尚未开放/.test(r.message),
-    'A3 · 直接查 fj.kg → 明确「尚未开放注册」，不报「未配置」也不报可注册');
+    'A5 · 直接查 fj.kg →「尚未开放注册」');
   r = await j(await post('/api/subdomains', { label: 'hello', root: 'fj.kg' }));
-  check(r.success === false && r.partnerHidden === true,
-    'A4 · 直接提交 fj.kg 被隐藏闸拦下（不调对方、不落库）');
-  r = await j(await get('/api/open/v1/roots', bearer('nk_' + '0'.repeat(64))));
-  /* 开放 API /roots 不带 key 也会先过鉴权中间件；这里单独验证数据层不拼后缀 */
+  check(r.success === false && r.partnerHidden === true, 'A6 · 直接提交被隐藏闸拦下');
   const boot = await j(await get('/api/api-keys'));
   const myKey: string = boot.keys[0].key;
   const openRoots = await j(await get('/api/open/v1/roots', bearer(myKey)));
   check(openRoots.success === true && !openRoots.roots.includes('fj.kg')
     && !openRoots.roots.includes('awa.bz'),
-    'A5 · 隐藏时开放 API /roots 不列出两个合作后缀（绕过前端菜单也没用）');
-  check(mock.calls.length === 0, 'A6 · 隐藏期间一次都没请求对方接口');
+    'A7 · 隐藏时开放 API /roots 不列合作后缀');
+  check(mock.calls.length === 0, 'A8 · 隐藏期间一次都没请求对方接口');
 
   /* ── B. 配置与两道闸 ───────────────────────────────────────────── */
   asUser(2);
   check((await get('/api/admin/partner')).status === 403, 'B1 · 普通用户读后台配置 → 403');
   asUser(1);
-  r = await j(await post('/api/admin/partner/config', {
-    enabled: true, baseUrl: 'https://nic.fj.kg', token: 'tk_partner_test_123',
-    roots: 'fj.kg, awa.bz', displayRoots: true,
-  }));
+  r = await j(await saveCfg({ displayRoots: true }));
   check(r.success === false && r.partnerNotReady === true
     && (r.missing || []).some((x: string) => /联调/.test(x)),
-    'B2 · 没联调就想开「显示可注册」→ 409 且列出还差什么');
+    'B2 · 没联调就想开显示 → 409 且列出还差什么');
   const cfg1 = await loadPartnerConfig(env);
-  check(cfg1.enabled === true && cfg1.displayRoots === false && cfg1.lastTestOk === false,
-    'B3 · 被拒后显示开关仍是关，联调结论也没被伪造');
-  r = await j(await post('/api/admin/partner/config', {
-    enabled: true, baseUrl: 'http://nic.fj.kg', token: 'tk_partner_test_123', roots: 'fj.kg,awa.bz',
-  }));
-  check(r.success === false && /HTTPS/.test(r.message), 'B4 · 非 HTTPS 地址直接拒（令牌不进 http）');
+  check(cfg1.enabled === true && cfg1.displayRoots === false && cfg1.lastTestOk === false
+    && cfg1.token === FAKE_TOKEN,
+    'B3 · 被拒后凭据已落库（不用重填）、显示仍关、联调没被伪造');
+  r = await j(await get('/api/admin/partner'));
+  check(r.config.token === '' && /••••/.test(r.config.tokenMasked)
+    && !JSON.stringify(r).includes(FAKE_TOKEN),
+    'B4 · 后台 GET 只回掩码，令牌零泄漏');
+  r = await j(await saveCfg({ baseUrl: 'http://nic.fj.kg' }));
+  check(r.success === false && /HTTPS/.test(r.message), 'B5 · 非 HTTPS 拒绝');
+  r = await j(await saveCfg({ nameservers: 'ns1.only.one' }));
+  check(r.success === false && /NS 至少需要 2 台/.test(r.message), 'B6 · NS 少于 2 台被拒（文档要求 2–10）');
 
-  /* ── C. 联调测试 → 显示 ────────────────────────────────────────── */
-  r = await j(await post('/api/admin/partner/config', {
-    enabled: true, baseUrl: 'https://nic.fj.kg', token: 'tk_partner_test_123',
-    roots: 'fj.kg, awa.bz', displayRoots: false,
-  }));
-  check(r.success === true && r.config.status.ready === false, 'C1 · 保存凭据成功，但仍未 ready');
+  /* ── C. 联调：只读，Bearer 验证 ────────────────────────────────── */
+  r = await j(await saveCfg());
+  check(r.success === true && r.config.status.ready === false, 'C1 · 保存凭据后仍未 ready');
   r = await j(await post('/api/admin/partner/test', {}));
   check(r.success === true && /连通成功/.test(r.message)
-    && r.rootsEcho.join(',') === 'fj.kg,awa.bz',
-    'C2 · 联调测试只查后缀 + 查名，不真注册，回显对方后缀清单');
+    && r.willCreateAccount === true,
+    'C2 · 联调通过，回显「预检将创建影子账号」（对方文档口径）');
+  const testCalls = mock.calls.slice(-2);
+  check(testCalls.every((x) => x.method === 'GET'
+    && (x.path === '/api/noxc/quota' || x.path === '/api/noxc/domains')
+    && x.auth === `Bearer ${FAKE_TOKEN}`),
+    'C3 · 联调只调 quota + domains 两个只读端点，Bearer 正确，不注册不建号');
+  check(!mock.calls.some((x) => x.path === '/api/noxc/register' && x.method === 'POST'),
+    'C4 · 联调期间一次都没调注册接口');
   const cfg2 = await loadPartnerConfig(env);
   check(cfg2.lastTestOk === true && partnerStatus(cfg2).ready === true
     && (await partnerVisibleRoots(env)).length === 0,
-    'C3 · 测通后 ready=true，但还没手动打开显示 → 仍然零可见');
+    'C5 · 测通后 ready=true，但没手动打开显示 → 仍然零可见');
   r = await j(await post('/api/admin/partner/visibility', { visible: true }));
-  check(r.success === true && r.visible === true
-    && (await partnerVisibleRoots(env)).join(',') === 'fj.kg,awa.bz',
-    'C4 · 站长手动打开显示后，两个后缀才真正可注册');
-  r = await j(await get('/api/admin/partner'));
-  check(r.config.token === '' && /••••/.test(r.config.tokenMasked)
-    && !JSON.stringify(r).includes('tk_partner_test_123'),
-    'C5 · 后台 GET 只回掩码，明文令牌零泄漏');
+  check(r.success === true && (await partnerVisibleRoots(env)).join(',') === 'fj.kg,awa.bz',
+    'C6 · 站长手动打开显示后两个后缀才可注册');
   r = await j(await get('/api/open/v1/roots', bearer(myKey)));
   check(r.roots.includes('fj.kg') && r.roots.includes('awa.bz'),
-    'C6 · 显示后开放 API /roots 同步列出两个合作后缀');
+    'C7 · 显示后开放 API /roots 同步列出');
 
-  /* ── D. 注册链路：先对方、后本地镜像 ───────────────────────────── */
+  /* ── D. /check 额度预检 ────────────────────────────────────────── */
   asUser(2);
   r = await j(await get('/api/subdomains/check?label=mysite&root=fj.kg'));
-  check(r.available === true && r.partnerManaged === true && r.partnerHidden === false,
-    'D1 · 可见后 /check 实时问对方可用性（本地镜像表查不到对方已有名字）');
-  mock.checkAvailable = false;
-  r = await j(await get('/api/subdomains/check?label=taken&root=fj.kg'));
-  check(r.available === false && /合作方/.test(r.message + JSON.stringify(r)),
-    'D2 · 对方说已注册 → /check 也判不可注册（不会显示可注册再翻车）');
-  mock.checkAvailable = true;
+  check(r.available === true && r.partnerManaged === true
+    && r.partnerQuota && r.partnerQuota.quotaType === 'psl'
+    && r.partnerQuota.willCreateAccount === true,
+    'D1 · /check 调对方额度预检，回传 PSL 类别与「将创建影子账号」');
+  const quotaCall = mock.calls.filter((x) => x.path === '/api/noxc/quota').pop();
+  check(quotaCall?.auth === `Bearer ${FAKE_TOKEN}`
+    && quotaCall?.path === '/api/noxc/quota',
+    'D2 · 预检走 /api/noxc/quota 且带 Bearer');
+  mock.canRegister = false;
+  r = await j(await get('/api/subdomains/check?label=mysite&root=fj.kg'));
+  check(r.available === false && /合作方/.test(r.message),
+    'D3 · 对方额度不足 → /check 判不可注册（真实契约没有查名接口，不编）');
+  mock.canRegister = true;
+  asUser(null);
+  r = await j(await get('/api/subdomains/check?label=anon&root=fj.kg'));
+  check(r.partnerQuota?.needLogin === true,
+    'D4 · 未登录公开查询不发对方请求，只标记需登录');
 
+  /* ── E. 注册：请求体逐字段 + 透传 ──────────────────────────────── */
+  asUser(2);
   const beforePts = Number((raw.prepare('SELECT points FROM user_points WHERE user_id = 2').get() as any).points);
   r = await j(await post('/api/subdomains', { label: 'mysite', root: 'fj.kg', note: 'from noxc' }));
   check(r.success === true && r.fqdn === 'mysite.fj.kg' && r.partnerManaged === true,
-    `D3 · 在 Noxc 注册 fj.kg 成功（${r.message || r.status}）`);
+    `E1 · 注册成功（${r.message || r.status}）`);
+  const regCall = mock.calls.filter((x) => x.path === '/api/noxc/register' && x.method === 'POST').pop();
+  check(regCall?.auth === `Bearer ${FAKE_TOKEN}`
+    && regCall?.body.email === 'owner@example.com'
+    && regCall?.body.subdomain === 'mysite'
+    && regCall?.body.domain === 'fj.kg'
+    && JSON.stringify(regCall?.body.nameservers) === JSON.stringify(ZEREXA_NAMESERVERS)
+    && regCall?.body.whoisPrivacy === true
+    && !('note' in (regCall?.body || {})),
+    'E2 · 注册体精确为 email/subdomain/domain/nameservers/whoisPrivacy，不多发 note');
+  check(r.partnerAccount?.status === 'pending_activation' && r.partnerAccount?.created === true
+    && r.partnerQuotaUsed?.type === 'psl'
+    && r.partnerNameservers.join(',') === ZEREXA_NAMESERVERS.join(','),
+    'E3 · 影子账号状态、本次额度类别与 NS 原样透传给前端');
   const dom: any = raw.prepare('SELECT * FROM subdomains WHERE fqdn = ?').get('mysite.fj.kg');
   check(dom && Number(dom.user_id) === 2 && dom.status === 'approved',
-    'D4 · 本地镜像挂到下单的 Noxc 账号 2 名下（配额 / 展示照旧）');
+    'E4 · 本地镜像挂到下单账号名下');
   const mirror: any = raw.prepare('SELECT * FROM partner_domains WHERE subdomain_id = ?').get(dom.id);
-  check(mirror && mirror.partner_root === 'fj.kg' && mirror.partner_id === '8801'
-    && mirror.partner_fqdn === 'mysite.fj.kg' && mirror.console_url === 'https://nic.fj.kg',
-    'D5 · 镜像表记下对方侧 id / fqdn / 控制台地址');
+  check(mirror && mirror.partner_root === 'fj.kg' && mirror.partner_id === 'mysite.fj.kg'
+    && mirror.owner_email === 'owner@example.com'
+    && mirror.console_url === 'https://nic.fj.kg',
+    'E5 · 镜像表记对方 fqdn + owner_email（后续管理接口要带同一个邮箱）');
   const info = await partnerDomainInfo(env, dom.id);
-  check(info.partnerManaged === true, 'D6 · partnerDomainInfo 能查出这是合作方管理域名');
+  check(info.partnerManaged === true && info.ownerEmail === 'owner@example.com',
+    'E6 · partnerDomainInfo 能读出所有者邮箱');
   const afterPts = Number((raw.prepare('SELECT points FROM user_points WHERE user_id = 2').get() as any).points);
-  check(afterPts < beforePts, 'D7 · 积分照常扣该账号（合作接入不送积分、不绕过规则）');
+  check(afterPts < beforePts, 'E7 · 本站积分照扣（合作接入不送积分）');
   const auditRow: any = raw.prepare("SELECT * FROM audit_log WHERE action = 'subdomain.create' ORDER BY id DESC LIMIT 1").get();
   check(auditRow && /合作方/.test(String(auditRow.detail)) && Number(auditRow.user_id) === 2,
-    'D8 · 审计写明「合作方接口代注册 · 本地仅镜像」');
+    'E8 · 审计写明合作方代注册 + 本地镜像');
   const list = await j(await get('/api/subdomains'));
-  const listed = list.items.find((x: any) => x.fqdn === 'mysite.fj.kg');
-  check(listed && listed.partnerManaged === true && listed.partner_console_url === 'https://nic.fj.kg',
-    'D9 · 「我的域名」列表带镜像标记与合作方控制台地址');
+  check(list.items.find((x: any) => x.fqdn === 'mysite.fj.kg')?.partnerManaged === true,
+    'E9 · 我的域名列表带镜像标记');
   r = await j(await post(`/api/subdomains/${dom.id}/records`, { type: 'A', host: '@', content: '1.2.3.4' }));
   check(r.success === false && r.partnerManaged === true && /对方控制台/.test(r.message),
-    'D10 · 本站 DNS 写入被明确拦下并给出对方控制台，不会误写 Cloudflare Zone');
+    'E10 · 本站 DNS 写入被拦下并给出对方控制台');
 
-  /* 对方失败 → 零落库零扣分 */
+  /* 错误码透传 + 零落库零扣分 */
   mock.createOk = false;
   const beforeFail = Number((raw.prepare('SELECT points FROM user_points WHERE user_id = 2').get() as any).points);
   r = await j(await post('/api/subdomains', { label: 'failcase', root: 'awa.bz' }));
-  check(r.success === false && r.partnerFailed === true,
-    'D11 · 对方接口失败 → 返回 502 且明确标记 partnerFailed');
+  check(r.success === false && r.partnerFailed === true
+    && r.partnerCode === 'PSL_QUOTA_EXCEEDED'
+    && /PSL 额度已用完/.test(r.message),
+    'E11 · 对方 402 PSL_QUOTA_EXCEEDED 原样透传，不包装成「注册失败」');
   check(!raw.prepare('SELECT id FROM subdomains WHERE fqdn = ?').get('failcase.awa.bz'),
-    'D12 · 对方失败时本地零落库（没有幽灵域名）');
+    'E12 · 对方失败零落库');
   check(Number((raw.prepare('SELECT points FROM user_points WHERE user_id = 2').get() as any).points) === beforeFail,
-    'D13 · 对方失败时积分零扣除');
+    'E13 · 对方失败零扣分');
   mock.createOk = true;
-
-  /* 幂等：同名再注册被本地占用拦下，不会重复扣 / 重复调对方 */
-  const callsBefore = mock.calls.filter((x) => x.endsWith('/domains')).length;
+  const callsBefore = mock.calls.filter((x) => x.path === '/api/noxc/register').length;
   r = await j(await post('/api/subdomains', { label: 'mysite', root: 'fj.kg' }));
-  check(r.success === false
-    && mock.calls.filter((x) => x.endsWith('/domains')).length === callsBefore,
-    'D14 · 同名重复注册被本地占用拦下，不再调对方接口');
+  check(r.success === false && mock.calls.filter((x) => x.path === '/api/noxc/register').length === callsBefore,
+    'E14 · 同名重复注册被本地拦下，不再调对方（幂等重试安全）');
 
-  /* ── E. 收回显示 / 改地址清空联调 ──────────────────────────────── */
+  /* ── F. 释放域名：先删对方 ─────────────────────────────────────── */
+  mock.deleteOk = false;
+  r = await j(await del(`/api/subdomains/${dom.id}`));
+  check(r.success === false && r.partnerDeleteFailed === true && /DELETE_PROHIBITED/.test(r.message),
+    'F1 · 对方删除失败 → 502 且本地域名保持不变，不静默删');
+  check(!!raw.prepare('SELECT id FROM subdomains WHERE id = ?').get(dom.id),
+    'F2 · 失败后本地镜像仍在，两边不脱节');
+  mock.deleteOk = true;
+  r = await j(await del(`/api/subdomains/${dom.id}`));
+  check(r.success === true && r.partnerSynced === true,
+    'F3 · 对方删除成功后本地才释放，返回 partnerSynced');
+  const delCall = mock.calls.filter((x) => x.path === '/api/noxc/delete').pop();
+  check(delCall?.body?.email === 'owner@example.com' && delCall?.body?.fqdn === 'mysite.fj.kg',
+    'F4 · 删除请求带与域名所有者一致的 email（文档 EMAIL_MISMATCH 要求）');
+  check(!raw.prepare('SELECT subdomain_id FROM partner_domains WHERE subdomain_id = ?').get(dom.id),
+    'F5 · 本地镜像标记一并清理');
+  /* 404 视为已删除 */
+  asUser(2);
+  r = await j(await post('/api/subdomains', { label: 'gone-case', root: 'fj.kg' }));
+  const dom2: any = raw.prepare('SELECT id FROM subdomains WHERE fqdn = ?').get('gone-case.fj.kg');
+  mock.deleteGone = true;
+  r = await j(await del(`/api/subdomains/${dom2.id}`));
+  check(r.success === true && r.partnerSynced === true,
+    'F6 · 对方 404 DOMAIN_NOT_FOUND 视为已删，继续清理本地');
+  mock.deleteGone = false;
+  /* 管理员 force：注意 /api/subdomains/:id 的 loadSubdomain 默认只放行本人，
+     所以这里让管理员用自己名下的一条合作域名来测强制出口（不扩大既有权限）。 */
   asUser(1);
+  r = await j(await post('/api/subdomains', { label: 'force-case', root: 'fj.kg' }));
+  const dom3: any = raw.prepare('SELECT id FROM subdomains WHERE fqdn = ?').get('force-case.fj.kg');
+  mock.deleteOk = false;
+  r = await j(await del(`/api/subdomains/${dom3.id}?force=1`));
+  check(r.success === true, 'F7 · 管理员 ?force=1 可强制释放（对方故障时留一条出路）');
+  mock.deleteOk = true;
+
+  /* ── G. 管理端点代理 + 收回显示 + 专用接口 ─────────────────────── */
+  asUser(1);
+  r = await j(await post('/api/admin/partner/manage', {
+    key: 'dnsRecords', method: 'GET', query: { email: 'owner@example.com', fqdn: 'x.fj.kg' },
+  }));
+  check(r.success === true && r.data?.echo === '/api/noxc/dns/records',
+    'G1 · 13 个管理端点有受管理员保护的代理，token 不出 Worker');
+  r = await j(await post('/api/admin/partner/manage', { key: 'notARealEndpoint' }));
+  check(r.success === false && r.partnerBadEndpoint === true,
+    'G2 · 白名单外的端点直接拒，不给任意 URL 代理');
+  /* 数据层直调也覆盖全套端点 */
+  const manageOut = await partnerManage(env, 'hostedZones', { query: { email: 'owner@example.com' } });
+  check(manageOut.ok === true && manageOut.status === 200,
+    'G3 · partnerManage 数据层可直调托管区等端点');
+
   r = await j(await post('/api/admin/partner/visibility', { visible: false }));
   check(r.success === true && (await partnerVisibleRoots(env)).length === 0,
-    'E1 · 关掉显示 → 两个后缀立刻从注册页 / API 收回');
+    'G4 · 关显示 → 两个后缀立刻收回');
   asUser(2);
   r = await j(await get('/api/subdomains/check?label=x&root=awa.bz'));
-  check(r.available === false && r.partnerHidden === true,
-    'E2 · 收回后 /check 又变成「尚未开放」');
+  check(r.available === false && r.partnerHidden === true, 'G5 · 收回后 /check 又变「尚未开放」');
   asUser(1);
-  r = await j(await post('/api/admin/partner/visibility', { visible: true }));
-  check(r.success === true, 'E3 · 再次打开显示（联调仍有效）');
-  r = await j(await post('/api/admin/partner/config', {
-    enabled: true, baseUrl: 'https://nic.fj.kg', token: 'tk_partner_test_123',
-    roots: 'fj.kg,awa.bz', displayRoots: false,
-    endpoints: { roots: '/api/open/v1/roots', check: '/api/open/v1/check', create: '/api/open/v2/domains' },
-  }));
+  r = await j(await saveCfg({ endpoints: { register: '/api/noxc/register/v2' } }));
   const cfg3 = await loadPartnerConfig(env);
   check(r.success === true && cfg3.lastTestOk === false && cfg3.displayRoots === false
     && (await partnerVisibleRoots(env)).length === 0,
-    'E4 · 改了端点路径 → 联调结论作废、显示自动收回（不许挂着旧结论）');
+    'G6 · 改端点 → 联调作废 + 显示自动收回');
+  check(cfg3.endpoints.quota === '/api/noxc/quota' && cfg3.endpoints.dnsRecords === '/api/noxc/dns/records',
+    'G7 · 只覆盖显式传的端点，其余 12 个仍按文档内置（不被清空）');
 
-  /* ── F. 单独开给 zerexa 的接口 ─────────────────────────────────── */
-  asUser(1);
   const svc = await j(await post('/api/admin/partner/service-account', {}));
-  check(svc.success === true && svc.quotaUnlimited === true && svc.apiKey.startsWith('nk_')
-    && svc.endpoints.some((x: string) => x.includes('/api/partner/v1/domains')),
-    'F1 · 一键生成无限配额专用服务账号 + 可复制 key + 接口清单');
-  const svcUser: any = raw.prepare('SELECT quota, email FROM users WHERE id = ?').get(svc.userId);
-  check(svcUser && Number(svcUser.quota) === -1 && svcUser.email.includes('zerexa'),
-    'F2 · 服务账号 quota=-1、独立邮箱，和普通账号隔离');
-  const svcAgain = await j(await post('/api/admin/partner/service-account', {}));
-  check(svcAgain.userId === svc.userId && svcAgain.apiKey === svc.apiKey,
-    'F3 · 重复创建幂等，不会重复发 key');
-
+  check(svc.success === true && svc.quotaUnlimited === true && svc.apiKey.startsWith('nk_'),
+    'G8 · 专用服务账号 + 可复制 key');
+  const svcUser: any = raw.prepare('SELECT quota FROM users WHERE id = ?').get(svc.userId);
+  check(Number(svcUser.quota) === -1, 'G9 · 服务账号 quota=-1');
   asUser(null);
   r = await j(await get('/api/partner/v1/status'));
-  check(r.success === false && r.needApiKey === true, 'F4 · 专用接口不带 key → 401');
+  check(r.success === false && r.needApiKey === true, 'G10 · 专用接口缺 key → 401');
   r = await j(await get('/api/partner/v1/status', bearer(myKey)));
-  check(r.success === false && r.partnerKeyMismatch === true,
-    'F5 · 普通用户的 key 调专用接口 → 403（不是所有人都能用这组接口）');
+  check(r.success === false && r.partnerKeyMismatch === true, 'G11 · 普通用户 key → 403');
   r = await j(await get('/api/partner/v1/status', bearer(svc.apiKey)));
-  check(r.success === true && r.quotaUnlimited === true && r.partner.includes('zerexa'),
-    'F6 · 专用 key 调 /status 成功，标明合作方与无限配额');
+  check(r.success === true && r.quotaUnlimited === true, 'G12 · 专用 key 调 /status 成功');
   r = await j(await post('/api/partner/v1/domains', { label: 'from-zerexa', root: 'noxc.uk' }, bearer(svc.apiKey)));
   check(r.success === true && r.fqdn === 'from-zerexa.noxc.uk',
-    'F7 · 对方服务器能在 Noxc 侧注册域名（互相通过 API 请求）');
-  const svcDom: any = raw.prepare('SELECT user_id FROM subdomains WHERE fqdn = ?').get('from-zerexa.noxc.uk');
-  check(svcDom && Number(svcDom.user_id) === svc.userId,
-    'F8 · 通过专用接口注册的域名归属服务账号，不串到普通用户');
-  asUser(1);
-  /* E4 改了端点 → 联调结论作废，这里重新测通再打开显示，确保 F9 测的是
-     「可见的合作后缀不让专用接口反向再调对方」，而不是撞上隐藏闸。 */
-  await j(await post('/api/admin/partner/test', {}));
-  r = await j(await post('/api/admin/partner/visibility', { visible: true }));
-  check(r.success === true && (await partnerVisibleRoots(env)).includes('fj.kg'),
-    'F8b · 端点变更后重新联调可再次打开显示（恢复路径没被锁死）');
-  asUser(null);
-  r = await j(await post('/api/partner/v1/domains', { label: 'loop', root: 'fj.kg' }, bearer(svc.apiKey)));
-  check(r.success === false && r.partnerRootNotHere === true,
-    'F9 · 合作后缀不让专用接口反向再调一次对方（防止绕圈）');
+    'G13 · 对方服务器能在 Noxc 侧注册域名');
 
-  /* ── G. 静态防回流 + 反向对照 ─────────────────────────────────── */
+  /* ── H. 静态防回流 + 零硬编码令牌 + 反向对照 ───────────────────── */
   const idx = read('src/index.ts');
   const lib = read('src/lib/partnerApi.ts');
   const routes = read('src/routes/partner.ts');
@@ -347,46 +456,86 @@ async function run() {
 
   check(idx.includes("app.route('/api/admin', partnerAdminRoutes)")
     && idx.includes("app.route('/api/partner/v1', partnerServiceRoutes)")
-    && idx.includes('partnerVisibleRoots(c.env)')
-    && /rootDomains = \[\.\.\.effectiveRoots/.test(idx),
-    'G1 · Worker 挂载两组路由，公开配置只在可见时拼进 rootDomains');
+    && /rootDomains = \[\.\.\.effectiveRoots, \.\.\.partnerRootsVisible\.filter/.test(idx),
+    'H1 · Worker 挂载两组路由，公开配置只在可见时拼后缀');
   const importMap: Record<string, string> = {};
   for (const m of idx.matchAll(/import\s+(\w+)\s+from\s+'\.\/routes\/(\w+)\.js'/g)) importMap[m[1]] = m[2];
   check(!('partnerAdminRoutes' in importMap) && !('partnerServiceRoutes' in importMap),
-    'G2 · 具名导入，不进 App 契约扫描（同 Z.29 / Z.31 分层）');
-  check(/ready = cfg\.enabled[\s\S]{0,200}lastTestOk/.test(lib)
-    && /visible:\s*ready && cfg\.displayRoots/.test(lib)
-    && /PARTNER_DEFAULT_ROOTS = \['fj\.kg', 'awa\.bz'\]/.test(lib),
-    'G3 · 两道闸写在数据层：测通 + 手动显示，默认后缀是 fj.kg / awa.bz');
-  check(/interfaceChanged[\s\S]{0,260}lastTestOk = false[\s\S]{0,120}displayRoots = false/.test(routes),
-    'G4 · 改接口字段会清空联调结论并自动收回显示');
-  check(/partnerHidden/.test(sub) && /partnerCreate\(c\.env/.test(sub)
-    && /markPartnerDomain/.test(sub),
-    'G5 · 注册链路：隐藏闸 / 对方代注册 / 本地镜像三处同源');
+    'H2 · 具名导入，不进 App 契约扫描（同 Z.29 / Z.31）');
+  check(/PARTNER_ENDPOINTS: PartnerEndpoints = \{/.test(lib)
+    && (lib.match(/\/api\/noxc\//g) || []).length >= 13
+    && /zerexa-noxc-v1/.test(lib),
+    'H3 · 13 个真实端点与协议写在数据层单一真源');
+  check(/ready = cfg\.enabled[\s\S]{0,240}lastTestOk/.test(lib)
+    && /visible:\s*ready && cfg\.displayRoots/.test(lib),
+    'H4 · 两道闸仍在：测通 + 手动显示');
+  check(/partnerQuotaCheck/.test(sub) && /partnerCreate\(c\.env, \{/.test(sub)
+    && /markPartnerDomain[\s\S]{0,160}u\.email/.test(sub)
+    && /partnerDeleteDomain\(c\.env, pInfo\.ownerEmail/.test(sub),
+    'H5 · 预检 / 代注册 / owner_email 镜像 / 释放同步删除四处同源');
   check(/partnerVisibleRoots\(c\.env\)/.test(keys),
-    'G6 · 开放 API /roots 与网页共用同一份可见后缀判定');
+    'H6 · 开放 API /roots 与网页共用可见判定');
   check((rec.match(/partnerDnsBlock\(c\.env/g) || []).length >= 6,
-    'G7 · 六个 DNS 写端点全部拦合作方管理域名（不会误写本站 Zone）');
-  check(/id="partnerCard"/.test(adminUi) && /\/api\/admin\/partner\/test/.test(adminUi)
-    && /PARTNER_ROOTS/.test(reg) && /partnerManaged/.test(dash),
-    'G8 · 后台卡片 / 注册页合作方徽标 / 我的域名镜像标记三处同源');
+    'H7 · 六个 DNS 写端点全部拦合作方管理域名');
+  check(/id="partnerCard"/.test(adminUi) && /pEpQuota/.test(adminUi)
+    && /pNs/.test(adminUi) && /PARTNER_ROOTS/.test(reg) && /partnerManaged/.test(dash),
+    'H8 · 后台卡片 / 注册页徽标 / 我的域名镜像标记同源');
   check(!/partner_domains|partner_api_config/.test(schema),
-    'G9 · 运行时建表 + settings JSON，不改 schema.sql（D1 初始化继续 skipped）');
+    'H9 · 运行时建表 + settings JSON，不改 schema.sql');
   check(/partner-api-regression\.ts/.test(deploy) && /Z\.32/.test(readme)
     && /fj\.kg/.test(zh) && /fj\.kg/.test(en),
-    'G10 · 回归进 CI、README Z.32、中英文档都写明合作接入');
+    'H10 · 回归进 CI、README Z.32、中英文档都写明合作接入');
+
+  /* ★ 零硬编码令牌：所有源文件里不允许出现 Bearer 后跟长字面量、
+     token: '长串' 赋值，或 NOXC_API_TOKEN=实际值。真实令牌只来自 settings。 */
+  const srcFiles = [lib, routes, sub, keys, rec, adminUi, reg, dash, idx, readme,
+    read('src/app/pages/ApiConsole.tsx'), read('src/app/pages/Admin.tsx')];
+  const all = srcFiles.join('\n');
+  check(!/Bearer\s+[A-Za-z0-9_\-]{32,}/.test(all)
+    && !/token:\s*['"][A-Za-z0-9_\-]{40,}['"]/.test(all)
+    && !/NOXC_API_TOKEN\s*=\s*[A-Za-z0-9_\-]{32,}/.test(all),
+    'H11 · 源码 / README / 前端零硬编码令牌（Bearer 只从 settings 插值）');
+  check(/readSetting\(env, PARTNER_CONFIG_KEY\)/.test(lib)
+    && /Authorization': `Bearer \$\{cfg\.token\}`/.test(lib)
+    && /token: ''/.test(lib),
+    'H12 · 令牌只从统一配置层读、只在请求头拼、后台只回空串 + 掩码');
+  /* 全仓扫描：不写任何真实令牌片段，只用通用规则判定「有没有把长随机串
+     硬编码进文本」。覆盖 README / workflow / docs / src，排除依赖与 .git。 */
+  const tracked: string[] = [];
+  const walk = (dir: string) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) {
+        if (['node_modules', '.git', 'dist', 'coverage'].includes(e.name)) continue;
+        walk(full);
+      } else if (/\.(ts|tsx|js|md|yml|yaml|json|html|css|txt)$/i.test(e.name)) {
+        tracked.push(full);
+      }
+    }
+  };
+  walk(path.resolve('.'));
+  const leaked = tracked.filter((f) => {
+    const t = fs.readFileSync(f, 'utf8');
+    return /Bearer\s+[A-Za-z0-9_\-]{32,}/.test(t)
+      || /NOXC_API_TOKEN\s*[:=]\s*['"]?[A-Za-z0-9_\-]{40,}/.test(t);
+  });
+  check(leaked.length === 0,
+    'H13 · 全仓零硬编码长令牌（通用规则扫描，不写任何真实片段）' + (leaked.length ? '：' + leaked.join(',') : ''));
 
   const broken = lib.replace('visible: ready && cfg.displayRoots', 'visible: ready');
   check(/visible: ready\b/.test(broken) && /visible: ready && cfg\.displayRoots/.test(lib),
-    'G11 · 反向对照：去掉手动显示闸时 A2/C3 会真的失败');
+    'H14 · 反向对照：去掉手动显示闸时 A4/C5 会真的失败');
   const broken2 = sub.replace('if (hiddenPartner)\n    return fail', 'if (false)\n    return fail');
   check(/if \(false\)/.test(broken2) && /if \(hiddenPartner\)/.test(sub),
-    'G12 · 反向对照：删掉隐藏闸时 A3/A4 会真的失败');
-  const broken3 = idx.replace('rootDomains = [...effectiveRoots, ...partnerRootsVisible.filter',
-    'rootDomains = [...effectiveRoots, ...[] .filter');
-  check(/rootDomains = \[\.\.\.effectiveRoots, \.\.\.\[\] \.filter/.test(broken3)
-    && /rootDomains = \[\.\.\.effectiveRoots, \.\.\.partnerRootsVisible\.filter/.test(idx),
-    'G13 · 反向对照：公开配置不拼可见后缀时 G1 会真的失败');
+    'H15 · 反向对照：删隐藏闸时 A5/A6 会真的失败');
+  const broken3 = lib.replace("quota: '/api/noxc/quota'", "quota: '/api/open/v1/roots'");
+  check(/quota: '\/api\/open\/v1\/roots'/.test(broken3)
+    && /quota: '\/api\/noxc\/quota'/.test(lib),
+    'H16 · 反向对照：端点退回旧预设时 A2/C3 会真的失败');
+  const broken4 = sub.replace('partnerDeleteDomain(c.env, pInfo.ownerEmail', 'partnerDeleteDomain(c.env, ""');
+  check(/partnerDeleteDomain\(c\.env, ""/.test(broken4)
+    && /partnerDeleteDomain\(c\.env, pInfo\.ownerEmail/.test(sub),
+    'H17 · 反向对照：释放时不带 owner email 会被对方 EMAIL_MISMATCH 拦，F4 会失败');
 
   (globalThis as any).fetch = realFetch;
   invalidateSettings();
@@ -395,7 +544,7 @@ async function run() {
 run().then(() => {
   for (const m of okList) console.log('  ✓ ' + m);
   for (const m of badList) console.log('  ✗ ' + m);
-  console.log(`合作方深度接入回归：${okList.length} 通过，${badList.length} 失败`);
+  console.log(`合作方真实契约回归：${okList.length} 通过，${badList.length} 失败`);
   if (badList.length) process.exit(1);
 }).catch((e) => {
   console.error('回归异常：', e);

@@ -3273,7 +3273,7 @@ mock 对方 HTTP：默认隐藏六处、两道闸、非 HTTPS 拒绝、联调不
 收回显示与端点变更自动收回、专用接口鉴权与归属、四组反向对照。
 既有 18 套回归复跑全绿。中英文档补「合作方接入」小节。
 
-**如实说**：对方还没给 API 文档与正式令牌，适配器按「Noxc 开放 API v1」预设
+**如实说（本节已被 Z.32.1 取代：2026-12-09 已拿到真实文档与令牌）**：当时对方还没给 API 文档与正式令牌，适配器按「Noxc 开放 API v1」预设
 （`/api/open/v1/roots|check|domains`）做，另留「通用 JSON」预设与三个可改端点
 路径。站长拿到对方实际契约后在后台填地址 / 令牌 / 端点 → 点「联调测试」→
 点「显示可注册」，**在那之前 fj.kg / awa.bz 对所有人完全不可见**。
@@ -3304,8 +3304,11 @@ mock 对方 HTTP：默认隐藏六处、两道闸、非 HTTPS 拒绝、联调不
 - **对方 NS（截图原文，照抄不改）**：
   - `ns1.dns.zereza.net`
   - `ns2.dns.zerexa.net`
-  - ⚠️ 两行拼写不一致（`zereza` / `zerexa`），站名是 zerexa。
-    **真做之前必须先跟 user94 核对**，不要擅自统一、不要写进任何配置。
+  - ⚠️ 两行拼写不一致（`zereza` / `zerexa`），站长当时要求真做前先核对。
+    **2026-12-09 后续**：NOXC_API.md 文档多次明确写
+    `ns1.dns.zerexa.net` + `ns2.dns.zerexa.net`，可判定 `zereza` 是笔误。
+    Z.32.1 已把这两台作为合作方注册的默认 NS（必填字段），
+    但**注册页解析方式选择器仍未实现**，本条待办状态不变。
 - **前置依赖**：user94 说「我去开接口」——NS 托管 / 委派接口还没给。
   接口与凭据没到之前不做，也不要预置 NS。
 - **与 Z.32 的关系**：那是 `nic.fj.kg` 代注册 + `fj.kg` / `awa.bz`
@@ -3323,3 +3326,75 @@ mock 对方 HTTP：默认隐藏六处、两道闸、非 HTTPS 拒绝、联调不
 
 **状态**：⏸ 未实现 / 未排期 / 等对方接口与 NS 拼写核对。
 下次站长说「做那个 NS 选择 / 托管到 zerexa」时再按上面落点开工。
+
+#### Z.32.1 · 按 NOXC_API.md 真实契约对齐（2026-12-09 站长给了文档与令牌）
+
+上一版 Z.32 是「按 Noxc 开放 API v1 猜的预设」。拿到对方文档后**整体对齐**，
+默认端点、协议、请求体、错误口径全部换成真实值：
+
+- **鉴权**：`Authorization: Bearer <NOXC_API_TOKEN>`，对方没配时全组
+  `503 NOXC_NOT_CONFIGURED`，令牌错 `401 NOXC_UNAUTHORIZED`。
+  **令牌只从后台那一个框写进 settings、只留 Worker 内存、只回掩码**；
+  源码 / README / workflow / 前端零字面量（回归 H11–H13 锁死），
+  绝不写进环境变量或 Worker Secret（沿用站长「只在这一个框填」的口径）。
+- **13 个端点**按文档内置于 `PARTNER_ENDPOINTS`：`quota / register /
+  domains / domain / update / whois-privacy / dns-records / transfer /
+  delete / hosted-zones / hosted-zone / hosted-zones/transfer /
+  hosted-zones/delete`。后台只暴露 3 个常改的（预检 / 注册 / 删除），
+  其余内置；另有受 `requireAdmin` 保护的 `/api/admin/partner/manage`
+  代理，端点必须命中白名单，令牌不出 Worker。
+- **注册体**：`{ email, subdomain, domain, nameservers, whoisPrivacy }`。
+  `email` 取当前 Noxc 账号邮箱并写进镜像表 `owner_email`——文档要求
+  后续所有管理接口带同一个所有者邮箱，否则 `403 EMAIL_MISMATCH`。
+  `nameservers` 默认 `ns1.dns.zerexa.net` + `ns2.dns.zerexa.net`
+  （文档明确：填这两台即由 Zerexa DNS 托管），`whoisPrivacy` 默认开。
+  本地 `note` 只写本站备注，**不转发**（文档 register 没有该字段）。
+- **联调测试改为只读**：`GET /api/noxc/quota?email=&domain=` +
+  `GET /api/noxc/domains?email=`，文档明确预检不会创建账号；
+  不注册、不建号，验证 Bearer 与连通性。
+- **/check 改为额度预检**：真实契约**没有「查名是否可用」接口**，
+  所以只判对方额度 + 本地占用，回传 `partnerQuota`（PSL 类别、
+  剩余、是否将创建影子账号）。名字被别人占用要等提交时
+  `409 DOMAIN_TAKEN` 才知道，不编接口。未登录公开查询不发对方请求。
+- **错误原样透传**：`QUOTA_EXCEEDED / PSL_QUOTA_EXCEEDED /
+  WEB3_QUOTA_EXCEEDED / DOMAIN_TAKEN / ACCOUNT_BANNED /
+  NOXC_UNAUTHORIZED / CUSTOM_NAMESERVERS …` 带中文说明与 `partnerCode`
+  回到前端，不包装成一句「合作方注册失败」。
+- **影子账号与额度（重要限制）**：邮箱没在对方注册过时会自动建
+  「待激活影子账号」，消耗**对方账号**额度（普通免费 5、Web3 上限 10、
+  **新账号 PSL 额度 0**）。`fj.kg` / `awa.bz` 是 PSL 类后缀，
+  全新邮箱很可能直接拿到 `402 PSL_QUOTA_EXCEEDED`——这不是本站配额，
+  本站积分照扣的规则不变，但对方额度得由用户在 Zerexa 侧解决
+  （激活账号、获得专属/共享/赞助 PSL 额度）。响应里的 `account`
+  （`pending_activation` / `created`）与 `quota` 原样回给前端。
+- **释放域名同步删对方**：`DELETE /api/subdomains/:id` 先调
+  `POST /api/noxc/delete { email, fqdn }`；对方 `404 DOMAIN_NOT_FOUND`
+  视为已删继续清理，其它失败返回 502 且**本地域名保持不变**（不静默删
+  造成两边脱节）。管理员 `?force=1` 是对方故障时的应急出口；
+  注意 `/api/subdomains/:id` 的 `loadSubdomain` 默认只放行本人，
+  所以这个出口对管理员自己名下的域名有效，不改变既有权限语义。
+- **幂等**：对方 `alreadyRegistered: true` 返回 200，本地同名重复提交
+  被 `lookupLabel` 占用判定先拦下，不再调对方、不重复扣分。
+- 注册成功响应透传 `partnerAccount / partnerQuotaUsed /
+  partnerNameservers / partnerAlreadyRegistered`；镜像表补
+  `owner_email` 列（运行时 `ALTER TABLE`，老库自动补齐，不改 schema.sql）。
+- **仍未做**：Z.33 的「注册页选 Spaceship DNS / 自动托管到 zerexa」。
+  本轮只用文档给出的两台 NS 作为**注册必填字段的默认值**，
+  没有加任何解析方式选择器。其余 13 个管理端点已封装成数据层函数
+  (`partnerManage`) 与管理代理，随时可接 UI。
+
+**验证**：`scripts/partner-api-regression.ts` 重写为 76 项，mock 对方
+`/api/noxc/*` 并校验 Bearer：13 端点默认值、NS/WHOIS、令牌零泄漏、
+联调只读且不带注册、额度预检带当前邮箱、注册体逐字段（不含 note）、
+影子账号与 PSL 额度透传、`PSL_QUOTA_EXCEEDED` 透传、
+对方失败零落库零扣分、释放同步删除 / 404 / 502 不静默删 / 管理员 force、
+管理代理白名单、七组反向对照、**源码零硬编码长令牌**。
+既有 19 套回归复跑全绿。
+
+**如实说**：站长给的那串令牌**没有写进仓库任何文件**，也不在提交信息里——
+它必须由站长在后台「站点设置 → 合作方深度接入 → ② NOXC_API_TOKEN」
+粘一次并保存（留空 = 不修改已保存值）。理由：写进源码/环境变量/
+Worker Secret 等于把它交给每一个能读仓库或 CI 配置的人，文档也明确
+「token 只能放在 NOXC 服务端，绝不能下发到浏览器或前端代码」。
+因为它在对话里明文出现过，建议联调跑通后在 Zerexa 侧轮换一次，
+两侧同步换新值即可（文档：旧值立即失效）。
