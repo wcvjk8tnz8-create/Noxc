@@ -133,8 +133,8 @@ async function main() {
     'api.get 复用在飞预取，失败时才兜底重发');
   check(/if \(!e \|\| !e\.ok\) return null/.test(read('src/app/lib/prefetch.ts')),
     'takePrefetched 保留在飞条目，不提前丢弃');
-  check(/showcasePts, expiry, quota, stats\] = await Promise\.all\(/.test(indexSrc),
-    '/api/config 冷缓存：11 个独立子项并发发起，不再串行累加 RTT');
+  check(/showcasePts, expiry, quota, stats, partnerRootsVisible, partnerCfg\] = await Promise\.all\(/.test(indexSrc),
+    '/api/config 冷缓存：14 个独立子项并发发起（含合作方可见后缀），不再串行累加 RTT');
   check(/max-age=31536000, immutable/.test(read('public/_headers')),
     '带内容 hash 的静态资源 immutable 长缓存');
 
