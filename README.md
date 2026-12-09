@@ -3284,3 +3284,42 @@ mock 对方 HTTP：默认隐藏六处、两道闸、非 HTTPS 拒绝、联调不
 两条静态「并发子项数」断言都过期了。已把 health-check 与 perf-regression
 同步改成 14 项并复跑全绿；这类断言只锁「一次并发、不串行累加 RTT」的形态，
 子项数量本身不是业务约束。
+
+---
+
+#### Z.33 · 【待办 · 未实现 · 暂不做】注册页让用户选「Spaceship DNS」或「自动托管到 zerexa」
+
+> 站长 2026-12-09 原话：「用户可以在注册页选择使用 spaceship dns 解析
+> 还是自动托管到 zerexa，**不过暂时先不用做，你要记住**」。
+> 本节**只是记录需求**，现状一行功能代码都没改，也不要现在开工。
+
+**聊天上下文**（截图）：user94 问「如果用户注册了 `xxx.noxc.uk`，
+你是否要让他们可以选择使用我自己的自建 NS 以便他们托管他们的域名」→
+我方回「可以，你的 ns 是什么 我忘了」→ user94 给出两台 NS 并说
+「我去开接口」。
+
+- **未来要做的两个选项**（注册页，针对 `xxx.noxc.uk` 这类本站根域名）：
+  1. 使用 **Spaceship DNS 解析**（走本站现有 DNS 写入链路）
+  2. **自动托管到 zerexa**（把子域名 NS 委派到对方自建 NS）
+- **对方 NS（截图原文，照抄不改）**：
+  - `ns1.dns.zereza.net`
+  - `ns2.dns.zerexa.net`
+  - ⚠️ 两行拼写不一致（`zereza` / `zerexa`），站名是 zerexa。
+    **真做之前必须先跟 user94 核对**，不要擅自统一、不要写进任何配置。
+- **前置依赖**：user94 说「我去开接口」——NS 托管 / 委派接口还没给。
+  接口与凭据没到之前不做，也不要预置 NS。
+- **与 Z.32 的关系**：那是 `nic.fj.kg` 代注册 + `fj.kg` / `awa.bz`
+  镜像域名（域名写去哪）；本条是**本站自有域名注册后的解析托管方式**
+  （DNS 由谁管）。两条线独立，别混在一起实现。
+
+**以后真做时可复用的落点**（本轮只读核对，未改动）：
+- `src/app/pages/Register.tsx` 的 `root-picker` 旁加「解析方式」选择器
+- `src/routes/subdomains.ts` 的 `createDomainCore`（注册主流程单一真源）
+- `src/routes/delegation.ts` + `schema.sql` 的 `delegations` 表
+  （`GET /providers`、`POST /:id/delegation`、`POST /:id/delegation/check`）
+- `src/lib/records.ts` 的 `HOSTING_NS_PRESETS`（目前只有 DNSHE 一组）
+- `src/lib/rootStore.ts` 的 `BACKENDS = ['spaceship','cloudflare','anyns','seus']`
+- `src/lib/partnerApi.ts` 里合作方配置与控制台地址（若要显示对方面板入口）
+
+**状态**：⏸ 未实现 / 未排期 / 等对方接口与 NS 拼写核对。
+下次站长说「做那个 NS 选择 / 托管到 zerexa」时再按上面落点开工。
