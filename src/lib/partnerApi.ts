@@ -16,9 +16,11 @@
  *   只留在 Worker 内存里、只回掩码。绝不写进源码 / 环境变量 / Worker Secret /
  *   提交信息 / 日志 / 浏览器。本文件不含任何真实令牌字面量。
  *
- * ★ 两道闸，刻意分开：
- *   · ready  = 开关开 + HTTPS base + 令牌 + 后缀 + **联调测试真的通过**
+ * ★ 两道闸，刻意分开（2026-12-09 站长纠正：联调是本站单方面向对方发请求，
+ *   不是「对方要配置」；对方此刻 503 不该阻断本站的显示开关）：
+ *   · ready  = 开关开 + HTTPS base + 令牌 + 后缀 + NS ≥ 2（**只看本站自己的配置**）
  *   · visible = ready && displayRoots（后台手动「显示可注册」）
+ *   · lastTest* 只是最近一次「单方面探测」的诊断记录，不参与 ready/visible 判定。
  *   接口没做完 / 没配凭据 / 没测通时，fj.kg 与 awa.bz **完全不出现在**
  *   /api/config、注册页后缀菜单、/check、开放 API /roots，直接指定也会被拒。
  *
@@ -138,10 +140,10 @@ function mergeEndpoints(raw: any, def: PartnerEndpoints): PartnerEndpoints {
     const v = String(ep[k] ?? '').trim();
     if (v) out[k] = v.startsWith('/') ? v : '/' + v;
   }
-  /* 旧版预设（roots/check/create）→ 真实契约，避免升级后还在调不存在的路径 */
-  if (!raw || typeof raw !== 'object') return out;
-  if (ep.roots && !ep.quota) out.quota = out.quota;
-  if (ep.create && !ep.register) out.register = String(ep.create).startsWith('/') ? ep.create : '/' + ep.create;
+  /* 旧版前端（强清缓存前的缓存包）会发 roots/check/create 三个字段。
+     ★ 一律忽略，绝不拿它们覆盖真实契约端点 —— 否则 register 会被写成
+       /api/open/v1/domains，联调与注册就打到了不存在的路径。
+     新版前端只发 PARTNER_ENDPOINTS 白名单里的 key。 */
   return out;
 }
 
@@ -192,24 +194,31 @@ export function validatePartnerUrl(url: string): string | null {
   } catch { return '合作方接口地址不合法'; }
 }
 
-/** 接口是否真的做完：凭据齐 + 联调通过。displayRoots 单独由站长点开。 */
+/**
+ * 本站配置是否齐备 —— **只判本站自己能补齐的字段**。
+ * 对方站点此刻是否开放接口（503 NOXC_NOT_CONFIGURED 等）是对方的应答，
+ * 不构成「对方要配置」的前置条件，也不参与 ready 判定。
+ * displayRoots 始终由站长手动打开。lastTest* 仅作诊断展示。
+ */
 export function partnerStatus(cfg: PartnerCfg) {
   const hasBase = !validatePartnerUrl(cfg.baseUrl);
   const ready = cfg.enabled && hasBase && !!cfg.token && cfg.roots.length > 0
-    && cfg.nameservers.length >= 2 && cfg.lastTestOk;
+    && cfg.nameservers.length >= 2;
   return {
     ready,
     visible: ready && cfg.displayRoots,
     hasBase,
     hasToken: !!cfg.token,
-    tested: !!cfg.lastTestOk,
+    tested: !!cfg.lastTestAt,
+    lastTestOk: !!cfg.lastTestOk,
+    lastTestAt: cfg.lastTestAt,
+    lastTestMessage: cfg.lastTestMessage,
     missing: [
       !cfg.enabled && '总开关未开',
       !hasBase && '接口地址未配或不合法',
       !cfg.token && 'NOXC_API_TOKEN 未填',
       !cfg.roots.length && '合作根域名未配',
       cfg.nameservers.length < 2 && 'NS 至少需要 2 台',
-      !cfg.lastTestOk && '联调测试未通过',
     ].filter(Boolean) as string[],
   };
 }
@@ -291,7 +300,7 @@ function qs(params: Record<string, string | undefined>): string {
 /** 错误文案：把对方 code 透给用户，别包装成一句「合作方失败」。 */
 export function partnerErrorMessage(code: string, fallback: string): string {
   const known: Record<string, string> = {
-    NOXC_NOT_CONFIGURED: '对方尚未配置 NOXC_API_TOKEN，接口整体禁用',
+    NOXC_NOT_CONFIGURED: '对方站点当前未启用 NOXC 接口（应答 503 NOXC_NOT_CONFIGURED）；这是对方站点自身状态，本站无需在对方写入任何配置',
     NOXC_UNAUTHORIZED: '令牌缺失或错误（NOXC_UNAUTHORIZED）',
     QUOTA_EXCEEDED: '对方账号普通域名额度已用完（QUOTA_EXCEEDED）',
     PSL_QUOTA_EXCEEDED: '对方账号 PSL 额度已用完（PSL_QUOTA_EXCEEDED）',
@@ -412,8 +421,9 @@ export async function partnerManage(
 }
 
 /**
- * 联调测试：只调只读的额度预检 + 域名列表，**不注册、不建号**。
- * 文档明确 quota 预检不会创建影子账号，用它验证 token 与连通性最安全。
+ * 「发送测试请求」：本站**单方面**向对方发两个只读请求，只记录对方应答。
+ * 不注册、不建号、不要求对方做任何配置、不改显示开关、不作为闸门。
+ * 文档明确 quota 预检不会创建影子账号，用它做探测最安全。
  */
 export async function partnerTest(env: any) {
   const cfg = await loadPartnerConfig(env);
@@ -429,17 +439,22 @@ export async function partnerTest(env: any) {
     `${cfg.endpoints.quota}?${qs({ email: probeEmail, domain: cfg.roots[0] })}`);
   const listCall = await partnerCall(env, cfg,
     `${cfg.endpoints.domains}?${qs({ email: probeEmail })}`);
-  const ok = quotaCall.ok && listCall.ok;
-  const message = ok
-    ? `连通成功：${cfg.baseUrl} · Bearer 有效 · 后缀 ${cfg.roots.join('、')} · 额度预检与域名列表只读通过`
-    : `联调失败：${partnerErrorMessage(quotaCall.code, quotaCall.message) || partnerErrorMessage(listCall.code, listCall.message) || '请检查地址、令牌与端点路径'}`;
+  const probeOk = quotaCall.ok && listCall.ok;
+  const partnerCode = quotaCall.code || listCall.code || '';
+  const message = probeOk
+    ? `本次探测：${cfg.baseUrl} 应答正常 · Bearer 有效 · 后缀 ${cfg.roots.join('、')} · 额度预检与域名列表只读通过`
+    : `本次探测：对方应答 ${quotaCall.status || listCall.status || '无响应'}${partnerCode ? ` [${partnerCode}]` : ''} · ${partnerErrorMessage(partnerCode, quotaCall.message || listCall.message) || '对方接口暂不可用'}。这是对方站点当前的应答，本站无需在对方配置任何东西；显示开关不受影响。`;
   cfg.lastTestAt = now();
-  cfg.lastTestOk = ok;
+  cfg.lastTestOk = probeOk;
   cfg.lastTestMessage = message;
-  if (!ok) cfg.displayRoots = false;
+  /* ★ 不改 cfg.displayRoots：对方此刻 503 不该替站长收掉他手动打开的开关。 */
   await writePartnerConfig(env, cfg);
   return {
-    ok, message,
+    ok: probeOk,
+    probeOk,
+    partnerCode,
+    partnerStatus: quotaCall.status || listCall.status || 0,
+    message,
     quotaType: quotaCall.data?.quota?.type || '',
     willCreateAccount: !!quotaCall.data?.willCreateAccount,
   };

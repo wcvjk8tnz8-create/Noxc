@@ -17,8 +17,9 @@ function settingsFeedback(msg: string, type: 'ok' | 'err' = 'ok') {
 }
 
 /* ── 合作方深度接入（nic.fj.kg / zerexa）· 独立卡片，不塞进大设置 payload ──
-   两道闸：接口没启用 / 凭据没填 / 联调没通过 → 不显示可注册；
-   联调通过后再由站长手动打开「显示可注册」，fj.kg / awa.bz 才出现在注册页。 */
+   显示权只在站长手里：本站自己的配置（开关 / 地址 / 令牌 / 后缀 / NS）齐了，
+   勾「显示可注册」即可开放。「测试请求」只是本站单方面向对方发只读请求、
+   记录对方此刻的应答，**不是对方要配置，也不是开放的前置条件**。 */
 async function mountPartnerCard(): Promise<void> {
   const box = document.getElementById('partnerCard');
   if (!box) return;
@@ -51,10 +52,13 @@ async function mountPartnerCard(): Promise<void> {
     if (tokenHint) tokenHint.textContent = c.tokenMasked
       ? '已保存：' + c.tokenMasked + '（留空 = 不修改）' : '尚未填写（留空 = 不修改）';
     const missing = (st.missing || []).join('、');
+    const probe = st.lastTestMessage
+      ? ` · 最近一次探测：${st.lastTestOk ? '对方应答正常' : '对方暂未就绪'}（${c.lastTestAt ? fmtTime(c.lastTestAt) : ''}）`
+      : '';
     setHint(st.visible
-      ? '已显示可注册：' + (c.roots || []).join('、') + ' 出现在注册页与开放 API /roots'
-      : st.ready ? '接口已就绪，但尚未显示可注册（勾「显示可注册」后保存）'
-        : '尚未显示可注册 · 待完成：' + (missing || '联调测试'), !st.visible);
+      ? '已显示可注册：' + (c.roots || []).join('、') + ' 出现在注册页与开放 API /roots' + probe
+      : st.ready ? '本站配置已齐，但尚未显示可注册（勾「显示可注册」后保存）' + probe
+        : '尚未显示可注册 · 本站还差：' + (missing || '—') + probe, !st.visible);
     const svc = document.getElementById('pSvcBox') as HTMLElement | null;
     if (svc) {
       const a = d.serviceAccount;
@@ -96,7 +100,7 @@ async function mountPartnerCard(): Promise<void> {
         },
         displayRoots: chk('pDisplay'),
       });
-      settingsFeedback('已保存。接口字段变更会清空联调结论，请重新点「联调测试」。');
+      settingsFeedback('已保存。接口字段变更会自动收回显示开关，重新勾选保存即可（不需要对方配置）。');
       paint({ config: r.config, serviceAccount: null });
       await refresh();
     } catch (e: any) { settingsFeedback(e?.message || '保存失败', 'err'); }
@@ -104,11 +108,11 @@ async function mountPartnerCard(): Promise<void> {
 
   const testBtn = document.getElementById('pTest');
   if (testBtn) testBtn.onclick = async () => {
-    setHint('联调测试中…（只查后缀与可用性，不真注册）');
+    setHint('正在单方面向对方发送只读请求…（不注册、不建号、不要求对方配置）');
     try {
       const r = await api.post('/api/admin/partner/test', {});
-      settingsFeedback(r.message || '联调通过');
-    } catch (e: any) { settingsFeedback(e?.message || '联调失败', 'err'); }
+      settingsFeedback(r.message || '已记录对方应答', r.probeOk === false ? 'err' : 'ok');
+    } catch (e: any) { settingsFeedback(e?.message || '请求未能发出', 'err'); }
     await refresh();
   };
 
@@ -1313,8 +1317,12 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
                 DNS 记录 / 转移 / 删除 / 托管区）。令牌只存服务端、只回掩码，<b>绝不下发浏览器</b>。
                 <br><b>默认完全隐藏</b>：凭据没填、联调没通过时 <span class="mono">fj.kg</span> /
                 <span class="mono">awa.bz</span> 不出现在注册页、首页、/check 与开放 API /roots。
-                <b>顺序</b>：① 粘令牌 → ② 点「联调测试」（只读额度预检，不建号不注册）→ ③ 点「显示可注册」。
-                改地址 / 令牌 / 端点 / NS 会清空联调结论并自动收回显示。
+                <b>顺序</b>：① 粘令牌 → ②（可选）点「发送测试请求」看对方当前应答 → ③ 勾「显示可注册」并保存。
+                <br><b>测试请求只是本站单方面发两个只读请求</b>，把对方应答记下来而已：
+                <b>不是对方要配置、不是开放前置条件、不会改显示开关</b>。对方此刻返回
+                <span class="mono">503 NOXC_NOT_CONFIGURED</span> 只代表对方站点尚未启用接口，
+                等对方启用后同一串令牌自然可通；本站不需要在对方写入任何设置。
+                <br>改地址 / 令牌 / 端点 / NS 会清空探测记录并自动收回显示（本站一致性保护）。
               </div>
               <div class="grid2" style="margin-bottom:8px">
                 <div><span class="dim">① 对方接口 Base URL</span><input id="pBase" type="text" autocomplete="off" placeholder="https://nic.fj.kg"></div>
@@ -1341,11 +1349,11 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
                 不包装成「注册失败」。填 Zerexa 两台 NS 即由对方托管 DNS，本站 DNS 写入会被拦下并给出跳转。
               </div>
               <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px"><input id="pEnabled" type="checkbox"> 启用合作方接入</label>
-              <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;margin-left:14px"><input id="pDisplay" type="checkbox"> 显示可注册（需先联调通过）</label>
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;margin-left:14px"><input id="pDisplay" type="checkbox"> 显示可注册（本站配置齐即可，不需要对方应答通过）</label>
               <div class="hint" id="pStatus" style="margin:8px 0">读取中…</div>
               <div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:10px">
                 <button class="btn sm primary" id="pSave" type="button">保存接口配置</button>
-                <button class="btn sm" id="pTest" type="button">联调测试</button>
+                <button class="btn sm" id="pTest" type="button">发送测试请求（只读）</button>
                 <button class="btn sm" id="pVisible" type="button">应用显示开关</button>
                 <button class="btn sm" id="pSvc" type="button">创建 / 查看专用服务账号</button>
               </div>

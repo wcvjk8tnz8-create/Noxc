@@ -11,8 +11,10 @@
  *
  * 真跑 Hono + node:sqlite + mock 对方 HTTP，锁住：
  *   A. 默认隐藏、真实端点 / NS / 协议
- *   B. 两道闸：没测通不能显示、改字段清空联调并收回
- *   C. 联调只读，Bearer 验证，不注册不建号
+ *   B. 显示只判本站配置 + 站长手动开关；改接口字段收回显示
+ *   C. 「发送测试请求」是本站单方面探测：只读、Bearer、不注册不建号
+ *   I. 站长纠正（2026-12-09）：对方 503 不是「对方要配置」，
+ *      不构成开放前置条件，不收回显示开关；旧前端缓存字段不污染端点
  *   D. /check 带当前用户邮箱做额度预检（真实契约没有查名接口）
  *   E. 注册请求体逐字段、影子账号 / 额度 / alreadyRegistered 透传、
  *      错误码透传、对方失败零落库零扣分
@@ -51,6 +53,7 @@ const FAKE_TOKEN = 'tk_regression_only_' + '0'.repeat(40);
 const mock = {
   createOk: true,
   canRegister: true,
+  notConfigured: false,
   deleteOk: true,
   deleteGone: false,
   calls: [] as { method: string; path: string; auth: string; body: any }[],
@@ -70,6 +73,14 @@ const realFetch = globalThis.fetch;
   if (auth !== `Bearer ${FAKE_TOKEN}`) {
     return new Response(JSON.stringify({ success: false, code: 'NOXC_UNAUTHORIZED', error: 'token 缺失或错误' }),
       { status: 401, headers: { 'Content-Type': 'application/json' } });
+  }
+
+  /* 对方 Worker 没设 NOXC_API_TOKEN 时，文档规定全部 /api/noxc/* 返回 503。
+     用它验证「单方面探测如实记录应答、不阻断本站显示」。 */
+  if (mock.notConfigured && u.pathname.startsWith('/api/noxc/')) {
+    return new Response(JSON.stringify({
+      success: false, code: 'NOXC_NOT_CONFIGURED', error: 'NOXC API is not configured',
+    }), { status: 503, headers: { 'Content-Type': 'application/json' } });
   }
 
   if (u.pathname === '/api/noxc/quota' && method === 'GET') {
@@ -234,14 +245,14 @@ async function run() {
   asUser(2);
   check((await get('/api/admin/partner')).status === 403, 'B1 · 普通用户读后台配置 → 403');
   asUser(1);
-  r = await j(await saveCfg({ displayRoots: true }));
+  r = await j(await saveCfg({ enabled: false, displayRoots: true }));
   check(r.success === false && r.partnerNotReady === true
-    && (r.missing || []).some((x: string) => /联调/.test(x)),
-    'B2 · 没联调就想开显示 → 409 且列出还差什么');
+    && (r.missing || []).some((x: string) => /总开关/.test(x)),
+    'B2 · 本站配置缺项（总开关关）就想开显示 → 409 且列出还差什么');
   const cfg1 = await loadPartnerConfig(env);
-  check(cfg1.enabled === true && cfg1.displayRoots === false && cfg1.lastTestOk === false
+  check(cfg1.enabled === false && cfg1.displayRoots === false
     && cfg1.token === FAKE_TOKEN,
-    'B3 · 被拒后凭据已落库（不用重填）、显示仍关、联调没被伪造');
+    'B3 · 被拒后凭据已落库（不用重填）、显示仍关');
   r = await j(await get('/api/admin/partner'));
   check(r.config.token === '' && /••••/.test(r.config.tokenMasked)
     && !JSON.stringify(r).includes(FAKE_TOKEN),
@@ -253,11 +264,12 @@ async function run() {
 
   /* ── C. 联调：只读，Bearer 验证 ────────────────────────────────── */
   r = await j(await saveCfg());
-  check(r.success === true && r.config.status.ready === false, 'C1 · 保存凭据后仍未 ready');
+  check(r.success === true && r.status.ready === true,
+    'C1 · 本站凭据齐即 ready=true（不要求对方应答通过）');
   r = await j(await post('/api/admin/partner/test', {}));
-  check(r.success === true && /连通成功/.test(r.message)
+  check(r.success === true && r.probeOk === true && /应答正常/.test(r.message)
     && r.willCreateAccount === true,
-    'C2 · 联调通过，回显「预检将创建影子账号」（对方文档口径）');
+    'C2 · 单方面探测：对方应答正常，回显「预检将创建影子账号」');
   const testCalls = mock.calls.slice(-2);
   check(testCalls.every((x) => x.method === 'GET'
     && (x.path === '/api/noxc/quota' || x.path === '/api/noxc/domains')
@@ -414,11 +426,13 @@ async function run() {
   r = await j(await get('/api/subdomains/check?label=x&root=awa.bz'));
   check(r.available === false && r.partnerHidden === true, 'G5 · 收回后 /check 又变「尚未开放」');
   asUser(1);
+  r = await j(await post('/api/admin/partner/visibility', { visible: true }));
+  check(r.success === true, 'G5b · 为验证「改字段自动收回」，先把显示重新打开');
   r = await j(await saveCfg({ endpoints: { register: '/api/noxc/register/v2' } }));
   const cfg3 = await loadPartnerConfig(env);
   check(r.success === true && cfg3.lastTestOk === false && cfg3.displayRoots === false
     && (await partnerVisibleRoots(env)).length === 0,
-    'G6 · 改端点 → 联调作废 + 显示自动收回');
+    'G6 · 改端点 → 探测记录作废 + 显示自动收回（本站一致性保护）');
   check(cfg3.endpoints.quota === '/api/noxc/quota' && cfg3.endpoints.dnsRecords === '/api/noxc/dns/records',
     'G7 · 只覆盖显式传的端点，其余 12 个仍按文档内置（不被清空）');
 
@@ -437,6 +451,49 @@ async function run() {
   r = await j(await post('/api/partner/v1/domains', { label: 'from-zerexa', root: 'noxc.uk' }, bearer(svc.apiKey)));
   check(r.success === true && r.fqdn === 'from-zerexa.noxc.uk',
     'G13 · 对方服务器能在 Noxc 侧注册域名');
+
+  /* ── I. 站长纠正：联调是单方面发请求，不是「对方要配置」 ─────────
+     对方 503 NOXC_NOT_CONFIGURED 只是对方站点此刻的应答：
+     本站照实记录、不弹「操作失败」、不收回显示开关、不阻断注册入口。 */
+  asUser(1);
+  r = await j(await post('/api/admin/partner/visibility', { visible: true }));
+  check(r.success === true && (await partnerVisibleRoots(env)).length === 2,
+    'I1 · 本站配置齐即可打开显示，无需先等对方应答通过');
+  mock.notConfigured = true;
+  r = await j(await post('/api/admin/partner/test', {}));
+  check(r.success === true && r.probeOk === false
+    && r.partnerCode === 'NOXC_NOT_CONFIGURED'
+    && /对方站点自身状态/.test(r.message)
+    && !/对方尚未配置|需重新联调|对方要配置/.test(r.message),
+    'I2 · 对方 503 → 200 如实记录应答，文案不再说「对方要配置」');
+  const cfgI = await loadPartnerConfig(env);
+  check(cfgI.displayRoots === true && cfgI.lastTestOk === false
+    && (await partnerVisibleRoots(env)).length === 2,
+    'I3 · 对方 503 不收回显示开关、两后缀仍可注册（不是开放前置条件）');
+  mock.notConfigured = false;
+  /* 旧前端缓存包（强清缓存前的界面）会发 roots/check/create：
+     必须忽略，不能把 register 写成 /api/open/v1/domains。 */
+  r = await j(await post('/api/admin/partner/config', {
+    enabled: true, baseUrl: 'https://nic.fj.kg', roots: 'fj.kg, awa.bz',
+    protocol: 'noxc-open-v1', displayRoots: false,
+    endpoints: {
+      roots: '/api/open/v1/roots', check: '/api/open/v1/check', create: '/api/open/v1/domains',
+    },
+  }));
+  const cfgOld = await loadPartnerConfig(env);
+  check(r.success === true
+    && cfgOld.endpoints.quota === '/api/noxc/quota'
+    && cfgOld.endpoints.domains === '/api/noxc/domains'
+    && cfgOld.endpoints.dnsRecords === '/api/noxc/dns/records'
+    && cfgOld.endpoints.register !== '/api/open/v1/domains'
+    && !Object.values(cfgOld.endpoints).some((v) => String(v).includes('/api/open/')),
+    'I4 · 旧界面发来的 roots/check/create 一律忽略，13 个端点无一被写成开放 API 路径');
+  const libEarly = read('src/lib/partnerApi.ts');
+  const brokenReady = libEarly.replace('    && cfg.nameservers.length >= 2;',
+    '    && cfg.nameservers.length >= 2 && cfg.lastTestOk;');
+  check(/&& cfg\.lastTestOk;/.test(brokenReady)
+    && !/const ready = [^;]+lastTestOk/.test(libEarly),
+    'I5 · 反向对照：把 lastTestOk 加回 ready，I1/I3 会真的失败');
 
   /* ── H. 静态防回流 + 零硬编码令牌 + 反向对照 ───────────────────── */
   const idx = read('src/index.ts');
@@ -466,9 +523,11 @@ async function run() {
     && (lib.match(/\/api\/noxc\//g) || []).length >= 13
     && /zerexa-noxc-v1/.test(lib),
     'H3 · 13 个真实端点与协议写在数据层单一真源');
-  check(/ready = cfg\.enabled[\s\S]{0,240}lastTestOk/.test(lib)
+  const readyStmt = lib.match(/const ready = [^;]+;/)?.[0] || '';
+  check(/cfg\.nameservers\.length >= 2/.test(readyStmt)
+    && !/lastTestOk/.test(readyStmt)
     && /visible:\s*ready && cfg\.displayRoots/.test(lib),
-    'H4 · 两道闸仍在：测通 + 手动显示');
+    'H4 · ready 只判本站配置 + 手动显示，不含对方应答结果');
   check(/partnerQuotaCheck/.test(sub) && /partnerCreate\(c\.env, \{/.test(sub)
     && /markPartnerDomain[\s\S]{0,160}u\.email/.test(sub)
     && /partnerDeleteDomain\(c\.env, pInfo\.ownerEmail/.test(sub),
