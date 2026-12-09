@@ -8,6 +8,11 @@ import { UNLIMITED_POINTS, ensurePoints, addPoints, domainCost } from '../lib/po
 import { pointRules } from './points.js';
 import { expiryRules, computeExpiry, expiryState, renewExpiry, migrateLegacyPerpetual, ensureExpiryColumns } from '../lib/expiry.js';
 import { defaultRoot, isAllowedRoot, listRoots } from '../lib/roots.js';
+/* 合作方深度接入：隐藏闸 / 对方可用性 / 代注册 / 本地镜像 */
+import {
+  partnerVisibleRoots, isConfiguredPartnerRoot, partnerCheck, partnerCreate,
+  markPartnerDomain, ensurePartnerTables,
+} from '../lib/partnerApi.js';
 import { rootRegLimitOf, userRootRegCount, bumpRootRegCount } from '../lib/rootLimits.js';
 import { applyGate, isRootApplyPaused, rootApplyMessage } from '../lib/applyGate.js';
 import { aiReviewDetailed } from '../lib/aiReview.js';
@@ -101,6 +106,19 @@ export async function lookupLabel(c, rawLabel, rootOverride) {
 // 可用性检查 · 单一真源：网页 /check 与开放 API /v1/check 共用同一份判定，
 // 避免「第三方站点查询说可注册、真下单却被拒」。
 export async function checkLabelFor(c, u, rawLabel, rawRoot, rawDc) {
+  /* ★ 合作方后缀：接口没做完 / 没测通时完全不可注册，也不出现在后缀菜单。
+     可见之后还要实时问对方一次可用性 —— 本地只存镜像，对方已注册的名字
+     本地表里根本没有，不能只看 lookupLabel 就说「可注册」。 */
+  const qRoot0 = String(rawRoot || '').trim().toLowerCase().replace(/\.+$/, '');
+  const visiblePartner = (await partnerVisibleRoots(c.env)).includes(qRoot0);
+  const hiddenPartner = !visiblePartner && !!qRoot0 && await isConfiguredPartnerRoot(c.env, qRoot0);
+  let partnerAvail = true;
+  let partnerMsg = '';
+  if (visiblePartner) {
+    const pr = await partnerCheck(c.env, String(rawLabel || '').toLowerCase(), qRoot0);
+    partnerAvail = pr.available;
+    partnerMsg = pr.message;
+  }
   const r = await lookupLabel(c, rawLabel, rawRoot);
   const isAdmin = !!(u && u.role === 'admin');
   const rules = await pointRules(c.env);
@@ -143,12 +161,15 @@ export async function checkLabelFor(c, u, rawLabel, rawRoot, rawDc) {
     ? await nlOfferOf(c.env, label, !!r.isReserved, !!r.available, offerRoot)
     : null;
   return {
-    available: r.available,
-    applyPaused: (gate.paused || rootPaused) && !isAdmin,
+    available: hiddenPartner ? false : (r.available && partnerAvail),
+    applyPaused: (gate.paused || rootPaused || hiddenPartner) && !isAdmin,
     applyPausedMessage: rootPaused ? rootApplyMessage(qRoot, gate.message) : gate.message,
     rootApplyPaused: rootPaused,
     root: qRoot,
-    message: r.message,
+    message: hiddenPartner ? `根域名 ${qRoot} 尚未开放注册（合作方接口联调中）`
+      : !partnerAvail ? `合作方：${partnerMsg || '该名称不可注册'}` : r.message,
+    partnerHidden: !!hiddenPartner,
+    partnerManaged: visiblePartner,
     fqdn: r.fqdn,
     status: r.status,
     cost: isAdmin ? 0 : cost,
@@ -172,7 +193,7 @@ export async function checkLabelFor(c, u, rawLabel, rawRoot, rawDc) {
        页面显示多少就扣多少。管理员不弹兑换。 */
     nlReserve: nlOffer,
     // 专售标记：前端只给 NL 兑换按钮，不显示「提交注册」
-    nlOnly: !!(nlOffer && nlOffer.enabled && nlOffer.exclusive),
+    nlOnly: !hiddenPartner && !!(nlOffer && nlOffer.enabled && nlOffer.exclusive),
   };
 }
 
@@ -188,8 +209,12 @@ export const QUOTA_STATUSES = "('pending','approved','suspended')";
 // 我的子域名列表（同时兼容 /api/subdomains 与 /api/subdomains/）
 export async function listMineData(c) {
   const u = c.get('user');
+  await ensurePartnerTables(c.env);
   const { results } = await c.env.DB.prepare(
-    `SELECT s.*, (SELECT COUNT(*) FROM dns_records r WHERE r.subdomain_id = s.id) AS record_count
+    `SELECT s.*, (SELECT COUNT(*) FROM dns_records r WHERE r.subdomain_id = s.id) AS record_count,
+            (SELECT p.partner_fqdn FROM partner_domains p WHERE p.subdomain_id = s.id) AS partner_fqdn,
+            (SELECT p.console_url FROM partner_domains p WHERE p.subdomain_id = s.id) AS partner_console_url,
+            (SELECT p.partner_name FROM partner_domains p WHERE p.subdomain_id = s.id) AS partner_name
      FROM subdomains s WHERE s.user_id = ?
      ORDER BY (s.status = 'rejected'), s.created_at DESC`
   )
@@ -212,6 +237,7 @@ export async function listMineData(c) {
   return {
     items: results.map((s) => ({
       ...s,
+      partnerManaged: !!s.partner_fqdn,
       /* 暂停解析只是展示状态，status 仍是 approved：统计/续期/配额不受影响 */
       ...dnsPauseFields(s.root_domain || s.fqdn, pauseCfg),
       countsTowardQuota: s.status !== 'rejected',
@@ -270,7 +296,12 @@ export const createDomainCore = async (c, u, body, opts: any = {}) => {
   // 与 /check、/api/whois 使用同一套判定，避免「显示可注册、提交却说已注册」
   // 根域名：body.root 指定或取默认；非法则报错（提前声明，下面多处复用）
   const reqRoot = String(rootReq || defaultRoot(c.env)).toLowerCase().replace(/\.+$/, '');
-  if (rootReq && !isAllowedRoot(c.env, reqRoot))
+  const visiblePartner = (await partnerVisibleRoots(c.env)).includes(reqRoot);
+  const hiddenPartner = !visiblePartner && await isConfiguredPartnerRoot(c.env, reqRoot);
+  if (hiddenPartner)
+    return fail(c, `根域名 ${reqRoot} 尚未开放注册（合作方接口联调中）`, 403,
+      { partnerHidden: true, root: reqRoot });
+  if (rootReq && !isAllowedRoot(c.env, reqRoot) && !visiblePartner)
     return fail(c, `根域名 ${reqRoot} 未配置，可选：${listRoots(c.env).map((r) => r.domain).join('、')}`);
 
   /* 按后缀单独暂停新申请：只拦「新建」这一个动作，已注册域名的
@@ -456,6 +487,19 @@ export const createDomainCore = async (c, u, body, opts: any = {}) => {
     }
   }
 
+  /* ★ 合作后缀：先在对方站点真正创建，成功后才写本地镜像。
+     AI 已判定驳回就不再打扰对方；任何失败都不写库、不扣分，券原额回滚。 */
+  let partnerResp: any = null;
+  if (visiblePartner && !aiRejected) {
+    partnerResp = await partnerCreate(c.env, v.label, reqRoot, String(note || ''));
+    if (!partnerResp.ok) {
+      if (useDiscount) await rollbackDiscountCode(c.env.DB, dc.row, u.id);
+      return fail(c,
+        `合作方注册失败：${partnerResp.message || '请稍后重试'}${partnerResp.taken ? '（该名称可能已被占用）' : ''}`,
+        502, { partnerFailed: true, partnerTaken: !!partnerResp.taken });
+    }
+  }
+
   let res;
   try {
     res = await c.env.DB.prepare(
@@ -479,6 +523,15 @@ export const createDomainCore = async (c, u, body, opts: any = {}) => {
     throw e;
   }
 
+  /* 本地这条只是「镜像」：域名本体在合作方，DNS 记录也归对方管理。
+     标记失败不影响已开通的域名（下次进列表会再查一次，按未标记展示）。 */
+  if (visiblePartner && partnerResp?.ok) {
+    try {
+      await markPartnerDomain(c.env, Number(res.meta?.last_row_id), reqRoot,
+        partnerResp.fqdn || fqdn, String(partnerResp.partnerId || ''));
+    } catch { /* 镜像标记失败不回滚已成功的注册 */ }
+  }
+
   /* 累计该用户在该后缀的申请次数。AI 驳回视为未受理，不计数；
      管理员自建不计（也不受限）。计数失败不阻断已经写入的域名。 */
   if (!isAdmin && !aiRejected) {
@@ -500,7 +553,10 @@ export const createDomainCore = async (c, u, body, opts: any = {}) => {
   }
 
   const detail = [status, `来源 ${approvalSource}`,
-    opts.source === 'api' ? `API key ${String(opts.keyPrefix || '').slice(0, 24)} 代注册` : '网页注册'];
+    opts.source === 'api' ? `API key ${String(opts.keyPrefix || '').slice(0, 24)} 代注册`
+      : opts.source === 'partner-api' ? `合作方专用接口 ${String(opts.keyPrefix || '').slice(0, 24)} 代注册`
+        : '网页注册'];
+  if (visiblePartner) detail.push(`合作方 ${partnerResp?.partnerName || 'nic.fj.kg'} 接口代注册 · 本地仅镜像`);
   if (isAdmin) detail.push('管理员自建，免审核（AI 未调用）');
   else if (ai) detail.push(`AI 自动审核：${aiApproved ? '通过' : '驳回'} · 模型 ${ai.model || '自动探测'} · 耗时 ${aiElapsedMs}ms · ${ai.reason}`);
   else if (noApprovalRequired) detail.push(`全局免审核直接开通，AI 未参与（${aiDiag?.skipText || '未触发'}）`);
@@ -552,6 +608,8 @@ export const createDomainCore = async (c, u, body, opts: any = {}) => {
     pool,
     poolLabel: POOL_LABEL[pool],
     points: pointsAfter,
+    partnerManaged: visiblePartner,
+    partnerConsoleUrl: visiblePartner ? String(partnerResp?.consoleUrl || '') : '',
   });
 };
 

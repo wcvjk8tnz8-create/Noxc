@@ -22,6 +22,7 @@ import {
   API_KEY_SCOPES,
 } from '../lib/apiKeys.js';
 import { defaultRoot, listRoots } from '../lib/roots.js';
+import { partnerVisibleRoots } from '../lib/partnerApi.js';
 import { createDomainCore, checkLabelFor } from './subdomains.js';
 
 /* ───────────────── A. 所有登录用户自己的 API 控制台 ───────────────── */
@@ -128,8 +129,11 @@ openApiRoutes.get('/me', async (c) => {
 });
 
 openApiRoutes.get('/roots', async (c) => {
+  /* 合作后缀只有在「接口测通 + 站长打开显示」后才对外可见；
+     隐藏时开放 API 也不能把它们列出去，避免绕过前端菜单直接注册。 */
   const roots = listRoots(c.env).map((r) => r.domain);
-  return ok(c, { default: defaultRoot(c.env), roots });
+  const partner = await partnerVisibleRoots(c.env);
+  return ok(c, { default: defaultRoot(c.env), roots: [...roots, ...partner.filter((d) => !roots.includes(d))] });
 });
 
 openApiRoutes.get('/check', async (c) => {

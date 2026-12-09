@@ -3219,3 +3219,62 @@ Cloudflare D1 的 `subdomains` 表**，`user_id` 就是 **key 绑定的那个账
 **如实说**：无限配额只解除「数量上限」，不送积分 —— 注册仍按每个域名的
 价格扣该账号积分，积分不足照样回 402；也不放开 DNS / 转移 / 后台权限。
 站长也可以不批，直接在用户列表里手动把配额改成 -1，两条路殊途同归。
+
+#### Z.32 · 合作方深度接入 nic.fj.kg（zerexa）· fj.kg / awa.bz 先隐藏
+
+站长：「接入 nic.fj.kg 的 api 接口…应该是 fj.kg 和 awa.bz 这两个根域名可以在
+noxc 注册，**不过等做完接口那些你再显示可注册**」。聊天截图里对方提议「各开一个
+无限额的账户，互相通过 api 请求」或「深度接入，单独开接口」，站长选的是后者。
+
+**① 两道闸，默认完全隐藏**
+配置存 settings 的单个 JSON key，默认 `enabled=false / displayRoots=false`，
+预置后缀 `fj.kg, awa.bz`、Base `https://nic.fj.kg`，无令牌。
+
+- `ready` = 总开关 + HTTPS 地址 + 令牌 + 后缀 + **联调测试真的通过**
+- `visible` = `ready && displayRoots`（站长手动点开）
+- 隐藏时：`/api/config` 的 `rootDomains` 不拼这两个后缀、注册页菜单不出现、
+  `/check` 与开放 API `/check` 回「尚未开放注册」、`POST /api/subdomains` 403、
+  开放 API `/roots` 不列出；**一次都不会请求对方接口**
+- 没测通就开显示 → 409 并列出还差什么；改地址 / 令牌 / 协议 / 端点 / 后缀
+  会清空联调结论并**自动收回显示**，不许挂着旧结论继续可注册
+- 联调测试只调「列后缀 + 随机名称查可用性」，**不真注册**
+
+**② Noxc → nic.fj.kg（代注册 + 本地镜像）**
+可见后 `/check` 会实时问对方一次可用性（本地只存镜像，对方已注册的名字本地表
+根本没有，不能只看 `lookupLabel`）。提交注册时**先在对方站点真正创建成功**，
+才写本地 `subdomains` 一条镜像：
+
+- 归属当前 Noxc 账号；配额、积分池、DC 码、AI 审核、有效期、审计与网页注册
+  逐字共用 `createDomainCore`，不另开旁路
+- `partner_domains` 运行时表记对方侧 id / fqdn / 合作方名 / 控制台地址
+- **对方接口失败 → 零落库、零扣分、券原额回滚**，回 502 + `partnerFailed`
+- AI 已判驳回就不再打扰对方；同名重复注册被本地占用拦下，不再调对方
+- 审计写明「合作方接口代注册 · 本地仅镜像」
+- 「我的域名」带镜像标记与「合作方控制台」外链；**六个 DNS 写端点全部拦下**
+  并给出对方地址，不误写本站 Cloudflare Zone
+- 公开配置只给 `partnerRoots / partnerConsoleUrl / partnerName`，令牌绝不下发；
+  后台 GET 只回掩码，留空 = 不修改
+
+**③ zerexa → Noxc（单独开接口）**
+`POST /api/admin/partner/service-account` 一键建/复用一个无限配额专用服务账号
+（`partner-zerexa@service.noxc.local`，quota -1，独立可复制 API key，幂等），
+单独开一组 `/api/partner/v1/*`：`status / roots / check / domains(GET,POST)`，
+Bearer 只认这个服务账号的 key，普通用户 key 403、`nk_` 缺失 401。
+对方服务器能直接在 Noxc 侧注册，域名归属服务账号。合作后缀不让这组接口反向
+再调一次对方 API（防绕圈）。
+
+**④ 分层**：`src/routes/partner.ts` 用具名导入挂 index.ts，不进 App 契约扫描
+（同 Z.29 / Z.31）；`partner_domains` 运行时建表、配置走 settings JSON，
+**不改 schema.sql**，D1 初始化继续 skipped。
+
+**验证**：`scripts/partner-api-regression.ts` 57 项，真跑 Hono + node:sqlite +
+mock 对方 HTTP：默认隐藏六处、两道闸、非 HTTPS 拒绝、联调不真注册、令牌零泄漏、
+**可见后 /check 实时查对方**、对方失败零落库零扣分、DNS 写入拦截、
+收回显示与端点变更自动收回、专用接口鉴权与归属、四组反向对照。
+既有 18 套回归复跑全绿。中英文档补「合作方接入」小节。
+
+**如实说**：对方还没给 API 文档与正式令牌，适配器按「Noxc 开放 API v1」预设
+（`/api/open/v1/roots|check|domains`）做，另留「通用 JSON」预设与三个可改端点
+路径。站长拿到对方实际契约后在后台填地址 / 令牌 / 端点 → 点「联调测试」→
+点「显示可注册」，**在那之前 fj.kg / awa.bz 对所有人完全不可见**。
+另外「积分照扣」不变：合作接入只决定域名写去哪，不送积分、不绕过配额与审核。

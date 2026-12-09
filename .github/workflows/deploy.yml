@@ -279,6 +279,9 @@ jobs:
       # 无限配额申请：用户提交 → 后台审核 → 批准后 API 注册不再受配额限制
       - name: 无限配额申请回归
         run: npx tsx scripts/quota-request-regression.ts
+      # 合作方深度接入：默认隐藏、联调通过才显示、代注册与本地镜像
+      - name: 合作方接入与镜像域名回归
+        run: npx tsx scripts/partner-api-regression.ts
       - name: 切回 Node 20（构建与部署沿用既有版本）
         uses: actions/setup-node@v4
         with:

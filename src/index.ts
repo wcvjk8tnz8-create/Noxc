@@ -56,6 +56,8 @@ import appAuthRoutes, { authorizePage } from './routes/appAuth.js';
 import { energyRoutes, energyAdminRoutes } from './routes/energy.js';
 import { userKeyRoutes, openApiRoutes } from './routes/apiKeys.js';
 import { userQuotaRequestRoutes, adminQuotaRequestRoutes } from './routes/quotaRequests.js';
+import { partnerAdminRoutes, partnerServiceRoutes } from './routes/partner.js';
+import { partnerVisibleRoots, loadPartnerConfig } from './lib/partnerApi.js';
 
 const app = new Hono();
 
@@ -246,7 +248,7 @@ async function buildConfigData(c: any) {
      /api/config 的耗时从「若干次往返相加」压到「最慢的那一次」。
      各函数内部仍走 settingsCache，命中缓存时 0 次 D1，并发不会放大读取量。 */
   const [effectiveRoots, ai, emailRule, reserved, reservedNl, captcha, nodeloc, github,
-    showcasePts, expiry, quota, stats] = await Promise.all([
+    showcasePts, expiry, quota, stats, partnerRootsVisible, partnerCfg] = await Promise.all([
     effectiveRootList(c.env).then((r) => r.map((x) => x.domain)),
     loadAiConfig(c.env).catch(() => null),
     emailRuleOf(c.env),
@@ -262,13 +264,23 @@ async function buildConfigData(c: any) {
     expiryRules(c.env),
     defaultQuotaOf(c.env),
     publicStats(c.env),
+    partnerVisibleRoots(c.env).catch(() => []),
+    loadPartnerConfig(c.env).catch(() => null),
   ]);
+
+  /* 合作方后缀：只有联调通过 + 站长打开显示才拼进 rootDomains。
+     hidden 时注册页、首页、/check、开放 API /roots 全部看不到。 */
+  const rootDomains = [...effectiveRoots, ...partnerRootsVisible.filter((d) => !effectiveRoots.includes(d))];
 
   return {
     signupEmailRule: emailRule,
     signupEmailHint: emailRuleHint(emailRule),
-    rootDomain: effectiveRoots[0] || c.env.ROOT_DOMAIN,
-    rootDomains: effectiveRoots,
+    rootDomain: rootDomains[0] || c.env.ROOT_DOMAIN,
+    rootDomains,
+    /* 公开可读的合作后缀信息与控制台地址（绝不含令牌 / 端点细节） */
+    partnerRoots: partnerRootsVisible,
+    partnerConsoleUrl: partnerCfg ? partnerCfg.consoleUrl : '',
+    partnerName: partnerCfg ? partnerCfg.partnerName : '',
     // 系统保留名称：公开名单，注册页 / WHOIS 可即时提示；管理员仍可自建
     reservedLabels: reserved,
     // 保留域名 NL 兑换：只下发价格表与开关，不下发任何支付凭据
@@ -462,6 +474,8 @@ app.route('/api/admin/energy', energyAdminRoutes);
 app.route('/api/energy', energyRoutes);
 /* 无限配额申请（后台审核）：具名导入，不进 App 契约扫描 */
 app.route('/api/admin', adminQuotaRequestRoutes);
+/* 合作方深度接入后台：配置 / 联调 / 显示开关 / 专用服务账号 */
+app.route('/api/admin', partnerAdminRoutes);
 app.route('/api/admin', adminRoutes);
 /* 数据备份：子域名 / 用户 CSV + 站点设置 JSON，可重新汇入（仅管理员） */
 app.route('/api/admin/backup', backupRoutes);
@@ -478,6 +492,9 @@ app.route('/api/abuse', abuseRoutes);
    必须挂在 /api/* 兜底之前；它自己用 verifyApiKey 鉴权，不套 requireAuth。
    注册域名复用 createDomainCore，与网页注册同一套配额 / 积分 / 审核判定。 */
 app.route('/api/open/v1', openApiRoutes);
+/* 单独开给合作方 zerexa 的一组接口：Bearer 专用服务账号 key，
+   挂在 /api/* 兜底之前；普通用户 key 一律 403。 */
+app.route('/api/partner/v1', partnerServiceRoutes);
 
 /* 无限配额申请：需网页登录态，用户查看概况 / 提交申请 / 看结果 */
 app.use('/api/quota-request', requireAuth);

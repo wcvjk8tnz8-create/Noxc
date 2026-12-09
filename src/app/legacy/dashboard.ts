@@ -238,7 +238,7 @@ export async function mountDashboard(_root: HTMLElement | null): Promise<void> {
       const canRenew = s.status === 'approved' && ex.canRenew;
       return `
       <tr class="${rejected ? 'rejected' : ''}">
-        <td><span class="fqdn"${rejected ? ' style="opacity:.75;text-decoration:line-through"' : ''}>${esc(s.fqdn)}</span>${note}</td>
+        <td><span class="fqdn"${rejected ? ' style="opacity:.75;text-decoration:line-through"' : ''}>${esc(s.fqdn)}</span>${s.partnerManaged ? '<div class="hint">合作方镜像 · DNS 在对方控制台管理</div>' : ''}${note}</td>
         <td>${statusBadge(s.status, s)}${rejected ? '<div class="hint">不占配额</div>' : ''}</td>
         <td class="nowrap" style="color:var(--muted)">.${esc(
           s.root_domain || String(s.fqdn || '').replace(/^[^.]+\./, '') || rootDomain
@@ -248,7 +248,9 @@ export async function mountDashboard(_root: HTMLElement | null): Promise<void> {
         <td class="nowrap">${expiryHtml}</td>
         <td class="right nowrap">
           ${canRenew ? `<button class="btn sm primary" data-renew="${s.id}">续期</button>` : ''}
-          ${rejected ? '' : `<button class="btn sm" onclick="location.href='/domain?id=${s.id}'">DNS 记录</button>`}
+          ${rejected ? '' : (s.partnerManaged
+            ? `<a class="btn sm" href="${esc(s.partner_console_url || '/')}" target="_blank" rel="noopener">合作方控制台</a>`
+            : `<button class="btn sm" onclick="location.href='/domain?id=${s.id}'">DNS 记录</button>`)}
           <button class="btn sm ${rejected ? '' : 'danger'}" data-del="${s.id}">${rejected ? '移除' : '释放'}</button>
         </td>
       </tr>`;

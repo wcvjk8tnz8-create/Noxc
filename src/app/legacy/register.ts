@@ -16,6 +16,7 @@ import {
 export async function mountRegister(_root: HTMLElement | null): Promise<void> {
   
   var ROOTS = [];
+  var PARTNER_ROOTS = [];
   var AI_ROOTS = [];
   var DNS_UNLIMITED = [];
   var ROOT_COSTS = {};
@@ -264,6 +265,7 @@ export async function mountRegister(_root: HTMLElement | null): Promise<void> {
       list = rootsForPicker(list);
       ROOTS = list;
       AI_ROOTS = Array.isArray(cfg.aiReviewRoots) ? cfg.aiReviewRoots : [];
+      PARTNER_ROOTS = Array.isArray(cfg.partnerRoots) ? cfg.partnerRoots : [];
       DNS_UNLIMITED = Array.isArray(cfg.dnsUnlimitedRoots) ? cfg.dnsUnlimitedRoots : [];
       ROOT_COSTS = (cfg.rootPointCosts && typeof cfg.rootPointCosts === 'object') ? cfg.rootPointCosts : {};
       if (cfg.pointRules) POINT_RULES = Object.assign({}, POINT_RULES, cfg.pointRules);
@@ -337,7 +339,8 @@ export async function mountRegister(_root: HTMLElement | null): Promise<void> {
           + ' data-root="' + esc(d) + '" data-paused="' + (paused ? '1' : '0') + '"'
           + (paused ? ' disabled aria-disabled="true" title="该后缀已暂停新申请"' : '')
           + ' aria-selected="' + (d === first ? 'true' : 'false') + '">'
-          + '<span class="root-opt-name">.' + esc(d.toUpperCase()) + '</span>'
+          + '<span class="root-opt-name">.' + esc(d.toUpperCase())
+          + (PARTNER_ROOTS.indexOf(d) >= 0 ? '<span class="badge inf" style="margin-left:6px;font-size:10px">合作方</span>' : '') + '</span>'
           + (paused
               ? '<span class="root-opt-free" data-en="PAUSED" style="opacity:.75">暂停</span>'
               : '<span class="root-opt-free">' + esc(costLabel(d)) + '</span>')

@@ -15,6 +15,7 @@ import { ok, fail, now, audit } from '../lib/util.js';
 import { buildRecord, resolveHost, RECORD_TYPES, VERIFY_PRESETS, formatDisplay } from '../lib/records.js';
 import { cfCreate, cfUpdate, cfDelete, cfSoa, cfErrorMessage } from '../lib/cf.js';
 import { loadSubdomain } from './subdomains.js';
+import { partnerDnsBlock } from '../lib/partnerApi.js';
 
 const app = new Hono();
 const MAX_RECORDS_PER_SUBDOMAIN = 50;
@@ -92,6 +93,8 @@ app.post('/subdomains/:id/records', async (c) => {
   const id = Number(c.req.param('id'));
   const { row: sub, error } = await loadSubdomain(c, id);
   if (error) return fail(c, error, 404);
+  const pBlock = await partnerDnsBlock(c.env, id);
+  if (pBlock) return fail(c, pBlock, 409, { partnerManaged: true });
   const block = requireActive(sub);
   if (block) return fail(c, block, 403);
   const pauseBlock = await dnsWriteBlock(c, sub);
@@ -181,6 +184,8 @@ app.patch('/records/:id', async (c) => {
   const rid = Number(c.req.param('id'));
   const { rec, sub, error } = await loadRecord(c, rid);
   if (error) return fail(c, error, 404);
+  const pBlock = await partnerDnsBlock(c.env, Number(rec.subdomain_id));
+  if (pBlock) return fail(c, pBlock, 409, { partnerManaged: true });
   if (rec.verify_lock) return fail(c, '该记录已被「根域名验证」锁定，请先点击“确认认证完成”解除锁定', 403);
   const block = requireActive(sub);
   if (block) return fail(c, block, 403);
@@ -242,6 +247,8 @@ app.delete('/records/:id', async (c) => {
   const rid = Number(c.req.param('id'));
   const { rec, sub, error } = await loadRecord(c, rid);
   if (error) return fail(c, error, 404);
+  const pBlock = await partnerDnsBlock(c.env, Number(rec.subdomain_id));
+  if (pBlock) return fail(c, pBlock, 409, { partnerManaged: true });
   if (rec.verify_lock) return fail(c, '该记录已被「根域名验证」锁定，请先点击“确认认证完成”解除锁定', 403);
   const block = requireActive(sub);
   if (block && sub.status !== 'rejected') return fail(c, block, 403);
@@ -261,6 +268,8 @@ app.post('/subdomains/:id/verify', async (c) => {
   const id = Number(c.req.param('id'));
   const { row: sub, error } = await loadSubdomain(c, id);
   if (error) return fail(c, error, 404);
+  const pBlock = await partnerDnsBlock(c.env, id);
+  if (pBlock) return fail(c, pBlock, 409, { partnerManaged: true });
   const block = requireActive(sub);
   if (block) return fail(c, block, 403);
   const pauseBlock = await dnsWriteBlock(c, sub);
@@ -352,6 +361,8 @@ app.post('/records/:id/verify-confirm', async (c) => {
   const rid = Number(c.req.param('id'));
   const { rec, sub, error } = await loadRecord(c, rid);
   if (error) return fail(c, error, 404);
+  const pBlock = await partnerDnsBlock(c.env, Number(rec.subdomain_id));
+  if (pBlock) return fail(c, pBlock, 409, { partnerManaged: true });
   if (!rec.verify_lock) return fail(c, '该记录未被锁定');
   const pauseBlock = await dnsWriteBlock(c, sub);
   if (pauseBlock) return fail(c, pauseBlock, 403);
@@ -381,6 +392,8 @@ app.post('/records/:id/force-unlock', async (c) => {
   const rid = Number(c.req.param('id'));
   const rec = await c.env.DB.prepare('SELECT * FROM dns_records WHERE id = ?').bind(rid).first();
   if (!rec) return fail(c, '记录不存在', 404);
+  const pBlock = await partnerDnsBlock(c.env, Number(rec.subdomain_id));
+  if (pBlock) return fail(c, pBlock, 409, { partnerManaged: true });
   const body = await c.req.json().catch(() => ({}));
   if (body.delete !== false) {
     const owner = await c.env.DB.prepare('SELECT root_domain, fqdn FROM subdomains WHERE id = ?').bind(rec.subdomain_id).first();

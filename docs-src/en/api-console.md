@@ -62,6 +62,28 @@ curl -sS -X POST "https://nic.299282.xyz/api/open/v1/domains" \
   -d '{"label":"mysite","root":"noxc.uk","note":"from my site"}'
 ```
 
+## Partner integration (nic.fj.kg / zerexa)
+
+Noxc is integrating with zerexa so `fj.kg` and `awa.bz` can be registered here.
+**Until the integration is tested, both suffixes are completely hidden**: they do
+not appear on the registration page, homepage, `/check` or the open API `/roots`,
+and specifying one directly returns "not open yet".
+
+In admin → Site settings → Partner integration: fill the partner base URL and
+token → click "Run integration test" (lists suffixes + probes a name, never
+registers) → click "Show as registrable". Changing the URL / token / endpoints
+clears the test result and hides the suffixes again.
+
+Once shown, registering these suffixes first creates the domain on the partner
+side via their API, then writes a **mirror record** under your account here
+(same quota, points and audit rules). DNS records are managed in the partner
+console — writes here are blocked with a link. A failed partner call leaves no
+local record and charges no points.
+
+A separate `/api/partner/v1/*` API is reserved for the partner's own server,
+authenticated with a dedicated service-account key; ordinary user keys are
+rejected.
+
 ## Quota and applying for unlimited
 
 Domains registered through your API key **belong to your account**: they are

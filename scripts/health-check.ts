@@ -1433,8 +1433,8 @@ check(/showcaseRewardPoints: showcasePts/.test(read('src/index.ts'))
    && /showcaseRewardPoints: document/.test(read('src/app/legacy/admin.ts'))
    && /'showcase_reward_points', body\.showcaseRewardPoints/.test(read('src/routes/admin.ts')),
   '奖励积分可在后台设置，且 /api/config 下发当前值');
-check(/const \[effectiveRoots, ai, emailRule, reserved, reservedNl, captcha, nodeloc, github,[\s\S]{0,140}showcasePts, expiry, quota, stats\] = await Promise\.all\(/.test(read('src/index.ts')),
-  '/api/config 冷缓存路径：12 个独立子项并发发起（含保留域名 NL 定价），不再串行累加 RTT');
+check(/const \[effectiveRoots, ai, emailRule, reserved, reservedNl, captcha, nodeloc, github,[\s\S]{0,200}showcasePts, expiry, quota, stats, partnerRootsVisible, partnerCfg\] = await Promise\.all\(/.test(read('src/index.ts')),
+  '/api/config 冷缓存路径：14 个独立子项并发发起（含保留域名 NL 定价与合作方可见后缀），不再串行累加 RTT');
 check(read('src/app/lib/i18n.ts').includes('已开启展示，积分 \\+(\\d+)')
    && read('src/app/lib/dict.en.ts').includes('Showcase bonus points (once per account)'),
   '展示奖励提示有英文句式与新词条');

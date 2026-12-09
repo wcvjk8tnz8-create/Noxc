@@ -16,6 +16,118 @@ function settingsFeedback(msg: string, type: 'ok' | 'err' = 'ok') {
   showDialog({ message: msg, tone: type === 'err' ? 'err' : 'ok' });
 }
 
+/* ── 合作方深度接入（nic.fj.kg / zerexa）· 独立卡片，不塞进大设置 payload ──
+   两道闸：接口没启用 / 凭据没填 / 联调没通过 → 不显示可注册；
+   联调通过后再由站长手动打开「显示可注册」，fj.kg / awa.bz 才出现在注册页。 */
+async function mountPartnerCard(): Promise<void> {
+  const box = document.getElementById('partnerCard');
+  if (!box) return;
+  const hint = document.getElementById('pStatus') as HTMLElement | null;
+  const setHint = (text: string, bad = false) => {
+    if (!hint) return;
+    hint.textContent = text;
+    hint.style.color = bad ? 'var(--danger, #c62828)' : 'var(--muted)';
+  };
+  const val = (id: string) => (document.getElementById(id) as HTMLInputElement | null)?.value || '';
+  const chk = (id: string) => !!(document.getElementById(id) as HTMLInputElement | null)?.checked;
+
+  const paint = (d: any) => {
+    const c = d.config || {};
+    const st = c.status || {};
+    (document.getElementById('pBase') as HTMLInputElement).value = c.baseUrl || '';
+    (document.getElementById('pToken') as HTMLInputElement).value = '';
+    (document.getElementById('pRoots') as HTMLInputElement).value = (c.roots || []).join(', ');
+    (document.getElementById('pProtocol') as HTMLSelectElement).value = c.protocol || 'noxc-open-v1';
+    (document.getElementById('pName') as HTMLInputElement).value = c.partnerName || '';
+    (document.getElementById('pConsole') as HTMLInputElement).value = c.consoleUrl || '';
+    (document.getElementById('pEpRoots') as HTMLInputElement).value = c.endpoints?.roots || '';
+    (document.getElementById('pEpCheck') as HTMLInputElement).value = c.endpoints?.check || '';
+    (document.getElementById('pEpCreate') as HTMLInputElement).value = c.endpoints?.create || '';
+    (document.getElementById('pEnabled') as HTMLInputElement).checked = !!c.enabled;
+    (document.getElementById('pDisplay') as HTMLInputElement).checked = !!c.displayRoots;
+    const tokenHint = document.getElementById('pTokenHint');
+    if (tokenHint) tokenHint.textContent = c.tokenMasked
+      ? '已保存：' + c.tokenMasked + '（留空 = 不修改）' : '尚未填写（留空 = 不修改）';
+    const missing = (st.missing || []).join('、');
+    setHint(st.visible
+      ? '已显示可注册：' + (c.roots || []).join('、') + ' 出现在注册页与开放 API /roots'
+      : st.ready ? '接口已就绪，但尚未显示可注册（勾「显示可注册」后保存）'
+        : '尚未显示可注册 · 待完成：' + (missing || '联调测试'), !st.visible);
+    const svc = document.getElementById('pSvcBox') as HTMLElement | null;
+    if (svc) {
+      const a = d.serviceAccount;
+      svc.innerHTML = a
+        ? '<div class="hint">服务账号 <span class="mono">#' + esc(String(a.userId)) + ' ' + esc(a.email)
+          + '</span> · 配额不限量</div><div class="hint" style="margin-top:4px">专用 API key：'
+          + '<code class="mono" style="word-break:break-all;user-select:all">' + esc(a.apiKey || '（点下方按钮重建）') + '</code>'
+          + ' <button class="btn sm" id="pCopyKey" type="button">复制</button></div>'
+          + '<div class="hint" style="margin-top:4px">对方调用：' + (d.inboundEndpoints || []).map((x: string) => '<span class="mono">' + esc(x) + '</span>').join('<br>') + '</div>'
+        : '<div class="hint">尚未创建专用服务账号。点下方按钮一键生成无限配额账号 + 可复制 key。</div>';
+      const cp = document.getElementById('pCopyKey');
+      if (cp) cp.onclick = async () => {
+        try { await navigator.clipboard.writeText(a.apiKey); settingsFeedback('已复制专用 API key'); }
+        catch { settingsFeedback('复制失败，请手动选中', 'err'); }
+      };
+    }
+  };
+
+  const refresh = async () => {
+    try { paint(await api.get('/api/admin/partner')); }
+    catch (e: any) { setHint('读取配置失败：' + (e?.message || e), true); }
+  };
+
+  const saveBtn = document.getElementById('pSave');
+  if (saveBtn) saveBtn.onclick = async () => {
+    try {
+      const r = await api.post('/api/admin/partner/config', {
+        enabled: chk('pEnabled'),
+        baseUrl: val('pBase'),
+        token: val('pToken'),
+        protocol: val('pProtocol'),
+        roots: val('pRoots'),
+        partnerName: val('pName'),
+        consoleUrl: val('pConsole'),
+        endpoints: { roots: val('pEpRoots'), check: val('pEpCheck'), create: val('pEpCreate') },
+        displayRoots: chk('pDisplay'),
+      });
+      settingsFeedback('已保存。接口字段变更会清空联调结论，请重新点「联调测试」。');
+      paint({ config: r.config, serviceAccount: null });
+      await refresh();
+    } catch (e: any) { settingsFeedback(e?.message || '保存失败', 'err'); }
+  };
+
+  const testBtn = document.getElementById('pTest');
+  if (testBtn) testBtn.onclick = async () => {
+    setHint('联调测试中…（只查后缀与可用性，不真注册）');
+    try {
+      const r = await api.post('/api/admin/partner/test', {});
+      settingsFeedback(r.message || '联调通过');
+    } catch (e: any) { settingsFeedback(e?.message || '联调失败', 'err'); }
+    await refresh();
+  };
+
+  const visBtn = document.getElementById('pVisible');
+  if (visBtn) visBtn.onclick = async () => {
+    const want = chk('pDisplay');
+    try {
+      await api.post('/api/admin/partner/visibility', { visible: want });
+      settingsFeedback(want ? '已显示：fj.kg / awa.bz 现在可注册' : '已隐藏：两个合作后缀立即从注册页消失');
+    } catch (e: any) { settingsFeedback(e?.message || '操作失败', 'err'); }
+    await refresh();
+  };
+
+  const svcBtn = document.getElementById('pSvc');
+  if (svcBtn) svcBtn.onclick = async () => {
+    try {
+      await api.post('/api/admin/partner/service-account', {});
+      settingsFeedback('专用服务账号已就绪，key 已可复制');
+    } catch (e: any) { settingsFeedback(e?.message || '创建失败', 'err'); }
+    await refresh();
+  };
+
+  await refresh();
+}
+
 export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
   
   let tab = 'pending';
@@ -1187,6 +1299,46 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
               </div>
               <div class="hint">「移除」后该后缀立即从注册页、WHOIS 与 DNS 中消失，<b>无需重新部署</b>：后台导入的直接删除，环境变量配置的写入屏蔽名单，可随时点「恢复」。已注册在该根域名下的子域名不会被删除。至少要保留一个根域名。每行右侧下拉可把该后缀的 DNS 写入后端切到 <b>AnyNS / Cloudflare / Spaceship</b>。</div>
             </div>
+            <div class="field" id="partnerCard">
+              <label>合作方深度接入 · nic.fj.kg / zerexa（fj.kg · awa.bz）</label>
+              <div class="hint" style="margin-bottom:10px">
+                <b>默认完全隐藏</b>：接口没做完、凭据没填、联调没通过时，
+                <span class="mono">fj.kg</span> / <span class="mono">awa.bz</span> 不会出现在注册页、首页、/check
+                与开放 API 的后缀清单里，直接指定也会被拒。<b>顺序</b>：① 填对方地址与令牌 → ② 点「联调测试」
+                → ③ 点「显示可注册」。改了地址 / 令牌 / 端点会清空联调结论并自动收回显示。
+              </div>
+              <div class="grid2" style="margin-bottom:8px">
+                <div><span class="dim">① 对方接口 Base URL</span><input id="pBase" type="text" autocomplete="off" placeholder="https://nic.fj.kg"></div>
+                <div><span class="dim">② 对方 API 令牌（Bearer）</span><input id="pToken" type="password" autocomplete="new-password" placeholder="留空 = 不修改"><div class="hint" id="pTokenHint"></div></div>
+                <div><span class="dim">③ 合作根域名（逗号分隔）</span><input id="pRoots" type="text" autocomplete="off" placeholder="fj.kg, awa.bz"></div>
+                <div><span class="dim">④ 协议预设</span><select id="pProtocol"><option value="noxc-open-v1">Noxc 开放 API v1（推荐）</option><option value="generic">通用 JSON 接口</option></select></div>
+                <div><span class="dim">合作方名称</span><input id="pName" type="text" autocomplete="off" placeholder="zerexa / nic.fj.kg"></div>
+                <div><span class="dim">对方控制台地址（DNS 管理外链）</span><input id="pConsole" type="text" autocomplete="off" placeholder="https://nic.fj.kg"></div>
+              </div>
+              <div class="hint" style="margin:8px 0 4px"><b>端点路径（高级，一般不用改）</b></div>
+              <div class="grid2" style="margin-bottom:8px">
+                <div><span class="dim">后缀列表</span><input id="pEpRoots" type="text" autocomplete="off" placeholder="/api/open/v1/roots"></div>
+                <div><span class="dim">查名</span><input id="pEpCheck" type="text" autocomplete="off" placeholder="/api/open/v1/check"></div>
+                <div><span class="dim">注册</span><input id="pEpCreate" type="text" autocomplete="off" placeholder="/api/open/v1/domains"></div>
+              </div>
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px"><input id="pEnabled" type="checkbox"> 启用合作方接入</label>
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;margin-left:14px"><input id="pDisplay" type="checkbox"> 显示可注册（需先联调通过）</label>
+              <div class="hint" id="pStatus" style="margin:8px 0">读取中…</div>
+              <div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:10px">
+                <button class="btn sm primary" id="pSave" type="button">保存接口配置</button>
+                <button class="btn sm" id="pTest" type="button">联调测试</button>
+                <button class="btn sm" id="pVisible" type="button">应用显示开关</button>
+                <button class="btn sm" id="pSvc" type="button">创建 / 查看专用服务账号</button>
+              </div>
+              <div id="pSvcBox" class="hint" style="padding:8px 10px;border:1px dashed var(--zx-hair);border-radius:8px"></div>
+              <div class="hint" style="margin-top:8px">
+                注册成功后本站只留一条<b>镜像域名</b>挂到下单账号名下（配额 / 积分 / 审计与网页一致），
+                DNS 记录由合作方控制台管理，本站 DNS 写入会被明确拦下并给出跳转地址。
+                「单独开接口」是给对方服务器用的 <span class="mono">/api/partner/v1/*</span>，
+                需专用服务账号的 Bearer key，普通用户 key 一律 403。
+              </div>
+            </div>
+
             <div class="alert info" style="margin-bottom:12px">
               Logo 可以是站内路径（<span class="mono">/img/logo.jpg</span>）或外链图片地址（<span class="mono">https://…</span>）。
               想换成本地图，把图片放进仓库的 <span class="mono">public/img/</span> 再推一次即可。<br>
@@ -1200,6 +1352,7 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
             </div>
           </td>
         </tr>`;
+      void mountPartnerCard();
       /* AI 模型探测：填好地址 / Key → 拉 /models → 自动选定一个 → 下拉改选。
          useTyped=true 时把「还没保存」的 Key 临时带上去探测，但不写进数据库。 */
       const aiModelHint = document.getElementById('aiModelHint');
