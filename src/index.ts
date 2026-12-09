@@ -54,7 +54,7 @@ import showcaseRoutes from './routes/showcase.js';
 import { createAppRoutes } from './routes/app.js';
 import appAuthRoutes, { authorizePage } from './routes/appAuth.js';
 import { energyRoutes, energyAdminRoutes } from './routes/energy.js';
-import { userKeyRoutes, openApiRoutes, adminKeyRoutes } from './routes/apiKeys.js';
+import { userKeyRoutes, openApiRoutes } from './routes/apiKeys.js';
 
 const app = new Hono();
 
@@ -460,8 +460,6 @@ app.route('/api/subdomains', delegationRoutes);
 app.route('/api/admin/energy', energyAdminRoutes);
 app.route('/api/energy', energyRoutes);
 app.route('/api/admin', adminRoutes);
-/* API 控制台授权（网页后台用，独立于 App 接口契约） */
-app.route('/api/admin', adminKeyRoutes);
 /* 数据备份：子域名 / 用户 CSV + 站点设置 JSON，可重新汇入（仅管理员） */
 app.route('/api/admin/backup', backupRoutes);
 app.route('/api/redeem', redeemRoutes);

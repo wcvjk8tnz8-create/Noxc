@@ -20,10 +20,10 @@ import path from 'node:path';
 import { webcrypto } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { Hono } from 'hono';
-import { userKeyRoutes, openApiRoutes, adminKeyRoutes } from '../src/routes/apiKeys.js';
+import { userKeyRoutes, openApiRoutes } from '../src/routes/apiKeys.js';
 import adminRoutes from '../src/routes/admin.js';
 import subdomainRoutes from '../src/routes/subdomains.js';
-import { setApiAccess, ensureApiTables, listApiKeys } from '../src/lib/apiKeys.js';
+import { ensureApiTables, listApiKeys } from '../src/lib/apiKeys.js';
 import { invalidateSettings } from '../src/lib/settingsCache.js';
 import { clearSessionCache } from '../src/middleware/auth.js';
 
@@ -76,7 +76,6 @@ app.use('*', async (c, next) => { c.set('user', currentUser); await next(); });
 app.route('/api/api-keys', userKeyRoutes);
 app.route('/api/open/v1', openApiRoutes);
 app.route('/api/admin', adminRoutes);
-app.route('/api/admin', adminKeyRoutes);
 app.route('/api/subdomains', subdomainRoutes);
 
 const req = (p: string, init?: RequestInit) => app.request(p, init, env, {
@@ -99,42 +98,49 @@ const bearer = (key: string) => ({ Authorization: `Bearer ${key}` });
 async function run() {
   await ensureApiTables(env);
 
-  /* ── A. 逐用户授权 ───────────────────────────────────────────── */
+  /* ── A. 所有人自动可用（不用站长授权） ─────────────────────────── */
   asUser(2);
   let r = await j(await get('/api/api-keys'));
-  check(r.authorized === false && Array.isArray(r.keys) && r.keys.length === 0,
-    'A1 · 未授权用户看得到「尚未开通」，且拿不到任何 key');
-  r = await j(await post('/api/api-keys', { name: 'my site' }));
-  check(r.success === false && r.notAuthorized === true,
-    'A2 · 未授权用户建 key 被 403 拦下');
-
-  asUser(1);
-  r = await j(await post('/api/admin/users/2/api-access', { enabled: true, note: '合作站点' }));
-  check(r.success === true && r.enabled === true && r.email === 'owner@example.com',
-    'A3 · 管理员逐用户开通 API 控制台');
+  check(r.success === true && r.autoCreated === true
+    && Array.isArray(r.keys) && r.keys.length === 1
+    && r.keys[0].name === '默认密钥'
+    && typeof r.keys[0].key === 'string' && r.keys[0].key.startsWith('nk_'),
+    'A1 · 登录用户首次打开控制台自动拿到一把默认密钥（无需管理员点任何按钮）');
+  const autoKey: string = r.keys[0].key;
+  check((await j(await get('/api/open/v1/me', bearer(autoKey)))).success === true,
+    'A2 · 自动生成的 key 立刻就能调开放 API');
+  r = await j(await get('/api/api-keys'));
+  check(r.autoCreated === false && r.keys.length === 1 && r.keys[0].key === autoKey,
+    'A3 · 再进一次不会重复生成，明文仍是同一把');
+  asUser(3);
+  r = await j(await get('/api/api-keys'));
+  check(r.autoCreated === true && r.keys.length === 1 && r.keys[0].key !== autoKey,
+    'A4 · 另一个普通用户也自动拿到自己的 key，且与他人不同（所有人都能用）');
   asUser(2);
   r = await j(await get('/api/api-keys'));
-  check(r.authorized === true && r.note === '合作站点' && r.endpoints.length >= 5,
-    'A4 · 开通后立刻拿到控制台数据（端点清单 / 状态 / 备注）');
+  check(r.endpoints.length >= 5 && Array.isArray(r.scopes),
+    'A5 · 控制台数据含端点清单与权限范围');
 
-  /* ── B. 生成 key：明文只回一次、库里只有哈希 ───────────────────── */
+  /* ── B. 新建 key：明文持久化，之后仍可复制 ─────────────────────── */
   const made = await j(await post('/api/api-keys', {
     name: 'shop.example.com', allowedOrigins: 'shop.example.com, app.example.com',
   }));
-  check(made.success === true && made.once === true
+  check(made.success === true && made.reusable === true
     && typeof made.key === 'string' && made.key.startsWith('nk_') && made.key.length >= 60,
-    'B1 · 生成 key 只在创建响应里回一次明文（nk_ 前缀、足够长）');
+    'B1 · 新建 key 回明文，并明确标记「可重复使用/再复制」');
   const key: string = made.key;
   const stored: any = raw.prepare('SELECT * FROM api_keys WHERE id = ?').get(made.record.id);
   check(stored && stored.key_hash !== key && stored.key_hash.length === 64
+    && stored.key_plain === key
     && !String(stored.key_prefix).includes(key.slice(12)),
-    'B2 · 库里只有 SHA-256 哈希与前缀，不含明文');
+    'B2 · 库里同时有 SHA-256 哈希（鉴权用）与 key_plain 明文（复制用）');
   const listed = await j(await get('/api/api-keys'));
-  check(JSON.stringify(listed).indexOf(key) === -1
-    && listed.keys[0].prefix === made.record.prefix
-    && listed.keys[0].allowedOrigins.join(',') === 'shop.example.com,app.example.com',
-    'B3 · 列表只回前缀与来源白名单，绝不回明文');
-  check((await listApiKeys(env, 2)).length === 1, 'B4 · key 绑定用户 2');
+  const listedRow = listed.keys.find((x: any) => x.id === made.record.id);
+  check(!!listedRow && listedRow.key === key
+    && listedRow.prefix === made.record.prefix
+    && listedRow.allowedOrigins.join(',') === 'shop.example.com,app.example.com',
+    'B3 · 列表把明文回给本人，刷新/隔天回来照样能复制（不再只给前缀）');
+  check((await listApiKeys(env, 2)).length === 2, 'B4 · 默认密钥 + 新建密钥都绑定用户 2');
 
   /* ── C. 鉴权 ─────────────────────────────────────────────────── */
   r = await j(await get('/api/open/v1/me'));
@@ -238,16 +244,22 @@ async function run() {
   check(r.success === true && (await j(await get('/api/open/v1/me', bearer(key2)))).success === true,
     'D14 · 重新启用立即生效');
 
-  /* 关闭授权 → 全部 key 同步停用 */
-  asUser(1);
-  r = await j(await post('/api/admin/users/2/api-access', { enabled: false }));
-  check(r.success === true, 'D15 · 管理员可整体关闭该用户的 API 控制台');
-  check((await j(await get('/api/open/v1/me', bearer(key2)))).success === false,
-    'D16 · 关闭授权后该用户全部 key 立即失效（不用逐个撤销）');
-  await setApiAccess(env, 2, true, 1, '恢复');
-  check((await j(await get('/api/open/v1/me', bearer(key2)))).success === false,
-    'D17 · 重新开通不会自动复活被停用的 key，用户需自己点「启用」');
-  await raw.prepare('UPDATE api_keys SET enabled = 1 WHERE id = ?').run(made2.record.id);
+  /* 新建之后「仍然可以复制」：模拟关掉页面再回来 */
+  asUser(2);
+  const made4 = await j(await post('/api/api-keys', { name: 'persist-test' }));
+  const key4: string = made4.key;
+  const relist = await j(await get('/api/api-keys'));
+  const refound = relist.keys.find((x: any) => x.id === made4.record.id);
+  check(made4.reusable === true && refound && refound.key === key4,
+    'D15 · 新建后再次打开控制台，列表里仍拿得到同一串明文（可重复复制）');
+  check((await j(await get('/api/open/v1/me', bearer(key4)))).success === true,
+    'D16 · 这把 key 同时可用于开放 API');
+  await j(await post(`/api/api-keys/${made4.record.id}/revoke`, {}));
+  const afterRevoke = await j(await get('/api/api-keys'));
+  const revokedRow = afterRevoke.keys.find((x: any) => x.id === made4.record.id);
+  check(revokedRow && revokedRow.key === key4 && revokedRow.revoked === true
+    && (await j(await get('/api/open/v1/me', bearer(key4)))).success === false,
+    'D17 · 撤销后明文仍在列表（本人可查看），但 Bearer 立即失效');
 
   /* 封禁用户 → key 立即失效 */
   raw.prepare("UPDATE users SET status = 'banned' WHERE id = 2").run();
@@ -257,16 +269,18 @@ async function run() {
   raw.prepare("UPDATE users SET status = 'active' WHERE id = 2").run();
 
   /* ── E. 数据隔离 ─────────────────────────────────────────────── */
-  asUser(1);
-  await j(await post('/api/admin/users/3/api-access', { enabled: true }));
   asUser(3);
+  const mine3 = await j(await get('/api/api-keys'));
   const made3 = await j(await post('/api/api-keys', { name: 'other site' }));
-  check(made3.success === true, 'E1 · 第二个用户也能被单独授权并建 key');
+  check(made3.success === true && mine3.keys.length >= 1
+    && mine3.keys.every((x: any) => x.key.startsWith('nk_')),
+    'E1 · 第二个用户无需任何授权，也已有自动密钥并能再新建');
   r = await j(await get('/api/open/v1/domains', bearer(made3.key)));
   check(r.success === true && r.items.length === 0,
     'E2 · 别人的 key 看不到用户 2 的域名（数据按账号隔离）');
-  check((await j(await get('/api/api-keys'))).keys.length === 1,
-    'E3 · 控制台只列出自己的 key');
+  check((await j(await get('/api/api-keys'))).keys.length === 2
+    && (await j(await get('/api/api-keys'))).keys.every((x: any) => x.key.startsWith('nk_')),
+    'E3 · 控制台只列出自己的 key，且每把都带明文');
 
   /* ── F. 静态防回流 + 反向对照 ─────────────────────────────────── */
   const idx = read('src/index.ts');
@@ -277,40 +291,57 @@ async function run() {
   const adminUi = read('src/app/legacy/admin.ts');
   const page = read('src/app/pages/ApiConsole.tsx');
   const css = read('src/html/apiConsoleCss.ts');
+  const payCss = read('src/html/energyPayCss.ts');
   const appTsx = read('src/app/App.tsx');
   const spa = read('src/lib/spaRoutes.ts');
   const deploy = read('.github/workflows/deploy.yml');
   const readme = read('README.md');
   const main = read('src/app/main.tsx');
+  const srcAll = idx + lib + routes + admin + adminUi + page + css;
 
   check(idx.includes("app.route('/api/open/v1', openApiRoutes)")
     && idx.includes("app.route('/api/api-keys', userKeyRoutes)")
-    && idx.includes("app.use('/api/api-keys', requireAuth)"),
-    'F1 · Worker 入口正确挂载开放 API 与需登录的用户控制台');
+    && idx.includes("app.use('/api/api-keys', requireAuth)")
+    && !idx.includes('adminKeyRoutes'),
+    'F1 · Worker 挂载开放 API 与需登录的控制台，且已无后台授权路由');
   check(/CREATE TABLE IF NOT EXISTS api_keys/.test(lib)
+    && /key_plain\s+TEXT/.test(lib)
+    && /ALTER TABLE api_keys ADD COLUMN key_plain/.test(lib)
     && !/api_keys|api_access/.test(read('schema.sql')),
-    'F2 · 新表运行时创建，不改 schema.sql（本轮零远程 D1 初始化）');
-  check(/sha256\(plain\)/.test(lib) && /key_hash\s+TEXT NOT NULL UNIQUE/.test(lib),
-    'F3 · key 只存 SHA-256 哈希');
+    'F2 · 新表带明文列 + 老库 ALTER 补列，仍不改 schema.sql（零远程 DDL）');
+  check(/sha256\(plain\)/.test(lib) && /key_hash\s+TEXT NOT NULL UNIQUE/.test(lib)
+    && /INSERT INTO api_keys[\s\S]{0,320}key_plain/.test(lib)
+    && /只认 key_hash，不读 key_plain/.test(lib),
+    'F3 · Bearer 校验只认哈希，明文列只服务于控制台复制');
   check(/createDomainCore\(c, u, body, \{[\s\S]{0,160}source: 'api'/.test(routes)
     && /export const createDomainCore/.test(sub)
     && /skipCaptcha: true/.test(routes),
     'F4 · 开放 API 复用网页注册同一段 createDomainCore（只跳过滑块）');
   check(/checkLabelFor/.test(routes) && /export async function checkLabelFor/.test(sub),
     'F5 · /check 与网页注册页共用同一份可用性 / 定价判定');
-  check(/users\/:id\/api-access/.test(routes) && /data-access=/.test(adminUi)
-    && /apiAccess/.test(admin),
-    'F6 · 后台逐用户授权端点 + 用户列表按钮 + 列表状态字段三处同源');
-  check(idx.includes("app.route('/api/admin', adminKeyRoutes)")
-    && !/users\/:id\/api-access/.test(admin),
-    'F6b · 授权端点独立成模块挂在 /api/admin，不混进 routes/admin.ts（App 契约扫描只管 App 接口）');
-  check(/authorized/.test(page) && /examples\[tab\]/.test(page)
-    && /cURL|PHP|Node\.js/.test(page) && /ak-console|ak-main/.test(page + css),
-    'F7 · 控制台页有授权态、三种服务端接入示例与单栏形态层');
+  check(!/apiAccess|api_access|setApiAccess|apiAccessOf|adminKeyRoutes|data-access=/.test(srcAll),
+    'F6 · 授权门禁、后台按钮、状态字段、管理端点全部删干净（所有人自动可用）');
+  check(/ensureDefaultApiKey\(c\.env, u\.id\)/.test(routes)
+    && /export async function ensureDefaultApiKey/.test(lib)
+    && !/notAuthorized|尚未开通/.test(routes + page),
+    'F6b · 首次进入自动发默认 key，页面不再有「尚未开通」分支');
+  check(/reusable: true/.test(routes) && /copy\(k\.key\)/.test(page)
+    && /key: String\(r\.key_plain/.test(lib),
+    'F6c · 明文回给本人 + 每行「复制」按钮，新建后仍可复制');
+  check(/ak-wrap/.test(page + css) && /ak-table/.test(page + css)
+    && /ak-term/.test(page + css) && /examples\[tab\]/.test(page)
+    && /cURL|PHP|Node/.test(page),
+    'F7 · 宽幅工作台：紧凑表格 + 反色终端 + 三段服务端示例');
+  check(/max-width: 1180px/.test(css) && !/max-width: 680px/.test(css)
+    && !/np-card|np-main|ak-main/.test(css + page)
+    && !/border-radius: 999px/.test(css)
+    && /border-radius: 999px/.test(payCss),
+    'F7b · 形态层刻意区别于支付页：1180px 工作台 / 方角 / 无居中单卡 / 无大胶囊按钮');
   check(appTsx.includes("'/api-console': ApiConsolePage") && /'api-console'/.test(spa),
     'F8 · SPA 路由与 Worker 回落清单同源');
-  check(/api-console-regression\.ts/.test(deploy) && /Z\.29/.test(readme),
-    'F9 · 回归进 CI、README 文末 Z.29 复盘');
+  check(/api-console-regression\.ts/.test(deploy) && /Z\.29/.test(readme)
+    && /Z\.30/.test(readme),
+    'F9 · 回归进 CI、README Z.29 / Z.30 复盘');
   check((main.match(/^import '\.\/styles\//gm) || []).length === 5,
     'F10 · main.tsx 仍是 5 层样式，新形态层不改加载顺序');
   check(!/#[0-9a-fA-F]{3,8}\b/.test(css.replace(/\/\*[\s\S]*?\*\//g, '')),
@@ -322,6 +353,9 @@ async function run() {
   const broken2 = routes.replace('skipCaptcha: true', 'skipCaptcha: false');
   check(/skipCaptcha: false/.test(broken2) && /skipCaptcha: true/.test(routes),
     'F13 · 反向对照：不跳过滑块时 D10 会真的失败');
+  const broken3 = css.replace('max-width: 1180px', 'max-width: 680px');
+  check(/max-width: 680px/.test(broken3) && !/max-width: 680px/.test(css),
+    'F14 · 反向对照：把控制台缩回 680px 单栏时 F7b 会真的失败');
 
   (globalThis as any).fetch = realFetch;
 }

@@ -39,7 +39,6 @@ import {
 import { parseRootRegLimits, serializeRootRegLimits } from '../lib/rootLimits.js';
 import { parsePausedRoots, serializePausedRoots } from '../lib/applyGate.js';
 import { invalidateSettings } from '../lib/settingsCache.js';
-import { ensureApiTables } from '../lib/apiKeys.js';
 import { clearAnynsConfigCache, anynsTokenSource,
          anynsAdminFetchDomains, anynsAdminAddRoots } from '../lib/anynsBackend.js';
 import { clearSeusBackendCache } from '../lib/seusBackend.js';
@@ -184,15 +183,12 @@ app.get('/users', async (c) => {
   await ensureExpiryColumns(c.env);
   await migrateLegacyPerpetual(c.env);
   await ensurePoolSchema(c.env.DB);
-  /* API 控制台授权表是运行时建的：先确保存在，再 LEFT JOIN 出状态。 */
-  await ensureApiTables(c.env);
   const { results } = await c.env.DB.prepare(
     `SELECT u.id, u.email, u.role, u.status, u.quota, u.ban_reason, u.created_at, u.last_login_at,
             (SELECT COUNT(*) FROM subdomains s WHERE s.user_id = u.id AND s.status <> 'rejected') AS sub_count,
             (SELECT COUNT(*) FROM subdomains s WHERE s.user_id = u.id AND s.status = 'rejected') AS rejected_count,
             (SELECT points FROM user_points p WHERE p.user_id = u.id) AS points,
-            (SELECT points FROM short_points sp WHERE sp.user_id = u.id) AS short_points,
-            (SELECT a.enabled FROM api_access a WHERE a.user_id = u.id) AS api_access
+            (SELECT points FROM short_points sp WHERE sp.user_id = u.id) AS short_points
      FROM users u ORDER BY u.created_at DESC LIMIT 500`
   ).all();
   const items = results.map((r: any) => ({
@@ -200,7 +196,6 @@ app.get('/users', async (c) => {
     quotaUnlimited: r.role === 'admin' || Number(r.quota) < 0,
     points: r.role === 'admin' ? -1 : (r.points ?? null),
     shortPoints: r.role === 'admin' ? -1 : (r.short_points ?? 0),
-    apiAccess: Number(r.api_access) === 1,
     poolLabels: { normal: POOL_NORMAL, short: POOL_SHORT },
   }));
   return ok(c, { items });

@@ -4,23 +4,27 @@ The owner can grant the API console **per account**. Once granted, that user
 generates an API key at `/api-console`, puts it on **their server**, and visitors
 can register Noxc subdomains without ever leaving the other site.
 
-## Who gets access
+## Automatic — no approval needed
 
-Site settings → Users → the "API" button on each row. Users without a grant only
-see "not enabled" at `/api-console`. Turning the grant off **immediately disables
-all of that user's keys**; re-enabling does not auto-restore them — the user
-toggles each key back on.
+**Every signed-in account gets an API key automatically.** The owner does not
+grant access. The first visit to `/api-console` issues a "default key" that
+works immediately; later visits do not create duplicates. If you revoke every
+key, no new one is forced on you — just click "New key" (up to 10 active keys).
 
-## Generating a key
+## Generating and copying
 
-1. Open `/api-console`, set a label and optional allowed origins
-2. Click Generate and **copy the plaintext immediately**. Only a SHA-256 hash is
-   stored; lists show just the `nk_xxxxxxxx…` prefix. Lost keys must be revoked
-   and reissued.
-3. Up to 10 active keys per account; pause, resume or revoke anytime.
+1. Open `/api-console` → your default key is already there; add more with a
+   label and optional allowed origins
+2. **The plaintext is saved**: every row has a Copy button. Close the page,
+   refresh, come back tomorrow — the same key is still copyable, not "shown once"
+3. Pause, resume or revoke anytime; a revoked key stops working immediately
 
 Allowed origins is a browser-origin constraint: when configured, requests with
 an `Origin` header must match. Server-to-server calls (no `Origin`) always pass.
+
+> **Trade-off**: being able to re-copy means the plaintext lives in the database,
+> so a database leak equals a key leak. Keep keys server-side, revoke on suspicion;
+> Bearer validation itself still uses only the SHA-256 hash.
 
 ## Endpoints
 

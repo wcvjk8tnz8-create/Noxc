@@ -260,8 +260,6 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
           <td class="mono">${u.points === -1 ? '<span class="badge inf">♾️</span>' : (u.points === null ? '<span style="color:var(--muted)">—</span>' : u.points)}</td>
           <td class="mono">${u.shortPoints === -1 ? '<span class="badge inf">♾️</span>' : (u.shortPoints ?? 0)}</td>
           <td class="right nowrap">
-            ${u.apiAccess ? '<span class="badge inf" title="已开通 API 控制台">API</span>' : ''}
-            <button class="btn sm" data-access="${u.id}" data-email="${esc(u.email)}" data-on="${u.apiAccess ? 1 : 0}">API</button>
             <button class="btn sm" data-points="${u.id}" data-email="${esc(u.email)}" data-p="${u.points ?? ''}" data-sp="${u.shortPoints ?? 0}" data-role="${u.role}">积分</button>
             <button class="btn sm" data-quota="${u.id}" data-email="${esc(u.email)}" data-q="${u.quota}" data-role="${u.role}">配额/角色</button>
             ${u.status === 'banned'
@@ -269,28 +267,6 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
               : `<button class="btn sm danger" data-ban="${u.id}" data-email="${esc(u.email)}">封禁</button>`}
           </td>
         </tr>`).join('');
-      /* ★ 逐用户开通 API 控制台：只有被授权的用户才能生成 key，
-         让第三方站点以他自己的身份注册本站域名。关闭时其全部 key 同步停用。 */
-      tb.querySelectorAll('[data-access]').forEach((b) => b.onclick = () => {
-        const on = b.dataset.on === '1';
-        openModal('API 控制台 · ' + b.dataset.email, `
-          <div class="alert a-info">开通后该用户可在 <span class="mono">/api-console</span> 生成 API key，
-          把它放到自己站点的<b>服务端</b>，就能让访客在对方的站点注册本站域名。
-          域名归属该用户，占用他的配额、扣他的积分，规则与网页注册完全一致。</div>
-          <label class="check" style="margin:10px 0"><input type="checkbox" id="apiOn" ${on ? 'checked' : ''}> 开通 API 控制台</label>
-          <div class="field"><label>备注（选填）</label><input id="apiNote" placeholder="如：合作站点 shop.example.com"></div>
-          <div class="hint" style="margin-top:8px">关闭会<b>立即停用该用户全部 key</b>，不用逐个撤销；重新开通后用户需要再点一次「启用」。</div>
-          <div class="row end"><button class="btn" onclick="closeModal()">取消</button><button class="btn primary" id="apiOk">保存</button></div>`);
-        document.getElementById('apiOk').onclick = async () => {
-          try {
-            await api.post('/api/admin/users/' + b.dataset.access + '/api-access', {
-              enabled: !!document.getElementById('apiOn')?.checked,
-              note: document.getElementById('apiNote')?.value || '',
-            });
-            settingsFeedback('已保存'); closeModal(); load();
-          } catch (e) { settingsFeedback(e.message, 'err'); }
-        };
-      });
       tb.querySelectorAll('[data-points]').forEach((b) => b.onclick = () => {
         if (b.dataset.role === 'admin') return settingsFeedback('管理员积分不限，无需调整', 'err');
         openModal('调整积分 · ' + b.dataset.email, `

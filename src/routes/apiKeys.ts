@@ -2,39 +2,40 @@
  * 第三方站点接入 · 两组路由
  *
  *  A. userKeyRoutes  —— /api/api-keys，需网页登录态（requireAuth 由 index.ts 挂）。
- *     被授权的用户在这里生成 / 撤销自己的 key；明文只在创建响应里出现一次。
+ *     **所有登录用户都能用**：首次打开自动发一把默认密钥，无需站长授权；
+ *     明文存库，列表把 key 回给本人，之后随时能再复制。
  *  B. openApiRoutes  —— /api/open/v1，用 `Authorization: Bearer nk_...`。
  *     第三方站点服务器拿 key 调它，就能以该用户身份查 / 注册本站域名。
  *     注册直接复用 subdomains.ts 的 createDomainCore（同一套暂停 / 配额 /
  *     积分池 / NL 专售 / AI 审核 / 审计判定），不另开一条旁路。
  *
- * 安全：key 只存 SHA-256 哈希；封禁 / 关闭授权 / 撤销 key 立即失效；
+ * 安全：Bearer 校验只认 SHA-256 哈希；封禁 / 撤销 / 停用 key 立即失效；
  *       key 绑定用户，域名归属与扣分都算在该用户头上；CORS 只回显白名单
- *       命中的 Origin，且文档明确要求 key 只能放服务端。
+ *       命中的 Origin。明文列只在登录态的控制台列表里出现，且文档明确
+ *       要求 key 只能放第三方站点的服务端。
  */
 import { Hono } from 'hono';
-import { ok, fail, now, audit } from '../lib/util.js';
+import { ok, fail, audit } from '../lib/util.js';
 import {
-  ensureApiTables, apiAccessOf, listApiKeys, createApiKey, revokeApiKey,
+  ensureDefaultApiKey, listApiKeys, createApiKey, revokeApiKey,
   toggleApiKey, verifyApiKey, extractApiKey, apiCorsHeaders,
-  setApiAccess, API_KEY_SCOPES,
+  API_KEY_SCOPES,
 } from '../lib/apiKeys.js';
 import { defaultRoot, listRoots } from '../lib/roots.js';
 import { createDomainCore, checkLabelFor } from './subdomains.js';
 
-/* ───────────────── A. 用户自己的 API 控制台 ───────────────── */
+/* ───────────────── A. 所有登录用户自己的 API 控制台 ───────────────── */
 export const userKeyRoutes = new Hono();
 
 userKeyRoutes.get('/', async (c) => {
   const u = c.get('user');
-  const access = await apiAccessOf(c.env, u.id);
-  const keys = access.enabled ? await listApiKeys(c.env, u.id) : [];
+  /* 自动发放：不用管理员点任何按钮，第一次进来就有一把能用的 key。
+     已有任何 key（含已撤销的）就不再自动塞，尊重用户清空过的操作。 */
+  const boot = await ensureDefaultApiKey(c.env, u.id);
   const base = new URL(c.req.url).origin;
   return ok(c, {
-    authorized: access.enabled,
-    grantedAt: access.grantedAt,
-    note: access.note,
-    keys,
+    keys: boot.keys,
+    autoCreated: boot.created,
     scopes: API_KEY_SCOPES,
     base,
     endpoints: [
@@ -49,8 +50,6 @@ userKeyRoutes.get('/', async (c) => {
 
 userKeyRoutes.post('/', async (c) => {
   const u = c.get('user');
-  const access = await apiAccessOf(c.env, u.id);
-  if (!access.enabled) return fail(c, '你的账号尚未开通 API 控制台，请联系站长', 403, { notAuthorized: true });
   const b: any = await c.req.json().catch(() => ({}));
   const existing = await listApiKeys(c.env, u.id);
   const active = existing.filter((k) => k.enabled && !k.revoked).length;
@@ -59,10 +58,10 @@ userKeyRoutes.post('/', async (c) => {
   await audit(c, u.id, 'api-key.create', String(made.record.id),
     `站点「${made.record.name}」· ${made.record.prefix} · 来源白名单 ${made.record.allowedOrigins.join(',') || '不限'}`);
   return ok(c, {
-    /* 明文只此一次：库里只有哈希，关掉页面就再也取不回来 */
+    /* 明文已持久化：创建后回到列表仍能复制，不再「只此一次」。 */
     key: made.key,
     record: made.record,
-    once: true,
+    reusable: true,
   });
 });
 
@@ -82,27 +81,6 @@ userKeyRoutes.post('/:id/toggle', async (c) => {
   if (!(await toggleApiKey(c.env, u.id, id, enabled))) return fail(c, 'key 不存在或已撤销', 404);
   await audit(c, u.id, enabled ? 'api-key.enable' : 'api-key.disable', String(id), '临时启用 / 停用');
   return ok(c, { enabled });
-});
-
-/* ───────────────── A2. 管理端：逐用户开通 / 关闭 ─────────────────
-   独立成一个 Hono 子路由挂到 /api/admin，而不是写进 routes/admin.ts：
-   后者被 App 专用接口回归整体扫描成「App 契约写接口」，而这个端点是
-   网页后台用的，不属于 App 契约；分层后两边各管各的，不互相污染。 */
-export const adminKeyRoutes = new Hono();
-
-adminKeyRoutes.post('/users/:id/api-access', async (c) => {
-  const u = c.get('user');
-  const id = Number(c.req.param('id'));
-  const b: any = await c.req.json().catch(() => ({}));
-  const target: any = await c.env.DB.prepare('SELECT id, email, role FROM users WHERE id = ?')
-    .bind(id).first().catch(() => null);
-  if (!target) return fail(c, '用户不存在', 404);
-  const enabled = !!b.enabled;
-  await setApiAccess(c.env, id, enabled, u.id, b.note);
-  const after = await apiAccessOf(c.env, id);
-  await audit(c, u.id, 'admin.api-access', String(id),
-    `${target.email} API 控制台${enabled ? '已开通' : '已关闭'}${enabled ? '' : '（其全部 key 同步停用）'}`);
-  return ok(c, { id, email: target.email, enabled: after.enabled, note: after.note });
 });
 
 /* ───────────────── B. 开放 API（第三方站点服务端调用） ───────────────── */

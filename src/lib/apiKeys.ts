@@ -1,19 +1,25 @@
 /**
  * 第三方站点接入 · API Key 数据层（单一真源）
  *
- * 站长口径：「给某些使用者一些 api 控制台，可以接驳 api key 去她的站点，
- * 然后就可以在另外一个注册这里的域名了」。
+ * 站长第二轮口径：「所有人都可以用 api key，不是我给，是自动生成的；
+ * 然后可以复制（我的意思是在新建密钥后仍然可以复制）」。
  *
- * 三件事：
- *   1) 管理员在后台**逐用户开通** API 控制台（不是所有人默认有）；
- *   2) 被授权的用户在自己的控制台生成 / 撤销 key，key 只存 SHA-256 哈希，
- *      明文只在创建那一次返回，之后列表永远只给 prefix；
+ * 所以这一版：
+ *   1) **不再需要管理员逐用户授权**：任何登录用户打开 /api-console，
+ *      若一把 key 都没有就自动为他生成「默认密钥」，无需站长点任何按钮；
+ *   2) **明文持久化**：除 SHA-256 哈希（用于 Bearer 校验）外，库里另存
+ *      key_plain，列表接口把明文回给**本人**（该接口有登录态）。
+ *      关掉页面、刷新、隔天回来都能再复制，不再「只显示一次」；
  *   3) 第三方站点服务器拿 `Authorization: Bearer nk_...` 调 /api/open/v1/*，
- *      就能**以该用户的身份**查询 / 注册本站域名 —— 域名归属、配额、积分、
+ *      就能以该用户的身份查询 / 注册本站域名 —— 域名归属、配额、积分、
  *      保留名 / NL 定价、暂停开关、AI 审核全部走与网页注册同一套判定。
  *
- * 表用运行时 CREATE TABLE IF NOT EXISTS（与 app_auth_codes 同款），
- * 不改 schema.sql、不触发 CI 的远程 D1 初始化；老库首次用到时自动补齐。
+ * 权衡（站长明确要求可重复复制，照做）：明文进 D1 意味着数据库泄露即
+ * key 泄露。因此列表接口只在登录态下返回本人 key，开放 API 的 /me 仍只回
+ * 前缀；撤销 / 停用 / 封禁依然立即让 Bearer 失效，用户可自行撤销重发。
+ *
+ * 表用运行时 CREATE TABLE IF NOT EXISTS + 老库 ALTER 补列，不改 schema.sql、
+ * 不触发 CI 的远程 D1 初始化。
  */
 import { randomToken, sha256 } from './crypto.js';
 import { now } from './util.js';
@@ -22,23 +28,18 @@ const ensured = new WeakSet<object>();
 
 export const API_KEY_PREFIX = 'nk_';
 export const API_KEY_SCOPES = ['domains:read', 'domains:create'] as const;
+export const DEFAULT_KEY_NAME = '默认密钥';
 
 export async function ensureApiTables(env: any): Promise<void> {
   const db = env?.DB;
   if (!db) return;
   if (db && typeof db === 'object' && ensured.has(db as object)) return;
-  await db.prepare(`CREATE TABLE IF NOT EXISTS api_access (
-    user_id     INTEGER PRIMARY KEY,
-    enabled     INTEGER NOT NULL DEFAULT 1,
-    granted_by  INTEGER,
-    granted_at  INTEGER NOT NULL,
-    note        TEXT NOT NULL DEFAULT ''
-  )`).run();
   await db.prepare(`CREATE TABLE IF NOT EXISTS api_keys (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id         INTEGER NOT NULL,
     name            TEXT NOT NULL,
     key_hash        TEXT NOT NULL UNIQUE,
+    key_plain       TEXT NOT NULL DEFAULT '',
     key_prefix      TEXT NOT NULL,
     scopes          TEXT NOT NULL DEFAULT 'domains:read,domains:create',
     allowed_origins TEXT NOT NULL DEFAULT '',
@@ -49,6 +50,11 @@ export async function ensureApiTables(env: any): Promise<void> {
     created_at      INTEGER NOT NULL,
     revoked_at      INTEGER
   )`).run();
+  /* 老库在建表时还没有 key_plain 列：CREATE TABLE IF NOT EXISTS 不会补列，
+     显式 ALTER 一次；已存在时抛错直接忽略。新库由上面的定义带列。 */
+  try {
+    await db.prepare('ALTER TABLE api_keys ADD COLUMN key_plain TEXT NOT NULL DEFAULT \'\'').run();
+  } catch { /* 列已存在 */ }
   await db.prepare('CREATE INDEX IF NOT EXISTS idx_api_keys_user ON api_keys(user_id)').run();
   await db.prepare('CREATE INDEX IF NOT EXISTS idx_api_keys_hash ON api_keys(key_hash)').run();
   if (db && typeof db === 'object') ensured.add(db as object);
@@ -82,39 +88,15 @@ export function originAllowed(allowed: string[], originHeader: unknown): boolean
   return allowed.includes(host);
 }
 
-export async function apiAccessOf(env: any, userId: number) {
-  await ensureApiTables(env);
-  const r: any = await env.DB.prepare(
-    'SELECT enabled, granted_by, granted_at, note FROM api_access WHERE user_id = ?'
-  ).bind(userId).first().catch(() => null);
-  return {
-    enabled: !!r && Number(r.enabled) === 1,
-    grantedBy: r ? Number(r.granted_by) : null,
-    grantedAt: r ? Number(r.granted_at) : 0,
-    note: r ? String(r.note || '') : '',
-  };
-}
-
-/** 开通 / 关闭。关闭时把该用户所有 key 一起停用，访问立即失效，不用逐个撤销。 */
-export async function setApiAccess(env: any, userId: number, enabled: boolean, by: number, note = '') {
-  await ensureApiTables(env);
-  const ts = now();
-  await env.DB.prepare(
-    `INSERT INTO api_access (user_id, enabled, granted_by, granted_at, note)
-     VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT(user_id) DO UPDATE SET enabled = excluded.enabled,
-       granted_by = excluded.granted_by, granted_at = excluded.granted_at,
-       note = excluded.note`
-  ).bind(userId, enabled ? 1 : 0, by, ts, String(note || '').slice(0, 200)).run();
-  if (!enabled) {
-    await env.DB.prepare('UPDATE api_keys SET enabled = 0 WHERE user_id = ?').bind(userId).run();
-  }
-}
-
+/**
+ * 列表视图（只给登录态的本人）：含明文，随时可复制。
+ * 撤销 / 停用状态照常回显；开放 API 鉴权另走 key_hash，不看这里的明文。
+ */
 export function publicKeyRow(r: any) {
   return {
     id: Number(r.id),
     name: String(r.name || ''),
+    key: String(r.key_plain || ''),
     prefix: String(r.key_prefix || ''),
     scopes: String(r.scopes || ''),
     allowedOrigins: parseAllowedOrigins(r.allowed_origins),
@@ -134,7 +116,7 @@ export async function listApiKeys(env: any, userId: number) {
   return (results || []).map(publicKeyRow);
 }
 
-/** 创建：明文只在返回值里出现这一次，库里只有 SHA-256 哈希。 */
+/** 创建：明文与哈希都落库，之后列表接口可随时再取回明文复制。 */
 export async function createApiKey(env: any, userId: number, name: string, originsRaw: unknown) {
   await ensureApiTables(env);
   const plain = API_KEY_PREFIX + randomToken(32);   // nk_ + 64 hex
@@ -145,11 +127,26 @@ export async function createApiKey(env: any, userId: number, name: string, origi
   const ts = now();
   await env.DB.prepare(
     `INSERT INTO api_keys
-     (user_id, name, key_hash, key_prefix, scopes, allowed_origins, enabled, use_count, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, 1, 0, ?)`
-  ).bind(userId, label, hash, prefix, API_KEY_SCOPES.join(','), origins.join(','), ts).run();
+     (user_id, name, key_hash, key_plain, key_prefix, scopes, allowed_origins, enabled, use_count, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, ?)`
+  ).bind(userId, label, hash, plain, prefix, API_KEY_SCOPES.join(','), origins.join(','), ts).run();
   const row: any = await env.DB.prepare('SELECT * FROM api_keys WHERE key_hash = ?').bind(hash).first();
   return { key: plain, record: publicKeyRow(row) };
+}
+
+/**
+ * 自动生成：任何登录用户，只要一把 key 都还没有，就立刻发一把默认密钥。
+ * 撤销 / 停用全部 key 后不会强行再塞一把（用户仍能点「新建」），
+ * 避免把用户刚刚清空的操作又覆盖掉。
+ */
+export async function ensureDefaultApiKey(env: any, userId: number) {
+  await ensureApiTables(env);
+  const row: any = await env.DB.prepare(
+    'SELECT id FROM api_keys WHERE user_id = ? LIMIT 1'
+  ).bind(userId).first().catch(() => null);
+  if (row) return { created: false, keys: await listApiKeys(env, userId) };
+  const made = await createApiKey(env, userId, DEFAULT_KEY_NAME, '');
+  return { created: true, key: made.key, keys: await listApiKeys(env, userId) };
 }
 
 export async function revokeApiKey(env: any, userId: number, id: number): Promise<boolean> {
@@ -179,6 +176,7 @@ export type ApiKeyAuth = {
  * 校验 Bearer key。返回构造成与 session 完全一致的 user（含 quota /
  * quotaUnlimited / raw），这样开放 API 能直接复用 createDomainCore。
  * 任何一环不过都返回 null，由路由统一回 401/403，不泄露账号是否存在。
+ * 注意：这里只认 key_hash，不读 key_plain，明文列只服务于控制台复制。
  */
 export async function verifyApiKey(c: any, raw: unknown): Promise<ApiKeyAuth | null> {
   const plain = String(raw || '').trim();
@@ -194,9 +192,6 @@ export async function verifyApiKey(c: any, raw: unknown): Promise<ApiKeyAuth | n
   if (!row) return null;
   if (Number(row.enabled) !== 1 || row.revoked_at) return null;
   if (String(row.user_status) === 'banned') return null;
-
-  const access = await apiAccessOf(c.env, Number(row.user_id));
-  if (!access.enabled) return null;
 
   const allowed = parseAllowedOrigins(row.allowed_origins);
   if (!originAllowed(allowed, c.req.header('origin'))) return null;
