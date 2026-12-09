@@ -353,6 +353,14 @@ async function run() {
   const broken2 = routes.replace('skipCaptcha: true', 'skipCaptcha: false');
   check(/skipCaptcha: false/.test(broken2) && /skipCaptcha: true/.test(routes),
     'F13 · 反向对照：不跳过滑块时 D10 会真的失败');
+  /* 形态层是 String.raw 模板：注释里出现反引号会提前闭合模板字符串，
+     esbuild 直接拒（CI 第 56 步真踩过）。锁死：正文里不得再有反引号。 */
+  const cssPart = css.split('String.raw`')[1] || '';
+  const cssEnd = cssPart.lastIndexOf('`;');
+  const cssBody = cssEnd < 0 ? '' : cssPart.slice(0, cssEnd);
+  check(cssBody.length > 1000 && !cssBody.includes('`'),
+    'F15 · 形态层 String.raw 正文零反引号（防止模板被注释提前闭合、Vite 构建失败）');
+
   const broken3 = css.replace('max-width: 1180px', 'max-width: 680px');
   check(/max-width: 680px/.test(broken3) && !/max-width: 680px/.test(css),
     'F14 · 反向对照：把控制台缩回 680px 单栏时 F7b 会真的失败');

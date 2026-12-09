@@ -33,8 +33,8 @@ html[data-page="api-console"] body .ak-bar .lang-switch button {
 }
 
 /* 全局皮肤另有两条会盖住工作台：
-   ① `pre` 的代码块底色 / 大圆角（会把反色终端洗成浅蓝卡片）
-   ② `tbody tr` 的 stagger 入场动画（首屏 0.28s 内整行近乎透明）
+   ① 全局 pre 代码块底色 / 大圆角（会把反色终端洗成浅蓝卡片）
+   ② 全局表格行的 stagger 入场动画（首屏 0.28s 内整行近乎透明）
    用本页限定 + 更高特异性锁死，让密钥表打开即刻可读、终端保持反色。 */
 html[data-page="api-console"] body pre.ak-term {
   background: var(--zx-ink) !important;
