@@ -62,6 +62,25 @@ curl -sS -X POST "https://nic.299282.xyz/api/open/v1/domains" \
   -d '{"label":"mysite","root":"noxc.uk","note":"from my site"}'
 ```
 
+## Quota and applying for unlimited
+
+Domains registered through your API key **belong to your account**: they are
+written to the site's `subdomains` table, consume your quota and points, go
+through your review, and show up in "My domains". The third-party site keeps
+no copy.
+
+When you are close to the limit, use the quota bar at the top of
+`/api-console` to apply for unlimited quota with a short reason. The owner
+reviews it in the admin "Quota requests" tab (with your current quota, usage
+and reason) and approves or rejects, optionally with a note:
+
+- **Approved**: quota becomes `-1` (unlimited); neither website nor API
+  registrations hit the count limit anymore. **Points are still charged** —
+  an empty balance still fails.
+- **Rejected**: quota is unchanged; you may re-apply with a better reason.
+
+Only one pending request per account; unlimited accounts do not need one.
+
 ## Same rules as the website
 
 `POST /domains` reuses the website's own registration code path — no bypass:

@@ -29,6 +29,11 @@ type Cfg = {
   keys: KeyRow[]; autoCreated: boolean; scopes: string[]; base: string;
   endpoints: { method: string; path: string; desc: string }[];
 };
+type Quota = {
+  email: string; quota: number; quotaUnlimited: boolean; used: number;
+  request: { id: number; reason: string; status: string; reviewNote: string; createdAt: number } | null;
+  hasPending: boolean; canApply: boolean;
+};
 
 const MOON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.7 14.3A9 9 0 0 1 9.7 3.3 9 9 0 1 0 20.7 14.3Z"/></svg>';
 const SUN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4V2m0 20v-2m8-8h2M2 12h2m13.66-5.66 1.41-1.41M4.93 19.07l1.41-1.41m11.32 0 1.41 1.41M4.93 4.93l1.41 1.41M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z"/></svg>';
@@ -37,6 +42,9 @@ const fmt = (t: number | null) => t ? new Date(t).toLocaleDateString('zh-CN') : 
 export default function ApiConsolePage() {
   const [authed, setAuthed] = useState(() => !!(readUserCache() && readUserCache().id));
   const [cfg, setCfg] = useState<Cfg | null>(null);
+  const [quota, setQuota] = useState<Quota | null>(null);
+  const [reason, setReason] = useState('');
+  const [quotaBusy, setQuotaBusy] = useState(false);
   const [err, setErr] = useState<string>('');
   const [msg, setMsg] = useState<{ text: string; err: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -53,6 +61,8 @@ export default function ApiConsolePage() {
     try {
       const d = await api.get('/api/api-keys');
       setCfg(d); setErr('');
+      /* 配额概况与申请状态：API 注册的域名占的就是这个账号的额度 */
+      api.get('/api/quota-request/mine').then((q) => setQuota(q)).catch(() => setQuota(null));
     } catch (e: any) {
       setErr(e?.message || '配置载入失败');
       setCfg(null);
@@ -87,6 +97,19 @@ export default function ApiConsolePage() {
       await load();
     } catch (e: any) { setMsg({ text: e?.message || '创建失败', err: true }); }
     finally { setBusy(false); }
+  };
+
+  const applyQuota = async () => {
+    setQuotaBusy(true); setMsg(null);
+    try {
+      await api.post('/api/quota-request', { reason });
+      setReason('');
+      setMsg({ text: '已提交，站长会在后台「配额申请」里看到并审核。', err: false });
+      const q = await api.get('/api/quota-request/mine');
+      setQuota(q);
+      toast('申请已提交');
+    } catch (e: any) { setMsg({ text: e?.message || '提交失败', err: true }); }
+    finally { setQuotaBusy(false); }
   };
 
   const act = async (id: number, path: 'revoke' | 'toggle', body: any = {}) => {
@@ -227,6 +250,40 @@ export default function ApiConsolePage() {
           <div className="ak-empty">loading…</div>
         ) : (
           <>
+            {/* 配额横条：API 注册的域名占本账号额度，这里可申请不限量 */}
+            <div className="ak-quota">
+              <div className="ak-quota-l">
+                <div className="ak-quota-k" data-en="QUOTA">配额</div>
+                <div className="ak-quota-v">
+                  <b>{quota ? (quota.quotaUnlimited ? '∞ 不限量' : quota.quota) : '—'}</b>
+                  <span> / {quota ? `已用 ${quota.used}` : '已用 —'}</span>
+                </div>
+                <div className="ak-hint" data-en="Domains registered through your API keys count against this quota.">
+                  透过你的 API key 注册的域名都算在这个账号名下，占这里的额度。
+                </div>
+              </div>
+              <div className="ak-quota-r">
+                {quota && quota.quotaUnlimited ? (
+                  <span className="ak-badge ok" data-en="UNLIMITED GRANTED">已获无限配额</span>
+                ) : quota && quota.hasPending ? (
+                  <span className="ak-badge" data-en="PENDING REVIEW">申请待审核</span>
+                ) : quota && quota.request && quota.request.status === 'rejected' ? (
+                  <span className="ak-badge off" data-en="LAST REQUEST REJECTED">上次申请被驳回</span>
+                ) : null}
+                {quota && quota.request && quota.request.reviewNote && (
+                  <div className="ak-hint" data-en="review note">站长备注：{quota.request.reviewNote}</div>
+                )}
+                {quota && quota.canApply && (
+                  <div className="ak-quota-f">
+                    <input className="ak-input" value={reason} onChange={(e) => setReason(e.target.value)}
+                      placeholder="申请理由：站点用途 / 预计域名数量" maxLength={300} />
+                    <button className="ak-btn primary" disabled={quotaBusy} onClick={() => void applyQuota()}
+                      data-en="APPLY UNLIMITED">申请无限配额</button>
+                  </div>
+                )}
+              </div>
+            </div>
+
             {/* 行内新建条：不是支付页那种卡片表单 */}
             <div className="ak-new">
               <div className="ak-field">

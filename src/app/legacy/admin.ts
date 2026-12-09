@@ -84,6 +84,7 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
     backup: ['数据备份', '导出 / 重新汇入'],
     ips: ['IP', '账号数', '邮箱', '最近注册', '状态', '操作'],
     emailreq: ['邮箱', '理由 / 联系方式', '状态', '时间', '操作'],
+    quotareq: ['申请人', '当前配额', '已用域名', '申请理由', '状态', '时间', '操作'],
     audit: ['时间', '用户', '动作', '对象', '详情'],
   };
   
@@ -248,6 +249,61 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
       bindSubActions(tb);
     }
   
+    /* ★ 无限配额申请：用户在前台提交，站长在这里看 / 批准 / 驳回。
+       批准 = users.quota 置 -1（与「配额/角色」里手填 -1 同一语义），
+       此后该账号网页注册与开放 API 注册都不再受数量上限约束。 */
+    if (tab === 'quotareq') {
+      const d = await api.get('/api/admin/quota-requests');
+      if (!d.items.length) return tb.innerHTML = '<tr><td colspan="7" class="empty">还没有配额申请</td></tr>';
+      const badge = (x) => x.status === 'pending'
+        ? '<span class="badge">待审核</span>'
+        : x.status === 'approved'
+          ? '<span class="badge inf">已批准 · ∞ 不限</span>'
+          : '<span class="badge danger">已驳回</span>';
+      tb.innerHTML = d.items.map((x) => `
+        <tr>
+          <td class="mono">${esc(x.email || ('#' + x.userId))}</td>
+          <td>${x.quotaUnlimited || x.quota < 0 ? '<span class="badge inf">∞ 不限</span>' : esc(String(x.quota))}</td>
+          <td class="mono">${x.used ?? 0}</td>
+          <td>${esc(x.reason || '-')}${x.reviewNote ? `<div class="hint">站长备注：${esc(x.reviewNote)}</div>` : ''}</td>
+          <td>${badge(x)}</td>
+          <td class="nowrap" style="color:var(--muted)">${fmtTime(x.createdAt)}</td>
+          <td class="right nowrap">
+            ${x.status === 'pending'
+              ? `<button class="btn sm ok" data-qr-approve="${x.id}" data-email="${esc(x.email)}">批准</button>
+                 <button class="btn sm danger" data-qr-reject="${x.id}" data-email="${esc(x.email)}">驳回</button>`
+              : '<span class="dim">已处理</span>'}
+          </td>
+        </tr>`).join('');
+      tb.querySelectorAll('[data-qr-approve]').forEach((b) => b.onclick = () => {
+        openModal('批准无限配额 · ' + b.dataset.email, `
+          <div class="alert">批准后会立刻把该用户的配额改为 <b>-1（不限量）</b>：
+          他透过 API key 在第三方站点注册的域名、以及网页注册，都不再受数量上限约束，
+          但积分、审核、暂停开关等规则照旧。</div>
+          <div class="field"><label>备注（选填，会显示给用户）</label><input id="qrNote" placeholder="如：合作站点，已核实用途"></div>
+          <div class="row end"><button class="btn" onclick="closeModal()">取消</button><button class="btn primary" id="qrOk">确认批准</button></div>`);
+        document.getElementById('qrOk').onclick = async () => {
+          try {
+            await api.post('/api/admin/quota-requests/' + b.dataset.qrApprove + '/approve',
+              { note: document.getElementById('qrNote')?.value || '' });
+            settingsFeedback('已批准，配额改为不限量'); closeModal(); load();
+          } catch (e) { settingsFeedback(e.message, 'err'); }
+        };
+      });
+      tb.querySelectorAll('[data-qr-reject]').forEach((b) => b.onclick = () => {
+        openModal('驳回申请 · ' + b.dataset.email, `
+          <div class="field"><label>驳回理由（会显示给用户）</label><input id="qrNote" placeholder="如：请先说明预计域名数量"></div>
+          <div class="row end"><button class="btn" onclick="closeModal()">取消</button><button class="btn danger" id="qrOk">确认驳回</button></div>`);
+        document.getElementById('qrOk').onclick = async () => {
+          try {
+            await api.post('/api/admin/quota-requests/' + b.dataset.qrReject + '/reject',
+              { note: document.getElementById('qrNote')?.value || '' });
+            settingsFeedback('已驳回'); closeModal(); load();
+          } catch (e) { settingsFeedback(e.message, 'err'); }
+        };
+      });
+    }
+
     if (tab === 'users') {
       const d = await api.get('/api/admin/users');
       tb.innerHTML = d.items.map((u) => `

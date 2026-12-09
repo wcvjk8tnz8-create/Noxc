@@ -35,6 +35,7 @@ export default function AdminPage() {
           <button className="tab" data-tab="locks">验证锁定</button>
           <button className="tab" data-tab="ips">同 IP 账号</button>
           <button className="tab" data-tab="emailreq">邮箱申请</button>
+          <button className="tab" data-tab="quotareq">配额申请</button>
           <button className="tab" data-tab="settings">站点设置</button>
           <button className="tab" data-tab="backup">数据备份</button>
           <button className="tab" data-tab="audit">审计日志</button>

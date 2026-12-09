@@ -118,6 +118,29 @@ html[data-page="api-console"] body .ak-table tbody tr {
 .ak-stat b { display: block; font-size: 21px; font-weight: 850; color: var(--zx-ink); line-height: 1.2; }
 .ak-stat span { display: block; font-size: 10px; letter-spacing: .6px; color: var(--zx-muted); margin-top: 2px; }
 
+/* ── 配额横条：左信息 / 右操作，方角细线，不是支付页的居中卡片 ──── */
+.ak-quota {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  gap: 20px; flex-wrap: wrap;
+  margin-top: 16px; padding: 13px 15px;
+  border: 1px solid var(--zx-hair); border-left: 3px solid var(--zx-blue);
+  border-radius: 4px; background: var(--zx-paper);
+}
+.ak-quota-l { min-width: 220px; flex: 1 1 320px; }
+.ak-quota-r { min-width: 220px; flex: 1 1 320px; display: flex; flex-direction: column; gap: 7px; align-items: flex-start; }
+.ak-quota-k {
+  font-family: var(--mono, monospace); font-size: 10.5px; letter-spacing: .6px;
+  text-transform: uppercase; color: var(--zx-muted);
+}
+.ak-quota-v {
+  font-family: var(--mono, monospace); line-height: 1.3; margin: 3px 0 5px;
+}
+.ak-quota-v b { font-size: 20px; font-weight: 850; color: var(--zx-ink); }
+.ak-quota-v span { font-size: 12px; color: var(--zx-muted); }
+.ak-quota-f { display: flex; gap: 8px; flex-wrap: wrap; width: 100%; }
+.ak-quota-f .ak-input { flex: 1 1 190px; min-width: 0; }
+.ak-quota-f .ak-btn { flex: 0 0 auto; }
+
 /* ── 行内新建条（不是卡片里的表单） ──────────────────────────────── */
 .ak-new {
   display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px; align-items: end;
@@ -268,6 +291,9 @@ html[data-page="api-console"] body .ak-table tbody tr {
   .ak-stats { width: 100%; }
   .ak-stat { flex: 1 1 33%; min-width: 0; padding: 8px 10px; }
   .ak-new { grid-template-columns: 1fr; }
+  .ak-quota { flex-direction: column; gap: 12px; }
+  .ak-quota-f { flex-direction: column; }
+  .ak-quota-f .ak-btn { width: 100%; }
   .ak-new .ak-btn { grid-column: auto; }
   .ak-keycell { min-width: 210px; }
 }

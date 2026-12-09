@@ -72,6 +72,19 @@ BODY = '''
         <div class="ak-stat"><b>18</b><span>调用</span></div>
       </div>
     </div>
+    <div class="ak-quota">
+      <div class="ak-quota-l">
+        <div class="ak-quota-k">配额</div>
+        <div class="ak-quota-v"><b>5</b><span> / 已用 3</span></div>
+        <div class="ak-hint">透过你的 API key 注册的域名都算在这个账号名下，占这里的额度。</div>
+      </div>
+      <div class="ak-quota-r">
+        <div class="ak-quota-f">
+          <input class="ak-input" placeholder="申请理由：站点用途 / 预计域名数量">
+          <button class="ak-btn primary">申请无限配额</button>
+        </div>
+      </div>
+    </div>
     <div class="ak-new">
       <div class="ak-field"><label>站点备注</label><input class="ak-input" placeholder="my-blog / shop.example.com"></div>
       <div class="ak-field"><label>允许来源（选填）</label><input class="ak-input" placeholder="shop.example.com"></div>
@@ -173,6 +186,8 @@ def main():
                 termBg: ts.backgroundColor, cardBg: cs.backgroundColor,
                 panels: document.querySelectorAll('.ak-panels').length,
                 payCards: document.querySelectorAll('.np-card, .np-main').length,
+                quotaBar: document.querySelectorAll('.ak-quota').length,
+                quotaApply: Array.from(document.querySelectorAll('.ak-quota button')).filter(b => b.textContent.includes('申请无限配额')).length,
                 bigPills: Array.from(document.querySelectorAll('button')).filter(b =>
                   parseFloat(getComputedStyle(b).borderRadius) >= 100).length
               };
@@ -185,6 +200,8 @@ def main():
                   f'[{label}] 2 把 key 都显示明文且有「复制」按钮（可重复复制）')
             check(m['termBg'] != m['cardBg'] and m['panels'] == 1,
                   f'[{label}] 反色终端面板与卡片底色有反差（{m["termBg"]} / {m["cardBg"]}）')
+            check(m['quotaBar'] == 1 and m['quotaApply'] == 1,
+                  f'[{label}] 配额横条与「申请无限配额」入口在工作台首屏可见')
             check(m['payCards'] == 0 and m['bigPills'] == 0,
                   f'[{label}] 没有支付页的居中卡 / 999px 大胶囊按钮（界面确实不同）')
 

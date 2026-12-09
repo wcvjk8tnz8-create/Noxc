@@ -276,6 +276,9 @@ jobs:
       # 宽幅工作台实拍：明暗 / iPad 横竖 / iPhone，确认与支付页不是一套形状语言
       - name: API 控制台浏览器实拍
         run: python3 scripts/api-console-render.py
+      # 无限配额申请：用户提交 → 后台审核 → 批准后 API 注册不再受配额限制
+      - name: 无限配额申请回归
+        run: npx tsx scripts/quota-request-regression.ts
       - name: 切回 Node 20（构建与部署沿用既有版本）
         uses: actions/setup-node@v4
         with:

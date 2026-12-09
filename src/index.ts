@@ -55,6 +55,7 @@ import { createAppRoutes } from './routes/app.js';
 import appAuthRoutes, { authorizePage } from './routes/appAuth.js';
 import { energyRoutes, energyAdminRoutes } from './routes/energy.js';
 import { userKeyRoutes, openApiRoutes } from './routes/apiKeys.js';
+import { userQuotaRequestRoutes, adminQuotaRequestRoutes } from './routes/quotaRequests.js';
 
 const app = new Hono();
 
@@ -459,6 +460,8 @@ app.route('/api/subdomains', delegationRoutes);
    管理端挂在 /api/admin/* 的 requireAdmin 之后、adminRoutes 之前。 */
 app.route('/api/admin/energy', energyAdminRoutes);
 app.route('/api/energy', energyRoutes);
+/* 无限配额申请（后台审核）：具名导入，不进 App 契约扫描 */
+app.route('/api/admin', adminQuotaRequestRoutes);
 app.route('/api/admin', adminRoutes);
 /* 数据备份：子域名 / 用户 CSV + 站点设置 JSON，可重新汇入（仅管理员） */
 app.route('/api/admin/backup', backupRoutes);
@@ -476,7 +479,12 @@ app.route('/api/abuse', abuseRoutes);
    注册域名复用 createDomainCore，与网页注册同一套配额 / 积分 / 审核判定。 */
 app.route('/api/open/v1', openApiRoutes);
 
-/* 用户自己的 API 控制台：需要网页登录态，且必须由管理员逐用户授权。 */
+/* 无限配额申请：需网页登录态，用户查看概况 / 提交申请 / 看结果 */
+app.use('/api/quota-request', requireAuth);
+app.use('/api/quota-request/*', requireAuth);
+app.route('/api/quota-request', userQuotaRequestRoutes);
+
+/* 用户自己的 API 控制台：需要网页登录态，登录后自动生成默认密钥。 */
 app.use('/api/api-keys', requireAuth);
 app.use('/api/api-keys/*', requireAuth);
 app.route('/api/api-keys', userKeyRoutes);
