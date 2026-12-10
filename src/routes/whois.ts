@@ -8,6 +8,10 @@ import { UNLIMITED_POINTS, ensurePoints, domainCost } from '../lib/points.js';
 import { pointRules } from './points.js';
 import { lookupExternal, isValidDomain, isDnsheDomain, getCached, getCachedAny, setCached } from '../lib/whoisExt.js';
 import { detectHosting, customPanel } from '../lib/hosting.js';
+import {
+  loadPartnerConfig, partnerStatus, partnerRootFor, partnerWhoisLookup,
+  partnerErrorMessage,
+} from '../lib/partnerApi.js';
 
 const app = new Hono();
 
@@ -44,6 +48,15 @@ async function holderMode(env) {
 app.get('/whois', async (c) => {
   const raw = String(c.req.query('name') || c.req.query('q') || c.req.query('fqdn') || '').trim().toLowerCase();
   if (!raw) return fail(c, '请输入要查询的域名');
+
+  /* 合作方后缀（fj.kg / awa.bz）：走 Zerexa NOXC 接口查权威注册信息。
+     必须放在 matchRoot / externalWhois 之前 —— 这些后缀不在本站 rootDomains
+     里，旧逻辑会把 hello.fj.kg 当「外部域名」丢给 RDAP，而 PSL 类后缀
+     在 RDAP 根本查不到。 */
+  let pcfg: any = null;
+  try { pcfg = await loadPartnerConfig(c.env); } catch { /* 配置读失败按普通域名处理 */ }
+  const proot = pcfg ? partnerRootFor(pcfg.roots, raw) : '';
+  if (proot) return partnerWhois(c, raw, proot, pcfg);
 
   // 多根域名：先判断输入属于哪个根域名
   const root = matchRoot(c.env, raw)?.domain || defaultRoot(c.env);
@@ -111,6 +124,125 @@ app.get('/whois', async (c) => {
     })()),
   });
 });
+
+/* ---------------- 合作方域名 WHOIS（Zerexa / nic.fj.kg） ----------------
+   数据源：对方 GET /api/noxc/domain（NOXC_API.md 里唯一的权威注册详情端点）。
+   它强制 email 与所有者一致，本站用 partner_domains 里存的注册发起邮箱代查。
+
+   三道口径：
+   · 隐藏闸：站长没打开「显示可注册」时不请求对方、不泄漏接入事实
+   · 脱敏：对方返回的 domain.email 是明文所有者邮箱，按 whois_holder 的
+     masked / none / full 处理，管理员 / 本人可看全；缓存 key 带模式，
+     防止管理员的完整邮箱被公开用户从缓存读到
+   · 降级：对方挂了但有本地镜像 → 明确标 mirrorOnly，不冒充权威数据；
+     没有本地镜像 → 不猜邮箱、不编状态，引导去对方控制台
+*/
+async function partnerWhois(c: any, raw: string, proot: string, cfg: any) {
+  const st = partnerStatus(cfg);
+  const u = c.get('user');
+  const isAdmin = !!(u && u.role === 'admin');
+  const base = {
+    external: true,
+    externalLabel: '合作方域名',
+    partnerManaged: true,
+    partnerName: cfg.partnerName,
+    partnerRoot: proot,
+    source: 'zerexa-noxc',
+    query: raw,
+    domain: raw,
+    fqdn: raw,
+    rootDomain: proot,
+    externalLinks: [
+      { name: 'Zerexa 控制台', url: cfg.consoleUrl },
+      { name: 'ICANN Lookup', url: `https://lookup.icann.org/en/lookup?name=${encodeURIComponent(raw)}` },
+    ],
+  };
+
+  /* 隐藏时连一次对方请求都不发（与注册 /check /roots 的隐藏闸同一口径） */
+  if (!st.visible) {
+    return ok(c, {
+      ...base,
+      partnerHidden: true,
+      registered: null,
+      available: false,
+      error: '该后缀尚未开放注册',
+    });
+  }
+
+  const mode = await holderMode(c.env);
+  const label = raw.endsWith('.' + proot) ? raw.slice(0, -(proot.length + 1)) : '';
+  /* 缓存 key 带脱敏模式 + 是否本人/管理员，避免越权邮箱串缓存 */
+  const cacheKey = `partner:${raw}:${mode}${isAdmin ? ':admin' : ''}`;
+  const hit = await getCached(c.env.DB, cacheKey);
+  if (hit) return ok(c, { ...base, ...hit, cached: true, cachedAt: hit.cachedAt });
+
+  const lk: any = await partnerWhoisLookup(c.env, raw, cfg);
+  const maskHolder = (email: any) => {
+    const e = String(email || '').trim();
+    if (!e) return null;
+    /* 本人判定：镜像记录归属当前登录用户 */
+    const mine = !!(u && lk?.mirror && Number(lk.mirror.user_id) === Number(u.id));
+    if (isAdmin || mine) return e;
+    if (mode === 'none') return null;
+    if (mode === 'full') return e;
+    return maskEmail(e);
+  };
+
+  let data: any;
+  if (lk.ok && lk.domain) {
+    const d = lk.domain;
+    const ts = Number(d.created_at || d.noxc_created_at || 0);
+    data = {
+      registered: true,
+      authoritative: true,
+      mirrorOnly: false,
+      label: String(d.subdomain || label),
+      domainRoot: String(d.domain || proot),
+      nameservers: Array.isArray(d.nameservers) ? d.nameservers.map(String) : [],
+      status: Array.isArray(d.statuses) ? d.statuses.map(String) : [],
+      createdAt: ts ? new Date(ts).toISOString() : null,
+      whoisPrivacy: (d.whoisPrivacy ?? d.whois_privacy_enabled ?? null) as boolean | null,
+      holder: maskHolder(d.email),
+      managedBy: String(d.managedBy || ''),
+      manageable: !!d.manageable,
+      consoleUrl: String(cfg.consoleUrl || ''),
+    };
+    await setCached(c.env.DB, cacheKey, data);
+  } else if (lk.mirror) {
+    /* 对方暂不可用 / 镜像不一致：只展示本站镜像，明确标注不是权威数据 */
+    const ts = Number(lk.mirror.local_created_at || lk.mirror.mirror_at || 0);
+    const stale = await getCachedAny(c.env.DB, cacheKey);
+    data = {
+      registered: true,
+      authoritative: false,
+      mirrorOnly: true,
+      partnerUnavailable: true,
+      partnerCode: String(lk.code || ''),
+      label,
+      domainRoot: proot,
+      nameservers: stale?.nameservers || [],
+      status: [String(lk.mirror.local_status || '已注册')],
+      createdAt: ts ? new Date(ts).toISOString() : null,
+      holder: maskHolder(lk.mirror.owner_email),
+      consoleUrl: String(lk.mirror.console_url || cfg.consoleUrl || ''),
+      error: lk.code === 'DOMAIN_NOT_FOUND'
+        ? '本站有该域名的注册镜像，但 Zerexa 侧查不到；两侧数据可能不同步，请以对方控制台为准'
+        : `Zerexa 注册详情暂不可用：${partnerErrorMessage(String(lk.code || ''), String(lk.message || '')) || '请稍后再试'}。以下为本站镜像记录`,
+    };
+    /* 降级结果不写新鲜缓存，免得对方恢复后还一直显示旧镜像 */
+  } else {
+    const stale = await getCachedAny(c.env.DB, cacheKey);
+    data = {
+      registered: null,
+      authoritative: false,
+      partnerCode: String(lk.code || ''),
+      error: String(lk.message || '暂无法查询该合作域名的注册信息'),
+      stale: stale || null,
+    };
+  }
+
+  return ok(c, { ...base, ...data });
+}
 
 /* ---------------- 外部域名（可查任意域名） ---------------- */
 async function externalWhois(c, domain, root) {

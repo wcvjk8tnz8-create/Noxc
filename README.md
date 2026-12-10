@@ -3544,3 +3544,46 @@ Worker 出口与沙盒出口不同：站长在后台点一次「联调测试」�
 已配置；若仍 503，就把提示发回 user94 让他检查 Worker 里的 secret。
 token 未写入任何文件、未回显，联调通过后仍建议轮换。
 前端 JS 改了，**强清一次缓存**后台才会显示「联调测试」按钮与旧文案。
+
+
+#### Z.32.5 · 加入 Zerexa 域名 WHOIS 查询（2026-12-10）
+
+**触发**：站长「加入 zerexa 域名的 whois 查询」。此前 `hello.fj.kg` 会走
+`externalWhois` 丢给 RDAP —— `fj.kg` / `awa.bz` 是 PSL 类后缀，RDAP 查不到，
+公开 WHOIS 页对合作域名等于查了个寂寞。
+
+**查的是对方的权威数据，不是本地镜像**
+`NOXC_API.md` 里**没有独立 whois 端点**，唯一权威注册详情是
+`GET /api/noxc/domain?email=&fqdn=`，返回 NS / WHOIS 隐私 / statuses /
+注册时间 / 所有者邮箱。但该端点**强制校验 email 与所有者一致**
+（否则 `403 EMAIL_MISMATCH`），而公开 WHOIS 查询者显然不知道所有者邮箱。
+所以本站用 `partner_domains.owner_email`（注册时存的发起邮箱）代查 ——
+本站本来就是注册发起方，凭据合法；这是「代查」不是「猜邮箱」。
+
+**四道口径**
+
+1. **隐藏闸**：站长没打开「显示可注册」时，合作域名 WHOIS 不发一次对方请求，
+   也不泄漏「已接入」的事实，只回 `partnerHidden`。
+2. **邮箱脱敏**：对方返回的 `domain.email` 是**明文所有者邮箱**。按站内既有
+   `whois_holder` 口径 masked / none / full 处理，管理员与本人可看全。
+   **缓存 key 带脱敏模式 + admin 标记**，防止管理员的完整邮箱被公开用户
+   从共享缓存里读到（`partner:<fqdn>:<mode>[:admin]`，复用 `whois_cache`
+   6 小时 TTL，高频查询零额外 D1 / 零对方请求）。
+3. **上游失败降级**：对方 503 / 超时 / `DOMAIN_NOT_FOUND` 但本地有镜像 →
+   展示本站镜像并明确标 `mirrorOnly / partnerUnavailable / authoritative:false`，
+   不冒充权威、不写新鲜缓存（对方恢复后下次即取权威数据）。
+4. **无镜像不编**：不是通过本站注册的 `xxx.fj.kg` 拿不到 email →
+   不猜、不伪造 registered 状态，回 `NOT_LOCAL_MIRROR` 并给出去
+   Zerexa 控制台 / ICANN Lookup 的入口。
+
+**边界**：本站自有域名 `hello.noxc.uk` 仍走原 `lookupLabel`，合作分支挂在
+`matchRoot / externalWhois` **之前**且只匹配配置里的最长合作后缀
+（`awa.bz` 不会被误判成 `bz`）。本次**没加**新端点、没改 schema.sql、
+没动注册页「Spaceship / 托管到 zerexa」的 Z.33 待办。
+
+**验证**：专项回归 **131 项**（+L 段 19 项真跑 Hono + mock 对方
+`/api/noxc/domain`：隐藏零请求、权威详情字段、Bearer 与 email/fqdn 参数、
+脱敏零泄漏、缓存命中零请求、管理员 key 隔离、`whois_holder=none`、
+503 降级镜像不冒充权威、无镜像不编、普通域名不受影响、
+合作分支挂载顺序与删分支反向对照；H21 静态防回流），既有 20 套回归全绿。
+中英文档同步写明「合作后缀的 WHOIS 由 Zerexa NOXC 接口提供」。

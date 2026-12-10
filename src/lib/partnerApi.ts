@@ -255,6 +255,79 @@ export async function isConfiguredPartnerRoot(env: any, root: string): Promise<b
 
 /* ─────────────────────────── HTTP 适配器 ─────────────────────────── */
 
+/** 在已配置的合作后缀里做最长匹配：xxx.fj.kg → fj.kg（不会把 bz 误判成 awa.bz）。 */
+export function partnerRootFor(roots: string[], fqdn: string): string {
+  const d = normalizeDomain(fqdn);
+  let best = '';
+  for (const r of roots || []) {
+    const n = normalizeDomain(r);
+    if (n && (d === n || d.endsWith('.' + n)) && n.length > best.length) best = n;
+  }
+  return best;
+}
+
+/**
+ * 合作域名 WHOIS 数据源（2026-12-10 新增）。
+ *
+ * 对方 NOXC_API.md 没有独立的 whois 端点；权威注册信息在
+ *   GET /api/noxc/domain?email=&fqdn=
+ * 但该端点**强制校验 email 与域名所有者一致**（EMAIL_MISMATCH），
+ * 公开 WHOIS 查询者当然不知道所有者邮箱。所以这里用本站 `partner_domains`
+ * 里存的注册发起邮箱代查 —— 本站本来就是注册发起方，凭据合法。
+ *
+ * ★ 返回的 `domain.email` 是所有者明文邮箱：调用方（whois.ts）**必须**
+ *   按 whois_holder 的 masked / none / full 口径脱敏后才能吐给公开接口，
+ *   绝不原样返回。缓存里也只存脱敏后的结果。
+ *
+ * 不是通过本站注册的域名（Zerexa 侧自己用户注册）本地没有镜像 → 拿不到
+ * email → 不猜、不编，明确回 NOT_LOCAL_MIRROR 让前端引导去对方控制台。
+ */
+export async function partnerWhoisLookup(env: any, fqdn: string, cfg?: PartnerCfg) {
+  /* 公开 WHOIS 是高频路径：调用方已加载过配置就直接复用，省一次 settings 全表读。 */
+  const conf = cfg || await loadPartnerConfig(env);
+  const root = partnerRootFor(conf.roots, fqdn);
+  if (!root) return { notPartner: true as const };
+
+  let mirror: any = null;
+  try {
+    mirror = await env.DB.prepare(
+      `SELECT pd.partner_fqdn, pd.partner_id, pd.owner_email, pd.console_url, pd.created_at AS mirror_at,
+              s.status AS local_status, s.created_at AS local_created_at, s.user_id
+         FROM partner_domains pd
+         LEFT JOIN subdomains s ON s.id = pd.subdomain_id
+        WHERE pd.partner_fqdn = ?`
+    ).bind(normalizeDomain(fqdn)).first();
+  } catch { /* 表还没建（没注册过任何合作域名）→ 当作无镜像 */ }
+
+  if (!mirror) {
+    return {
+      ok: false as const, code: 'NOT_LOCAL_MIRROR',
+      message: '该域名不是通过本站注册的，本站没有它的所有者信息，无法代查 Zerexa 侧注册详情',
+      root, cfg: conf, mirror: null,
+    };
+  }
+  const target = String(mirror.partner_fqdn || normalizeDomain(fqdn));
+  const email = String(mirror.owner_email || '');
+  if (!email) {
+    return {
+      ok: false as const, code: 'MIRROR_EMAIL_MISSING',
+      message: '本站镜像记录缺少所有者邮箱，无法向 Zerexa 代查注册详情',
+      root, cfg: conf, mirror,
+    };
+  }
+
+  const call = await partnerCall(env, conf,
+    `${conf.endpoints.domain}?${qs({ email, fqdn: target })}`);
+  return {
+    ok: call.ok,
+    domain: (call.data?.domain || null) as any,
+    code: call.code,
+    message: call.message,
+    status: call.status,
+    root, cfg: conf, mirror,
+  };
+}
+
 function joinUrl(base: string, path: string): string {
   const p = String(path || '').trim();
   if (/^https?:\/\//i.test(p)) return p;

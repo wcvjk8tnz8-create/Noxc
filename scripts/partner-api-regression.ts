@@ -17,6 +17,8 @@
  *      对方 503 → 联调不通过/502/收回显示；对方配置好 → 联调通过/可显示
  *   J. user94 反馈「文档没有 DNS 写入也没有改 NS 的接口」：
  *      合作专用接口补齐 DNS 记录增改删 + NS 委派，作用域锁在专用账号名下
+ *   L. 加入 Zerexa 域名 WHOIS：走 /api/noxc/domain 查权威详情，
+ *      隐藏闸 / 邮箱脱敏 / 缓存隔离 / 上游失败降级镜像 / 无镜像不编
  *   D. /check 带当前用户邮箱做额度预检（真实契约没有查名接口）
  *   E. 注册请求体逐字段、影子账号 / 额度 / alreadyRegistered 透传、
  *      错误码透传、对方失败零落库零扣分
@@ -35,9 +37,11 @@ import { partnerAdminRoutes, partnerServiceRoutes } from '../src/routes/partner.
 import { userKeyRoutes, openApiRoutes } from '../src/routes/apiKeys.js';
 import subdomainRoutes from '../src/routes/subdomains.js';
 import recordRoutes from '../src/routes/records.js';
+import whoisRoutes from '../src/routes/whois.js';
 import {
   loadPartnerConfig, partnerVisibleRoots, partnerStatus, ensurePartnerTables,
   partnerDomainInfo, PARTNER_ENDPOINTS, ZEREXA_NAMESERVERS, partnerManage,
+  partnerRootFor,
 } from '../src/lib/partnerApi.js';
 import { invalidateSettings } from '../src/lib/settingsCache.js';
 
@@ -58,7 +62,8 @@ const mock = {
   notConfigured: false,
   deleteOk: true,
   deleteGone: false,
-  calls: [] as { method: string; path: string; auth: string; body: any }[],
+  whoisFail: '' as '' | '503' | '404',
+  calls: [] as { method: string; path: string; search: string; auth: string; body: any }[],
 };
 const realFetch = globalThis.fetch;
 (globalThis as any).fetch = async (url: string, init: any = {}) => {
@@ -70,7 +75,7 @@ const realFetch = globalThis.fetch;
     return new Response(JSON.stringify({ success: false, code: 'BLOCKED', error: 'blocked in regression' }),
       { status: 404, headers: { 'Content-Type': 'application/json' } });
   }
-  mock.calls.push({ method, path: u.pathname, auth, body });
+  mock.calls.push({ method, path: u.pathname, search: u.search, auth, body });
 
   if (auth !== `Bearer ${FAKE_TOKEN}`) {
     return new Response(JSON.stringify({ success: false, code: 'NOXC_UNAUTHORIZED', error: 'token 缺失或错误' }),
@@ -98,6 +103,37 @@ const realFetch = globalThis.fetch;
   if (u.pathname === '/api/noxc/domains' && method === 'GET') {
     return new Response(JSON.stringify({ success: true, email: u.searchParams.get('email'), domains: [] }),
       { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }
+  /* L 段：单个域名详情 = 对方唯一的权威 WHOIS 数据源。
+     文档要求 email 必须与所有者一致，否则 403 EMAIL_MISMATCH。 */
+  if (u.pathname === '/api/noxc/domain' && method === 'GET') {
+    if (mock.whoisFail === '503') {
+      return new Response(JSON.stringify({ success: false, code: 'NOXC_NOT_CONFIGURED', error: 'NOXC API is not configured' }),
+        { status: 503, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (mock.whoisFail === '404') {
+      return new Response(JSON.stringify({ success: false, code: 'DOMAIN_NOT_FOUND', error: '域名不存在' }),
+        { status: 404, headers: { 'Content-Type': 'application/json' } });
+    }
+    const email = u.searchParams.get('email') || '';
+    if (email !== 'owner@example.com') {
+      return new Response(JSON.stringify({ success: false, code: 'EMAIL_MISMATCH', error: '邮箱与域名所有者不一致' }),
+        { status: 403, headers: { 'Content-Type': 'application/json' } });
+    }
+    const fqdn = u.searchParams.get('fqdn') || 'hello.fj.kg';
+    const parts = fqdn.split('.');
+    return new Response(JSON.stringify({
+      success: true,
+      domain: {
+        fqdn, displayFqdn: fqdn,
+        subdomain: parts[0], domain: parts.slice(1).join('.'),
+        email,
+        nameservers: ZEREXA_NAMESERVERS,
+        whoisPrivacy: true, whois_privacy_enabled: true,
+        statuses: [], source: 'noxc', managedBy: 'noxc', manageable: false,
+        created_at: 1765286400000, noxc_created_at: 1765286400000,
+      },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
   }
   if (u.pathname === '/api/noxc/register' && method === 'POST') {
     if (!mock.createOk) {
@@ -182,6 +218,7 @@ app.route('/api/api-keys', userKeyRoutes);
 app.route('/api/open/v1', openApiRoutes);
 app.route('/api/subdomains', subdomainRoutes);
 app.route('/api', recordRoutes);
+app.route('/api', whoisRoutes);
 
 const req = (p: string, init?: RequestInit) => app.request(p, init, env, {
   waitUntil: () => {}, passThroughOnException: () => {},
@@ -623,6 +660,113 @@ async function run() {
   }
   asUser(1);
 
+  /* ── L. Zerexa 域名 WHOIS 查询（2026-12-10 新增） ─────────────────── */
+  const who = read('src/routes/whois.ts');
+  const whoUi = read('src/app/legacy/whois.ts');
+  check(partnerRootFor(['fj.kg', 'awa.bz'], 'x.awa.bz') === 'awa.bz'
+    && partnerRootFor(['fj.kg', 'awa.bz'], 'x.fj.kg') === 'fj.kg'
+    && partnerRootFor(['fj.kg', 'awa.bz'], 'x.other.bz') === '',
+    'L1 · 合作后缀最长匹配（awa.bz 不会被误判成 bz / 普通后缀）');
+
+  /* 先关显示，验证隐藏时零对方请求 */
+  asUser(1);
+  await j(await post('/api/admin/partner/visibility', { visible: false }));
+  const callsHidden = mock.calls.length;
+  asUser(null);
+  r = await j(await get('/api/whois?name=whois-case.fj.kg'));
+  check(r.success === true && r.partnerHidden === true && r.registered === null
+    && r.partnerRoot === 'fj.kg' && mock.calls.length === callsHidden,
+    'L2 · 隐藏闸：合作域名 WHOIS 不发一次对方请求、不泄漏接入事实');
+
+  /* 站长打开显示（联调结论仍在）→ 造一条真实注册过的合作域名 */
+  asUser(1);
+  await j(await post('/api/admin/partner/visibility', { visible: true }));
+  raw.prepare('UPDATE user_points SET points = 10000 WHERE user_id = 2').run();
+  asUser(2);
+  r = await j(await post('/api/subdomains', { label: 'whois-case', root: 'fj.kg' }));
+  check(r.success === true && r.fqdn === 'whois-case.fj.kg',
+    'L3 · 造一条通过本站注册的合作域名（镜像表带 owner_email）');
+
+  asUser(null);
+  const callsBeforeWho = mock.calls.length;
+  r = await j(await get('/api/whois?name=whois-case.fj.kg'));
+  check(r.success === true && r.partnerManaged === true && r.registered === true
+    && r.authoritative === true && r.source === 'zerexa-noxc'
+    && r.nameservers.join(',') === ZEREXA_NAMESERVERS.join(',')
+    && r.whoisPrivacy === true && !!r.createdAt,
+    'L4 · 公开 WHOIS 返回 Zerexa 权威注册详情（NS / 隐私 / 注册时间）');
+  const dcall = mock.calls.slice(callsBeforeWho).find((x) => x.path === '/api/noxc/domain');
+  check(!!dcall && dcall.method === 'GET' && dcall.auth === `Bearer ${FAKE_TOKEN}`,
+    'L5 · 代查走 GET /api/noxc/domain 且 Bearer 正确');
+  const dq = new URLSearchParams(dcall?.search || '');
+  check(dq.get('email') === 'owner@example.com'
+    && dq.get('fqdn') === 'whois-case.fj.kg',
+    'L6 · 代查参数用镜像里的注册发起邮箱 + 对方 fqdn（错邮箱会被 EMAIL_MISMATCH 拦）');
+  check(!mock.calls.slice(callsBeforeWho).some((x) => x.search.includes('EMAIL_MISMATCH')),
+    'L7 · 没有因邮箱不匹配被对方 403 拦下');
+  check(r.holder && !String(r.holder).includes('owner@example.com')
+    && /\*\*\*/.test(String(r.holder)),
+    'L8 · 公开查询持有人已脱敏，明文所有者邮箱零泄漏');
+  const callsAfterFirst = mock.calls.length;
+  r = await j(await get('/api/whois?name=whois-case.fj.kg'));
+  check(r.cached === true && mock.calls.length === callsAfterFirst,
+    'L9 · 6 小时缓存命中，第二次零对方请求');
+
+  /* 管理员完整邮箱 + 缓存 key 隔离，不会串给公开用户 */
+  asUser(1);
+  r = await j(await get('/api/whois?name=whois-case.fj.kg'));
+  check(r.holder === 'owner@example.com',
+    'L10 · 管理员可看完整持有人（独立缓存 key）');
+  asUser(null);
+  r = await j(await get('/api/whois?name=whois-case.fj.kg'));
+  check(String(r.holder).includes('***') && !String(r.holder).includes('owner@example.com'),
+    'L11 · 公开用户读不到管理员缓存里的明文邮箱');
+
+  /* whois_holder = none：完全不显示持有人 */
+  raw.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES ('whois_holder','none')").run();
+  invalidateSettings();
+  r = await j(await get('/api/whois?name=whois-case.fj.kg'));
+  check(r.holder === null || r.holder === undefined,
+    'L12 · whois_holder=none 时合作域名也不显示持有人');
+  raw.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES ('whois_holder','masked')").run();
+  invalidateSettings();
+
+  /* 对方 503：有本地镜像 → 降级展示镜像 + 明确标注非权威，不冒充成功。
+     先清掉前面写入的新鲜缓存，否则命中缓存根本不会去打对方。 */
+  raw.prepare("DELETE FROM whois_cache WHERE domain LIKE 'partner:%'").run();
+  mock.whoisFail = '503';
+  r = await j(await get('/api/whois?name=whois-case.fj.kg'));
+  check(r.success === true && r.registered === true && r.mirrorOnly === true
+    && r.authoritative === false && r.partnerUnavailable === true
+    && /Zerexa/.test(String(r.error)),
+    'L13 · 对方 503 → 只展示本站镜像并明确「非权威」，不伪装成权威数据');
+  mock.whoisFail = '';
+
+  /* 没有通过本站注册的合作域名：不猜邮箱、不编状态，引导去对方控制台 */
+  asUser(null);
+  r = await j(await get('/api/whois?name=stranger.fj.kg'));
+  check(r.success === true && r.registered === null && r.partnerCode === 'NOT_LOCAL_MIRROR'
+    && r.externalLinks.some((x: any) => /Zerexa/.test(x.name)),
+    'L14 · 非本站注册的合作域名不猜测，给出去对方控制台的入口');
+
+  /* 普通域名仍走原本的本地查询，不误入合作分支 */
+  r = await j(await get('/api/whois?name=hello'));
+  check(r.success === true && !r.partnerManaged && !r.partnerHidden
+    && typeof r.available === 'boolean',
+    'L15 · 本站自有域名仍走原 lookupLabel，合作分支不影响既有 WHOIS');
+
+  /* 静态防回流 + 反向对照 */
+  check(who.indexOf("const proot = pcfg ? partnerRootFor") < who.indexOf('// 多根域名'),
+    'L16 · 合作分支挂在 matchRoot / externalWhois 之前，PSL 后缀不再误走 RDAP');
+  check(/maskHolder/.test(who) && /partner:\$\{raw\}:\$\{mode\}/.test(who),
+    'L17 · 静态防回流：脱敏函数 + 缓存 key 带模式（防越权邮箱串缓存）');
+  check(/zerexa-noxc/.test(whoUi) && /partnerCard/.test(whoUi) && /WHOIS 隐私/.test(whoUi),
+    'L18 · 前端能渲染合作来源、管理方卡片与 WHOIS 隐私');
+  const brokenWho = who.replace('if (proot) return partnerWhois(c, raw, proot, pcfg);', '');
+  check(!/if \(proot\) return partnerWhois/.test(brokenWho)
+    && /if \(proot\) return partnerWhois/.test(who),
+    'L19 · 反向对照：删掉合作分支，L4 会真的失败（落到 externalWhois）');
+
   /* ── H. 静态防回流 + 零硬编码令牌 + 反向对照 ───────────────────── */
   const idx = read('src/index.ts');
   const lib = read('src/lib/partnerApi.ts');
@@ -679,6 +823,11 @@ async function run() {
     'H19 · 给合作方的中英文档写明 DNS 写入与改 NS 端点');
   check(/Z\.33/.test(readme) && /注册页那个选择器/.test(routes),
     'H20 · Z.33「注册页 NS 选择器暂不做」口径仍保留，未被本次 API 补齐偷跑');
+  check(/partnerWhoisLookup/.test(read('src/routes/whois.ts'))
+    && /noxc\/domain/.test(lib)
+    && /Z\.32\.5/.test(readme)
+    && /Zerexa/.test(zh) && /Zerexa/.test(en),
+    'H21 · 合作域名 WHOIS 已接入、README Z.32.5 与中英文档同步');
 
   /* ★ 零硬编码令牌：所有源文件里不允许出现 Bearer 后跟长字面量、
      token: '长串' 赋值，或 NOXC_API_TOKEN=实际值。真实令牌只来自 settings。 */

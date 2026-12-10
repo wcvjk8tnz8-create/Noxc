@@ -102,6 +102,24 @@ See the partner integration document for the full contract.
 It is authenticated with a dedicated service-account key; ordinary user keys are
 rejected.
 
+## WHOIS for partner suffixes
+
+The public WHOIS page (`/whois?name=xxx.fj.kg`) now covers `fj.kg` and
+`awa.bz` too. Registration details come from the **Zerexa NOXC API**
+(`GET /api/noxc/domain`), not RDAP and not a local mirror: nameservers,
+domain statuses, creation time, WHOIS privacy and a link to the partner
+console are shown.
+
+- That endpoint requires the owner's email; Noxc uses the email stored at
+  registration time to look it up. The returned plaintext address is masked
+  according to the site's `whois_holder` setting — public queries never see it.
+- For Zerexa domains **not** registered through Noxc we have no owner email;
+  the page does not guess or fabricate a result and links to the Zerexa console.
+- If the partner API is unavailable, the page clearly labels the result as a
+  "local mirror / not authoritative" instead of presenting stale data as live.
+- While "show as registrable" is off, this query sends **zero** requests to the
+  partner.
+
 ## Quota and applying for unlimited
 
 Domains registered through your API key **belong to your account**: they are

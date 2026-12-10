@@ -76,7 +76,11 @@ export async function mountWhois(_root: HTMLElement | null): Promise<void> {
   }
   
   /* ---------------- 外部域名结果 ---------------- */
-  const SRC_NAME = { dnshe: 'DNSHE 公开 WHOIS', rdap: 'RDAP（注册局）' };
+  const SRC_NAME = {
+    dnshe: 'DNSHE 公开 WHOIS',
+    rdap: 'RDAP（注册局）',
+    'zerexa-noxc': 'Zerexa NOXC 接口',
+  };
   
   function renderExternal(r, box) {
     box.style.display = '';
@@ -85,21 +89,55 @@ export async function mountWhois(_root: HTMLElement | null): Promise<void> {
   
     // 查询出错
     if (r.registered === null && r.error) {
+      const tip = r.partnerManaged
+        ? (r.partnerHidden
+            ? '该后缀由合作方管理，站长尚未开放查询；开放后即可在此查看 Zerexa 侧注册详情。'
+            : '本站只能代查「通过本站注册」的合作域名；其它域名请到 Zerexa 控制台查询。')
+        : (r.source === 'dnshe' ? 'DNSHE 公开接口限制 2 次/分钟/IP' : '部分注册局对 RDAP 有频率限制') + '，稍后再试即可。';
       box.innerHTML = `
         <div class="row between" style="margin-bottom:10px">
           <span class="fqdn">${esc(d)}</span>
-          <div><span class="badge inf">${esc(r.externalLabel || '（外部域名）')}</span> <span class="badge warn">查询失败</span></div>
+          <div><span class="badge inf">${esc(r.externalLabel || '（外部域名）')}</span> <span class="badge warn">${r.partnerHidden ? '尚未开放' : '查询失败'}</span></div>
         </div>
-        <div class="alert danger" style="margin:0">${esc(r.error)}</div>
+        <div class="alert ${r.partnerHidden ? 'warn' : 'danger'}" style="margin:0">${esc(r.error)}</div>
+        ${r.partnerName ? `<div class="hint" style="margin-top:8px">管理方：${esc(r.partnerName)} · 后缀 <span class="mono">${esc(r.partnerRoot || '')}</span></div>` : ''}
         ${r.stale ? `<div class="hint" style="margin-top:10px">以下是 ${fmtTime(r.stale.cachedAt)} 的缓存结果：</div>${extBody(r.stale, d, srcName)}` : ''}
         ${linkRow(r)}
-        <div class="hint" style="margin-top:10px">提示：${r.source === 'dnshe' ? 'DNSHE 公开接口限制 2 次/分钟/IP' : '部分注册局对 RDAP 有频率限制'}，稍后再试即可。</div>`;
+        <div class="hint" style="margin-top:10px">提示：${esc(tip)}</div>`;
       return;
     }
   
-    box.innerHTML = extBody(r, d, srcName) + hostingCard(r) + linkRow(r);
+    box.innerHTML = extBody(r, d, srcName) + partnerCard(r) + hostingCard(r) + linkRow(r);
   }
   
+  /* ---------------- 合作方域名信息卡 ---------------- */
+  function partnerCard(r) {
+    if (!r.partnerManaged) return '';
+    const rows = [];
+    if (r.partnerName) rows.push(`<div class="k">管理方</div><div>${esc(r.partnerName)}</div>`);
+    if (r.partnerRoot) rows.push(`<div class="k">合作后缀</div><div class="mono">${esc(r.partnerRoot)}</div>`);
+    if (r.managedBy) rows.push(`<div class="k">注册来源</div><div class="mono">${esc(r.managedBy)}</div>`);
+    if (typeof r.whoisPrivacy === 'boolean') {
+      rows.push(`<div class="k">WHOIS 隐私</div><div>${r.whoisPrivacy
+        ? '<span class="badge ok">已开启</span>' : '<span class="badge warn">已关闭</span>'}</div>`);
+    }
+    if (r.consoleUrl) {
+      rows.push(`<div class="k">管理控制台</div><div><a href="${esc(r.consoleUrl)}" target="_blank" rel="noopener" class="mono">${esc(r.consoleUrl)}</a> <span class="dim">（DNS / NS 在此管理）</span></div>`);
+    }
+    const notice = r.partnerUnavailable
+      ? `<div class="alert warn" style="margin:12px 0 0"><b>非权威结果</b><br>${esc(r.error || '')}</div>`
+      : `<div class="hint" style="margin-top:10px">注册详情来自 ${esc(r.partnerName || '合作方')} 的 NOXC 接口；本站只保存一条镜像记录，DNS 与 NS 由对方控制台管理。</div>`;
+    return `
+      <div class="card flat" style="margin-top:13px">
+        <div class="row between" style="align-items:flex-start;margin-bottom:10px">
+          <h3 style="margin:0">合作方域名</h3>
+          <span class="badge inf">${r.authoritative ? 'Zerexa 权威数据' : '本站镜像'}</span>
+        </div>
+        <div class="kv">${rows.join('')}</div>
+        ${notice}
+      </div>`;
+  }
+
   /* ---------------- 托管服务说明卡（仿 DNSHE 公共域名说明页） ---------------- */
   function hostingCard(r) {
     const host = r.hosting;
@@ -168,6 +206,9 @@ export async function mountWhois(_root: HTMLElement | null): Promise<void> {
     const mailHtml = (r.registrant && r.registrant.email)
       ? `<div class="k">注册人邮箱</div><div class="mono">${esc(r.registrant.email)}</div>`
       : '';
+    const holderHtml = r.holder
+      ? `<div class="k">持有人</div><div class="mono">${esc(r.holder)}</div>`
+      : '';
     // 托管服务商（CNAME 探测）
     const hostHtml = r.hosting
       ? `<div class="k">托管服务商</div><div><span class="badge inf">${esc(r.hosting)}</span></div>`
@@ -193,6 +234,7 @@ export async function mountWhois(_root: HTMLElement | null): Promise<void> {
         ${statusHtml}
         ${nsHtml}
         ${mailHtml}
+        ${holderHtml}
       </div>
       ${reg === false ? '<div class="alert ok" style="margin:14px 0 0">注册局没有该域名的记录，通常意味着尚未被注册。</div>' : ''}
       ${r.cached ? `<div class="hint" style="margin-top:8px">缓存结果（${fmtTime(r.cachedAt)}），6 小时内复用。</div>` : ''}
