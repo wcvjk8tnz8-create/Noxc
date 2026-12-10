@@ -125,9 +125,9 @@ partnerAdminRoutes.post('/partner/config', async (c) => {
   }
 
   const st = partnerStatus(next);
-  /* 同一次保存里刚改了地址 / 令牌 / 端点就想顺手打开显示：开关先收回，
-     但不丢掉刚填的凭据 —— 配置照常落库，回 409 让站长重新勾一次。
-     这里判的是**本站自己的配置齐不齐**，不要求对方应答通过。 */
+  /* 同一次保存里刚改了地址 / 令牌 / 端点就想顺手打开显示：联调结论已作废，
+     显示绝不给开。但**不丢掉刚填的凭据** —— 先把配置落库（显示强制关），
+     再回 409 让站长去点「联调测试」，否则他得把整张表重填一遍。 */
   const canDisplay = st.ready && wantVisible && !interfaceChanged;
   next.displayRoots = canDisplay;
   await writePartnerConfig(c.env, next);
@@ -135,9 +135,9 @@ partnerAdminRoutes.post('/partner/config', async (c) => {
     `enabled=${next.enabled} displayRoots=${next.displayRoots} roots=${roots.join(',')} base=${nextBase} ns=${nextNs.join('+')}${tokenTouched ? ' token=***' : ''}`);
   if (wantVisible && !canDisplay) {
     const missing = interfaceChanged
-      ? [...st.missing, '接口字段刚变更，显示开关已自动收回，重新勾选保存即可']
+      ? [...st.missing, '接口字段刚变更，需重新联调测试']
       : st.missing;
-    return fail(c, `配置已保存，但本站配置还差：${missing.join('、')}`, 409,
+    return fail(c, `配置已保存，但接口还没做完，不能显示可注册：${missing.join('、')}`, 409,
       { partnerNotReady: true, missing, config: publicPartnerConfig(next) });
   }
   return ok(c, { config: publicPartnerConfig(next), status: partnerStatus(next) });
@@ -147,9 +147,9 @@ partnerAdminRoutes.post('/partner/test', async (c) => {
   const u = c.get('user');
   const out = await partnerTest(c.env);
   await audit(c, u.id, 'admin.partner.test', 'nic.fj.kg', out.message);
-  /* ★ 探测是单方面发请求：对方此刻 503 是**正常的应答结果**，
-     不是本接口失败。永远 200 返回，probeOk 表示对方是否应答正常，
-     不再用 502 弹「操作失败」，也不改显示开关。 */
+  /* 对方尚未配置 → 联调不通过 → 502，前端弹「操作失败」并收回显示开关。
+     站长确认「zerexa 配置了」后，这次联调就会通过。 */
+  if (!out.ok) return fail(c, out.message, 502, { partnerTestFailed: true });
   return ok(c, out);
 });
 
@@ -160,7 +160,7 @@ partnerAdminRoutes.post('/partner/visibility', async (c) => {
   const want = !!b.visible;
   const st = partnerStatus(cfg);
   if (want && !st.ready) {
-    return fail(c, `本站配置还差，不能显示可注册：${st.missing.join('、')}`, 409,
+    return fail(c, `接口还没做完，不能显示可注册：${st.missing.join('、')}`, 409,
       { partnerNotReady: true, missing: st.missing });
   }
   cfg.displayRoots = want;

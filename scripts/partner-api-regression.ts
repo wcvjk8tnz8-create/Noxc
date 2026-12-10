@@ -11,10 +11,10 @@
  *
  * 真跑 Hono + node:sqlite + mock 对方 HTTP，锁住：
  *   A. 默认隐藏、真实端点 / NS / 协议
- *   B. 显示只判本站配置 + 站长手动开关；改接口字段收回显示
- *   C. 「发送测试请求」是本站单方面探测：只读、Bearer、不注册不建号
- *   I. 站长纠正（2026-12-09）：对方 503 不是「对方要配置」，
- *      不构成开放前置条件，不收回显示开关；旧前端缓存字段不污染端点
+ *   B. 两道闸：没联调通过不能显示、改字段清空联调并收回
+ *   C. 联调只读，Bearer 验证，不注册不建号
+ *   K. 站长 2026-12-10 确认「zerexa 配置了」→ 恢复「要对面配置」硬闸门：
+ *      对方 503 → 联调不通过/502/收回显示；对方配置好 → 联调通过/可显示
  *   J. user94 反馈「文档没有 DNS 写入也没有改 NS 的接口」：
  *      合作专用接口补齐 DNS 记录增改删 + NS 委派，作用域锁在专用账号名下
  *   D. /check 带当前用户邮箱做额度预检（真实契约没有查名接口）
@@ -78,7 +78,7 @@ const realFetch = globalThis.fetch;
   }
 
   /* 对方 Worker 没设 NOXC_API_TOKEN 时，文档规定全部 /api/noxc/* 返回 503。
-     用它验证「单方面探测如实记录应答、不阻断本站显示」。 */
+     用它验证「对方未配置 → 联调不通过 → 硬闸门收回显示」。 */
   if (mock.notConfigured && u.pathname.startsWith('/api/noxc/')) {
     return new Response(JSON.stringify({
       success: false, code: 'NOXC_NOT_CONFIGURED', error: 'NOXC API is not configured',
@@ -249,14 +249,14 @@ async function run() {
   asUser(2);
   check((await get('/api/admin/partner')).status === 403, 'B1 · 普通用户读后台配置 → 403');
   asUser(1);
-  r = await j(await saveCfg({ enabled: false, displayRoots: true }));
+  r = await j(await saveCfg({ displayRoots: true }));
   check(r.success === false && r.partnerNotReady === true
-    && (r.missing || []).some((x: string) => /总开关/.test(x)),
-    'B2 · 本站配置缺项（总开关关）就想开显示 → 409 且列出还差什么');
+    && (r.missing || []).some((x: string) => /联调/.test(x)),
+    'B2 · 没联调就想开显示 → 409 且列出还差什么');
   const cfg1 = await loadPartnerConfig(env);
-  check(cfg1.enabled === false && cfg1.displayRoots === false
+  check(cfg1.enabled === true && cfg1.displayRoots === false && cfg1.lastTestOk === false
     && cfg1.token === FAKE_TOKEN,
-    'B3 · 被拒后凭据已落库（不用重填）、显示仍关');
+    'B3 · 被拒后凭据已落库（不用重填）、显示仍关、联调没被伪造');
   r = await j(await get('/api/admin/partner'));
   check(r.config.token === '' && /••••/.test(r.config.tokenMasked)
     && !JSON.stringify(r).includes(FAKE_TOKEN),
@@ -268,12 +268,12 @@ async function run() {
 
   /* ── C. 联调：只读，Bearer 验证 ────────────────────────────────── */
   r = await j(await saveCfg());
-  check(r.success === true && r.status.ready === true,
-    'C1 · 本站凭据齐即 ready=true（不要求对方应答通过）');
+  check(r.success === true && r.status.ready === false,
+    'C1 · 保存凭据后仍未 ready（还没联调通过）');
   r = await j(await post('/api/admin/partner/test', {}));
-  check(r.success === true && r.probeOk === true && /应答正常/.test(r.message)
+  check(r.success === true && /连通成功/.test(r.message)
     && r.willCreateAccount === true,
-    'C2 · 单方面探测：对方应答正常，回显「预检将创建影子账号」');
+    'C2 · 联调通过，回显「预检将创建影子账号」（对方文档口径）');
   const testCalls = mock.calls.slice(-2);
   check(testCalls.every((x) => x.method === 'GET'
     && (x.path === '/api/noxc/quota' || x.path === '/api/noxc/domains')
@@ -456,25 +456,11 @@ async function run() {
   check(r.success === true && r.fqdn === 'from-zerexa.noxc.uk',
     'G13 · 对方服务器能在 Noxc 侧注册域名');
 
-  /* ── I. 站长纠正：联调是单方面发请求，不是「对方要配置」 ─────────
-     对方 503 NOXC_NOT_CONFIGURED 只是对方站点此刻的应答：
-     本站照实记录、不弹「操作失败」、不收回显示开关、不阻断注册入口。 */
+  /* ── K. 站长 2026-12-10 确认「zerexa 配置了」→ 恢复「要对面配置」硬闸门 ──
+     对方未配置（503 NOXC_NOT_CONFIGURED）时联调不通过 → 502 + 显示自动收回；
+     对方配置好后同一串令牌重跑联调即通过 → ready → 站长手动打开显示。
+     Z.32.2 的「单方面探测」放宽已被 Z.32.4 取代；旧端点污染修复保留。 */
   asUser(1);
-  r = await j(await post('/api/admin/partner/visibility', { visible: true }));
-  check(r.success === true && (await partnerVisibleRoots(env)).length === 2,
-    'I1 · 本站配置齐即可打开显示，无需先等对方应答通过');
-  mock.notConfigured = true;
-  r = await j(await post('/api/admin/partner/test', {}));
-  check(r.success === true && r.probeOk === false
-    && r.partnerCode === 'NOXC_NOT_CONFIGURED'
-    && /对方站点自身状态/.test(r.message)
-    && !/对方尚未配置|需重新联调|对方要配置/.test(r.message),
-    'I2 · 对方 503 → 200 如实记录应答，文案不再说「对方要配置」');
-  const cfgI = await loadPartnerConfig(env);
-  check(cfgI.displayRoots === true && cfgI.lastTestOk === false
-    && (await partnerVisibleRoots(env)).length === 2,
-    'I3 · 对方 503 不收回显示开关、两后缀仍可注册（不是开放前置条件）');
-  mock.notConfigured = false;
   /* 旧前端缓存包（强清缓存前的界面）会发 roots/check/create：
      必须忽略，不能把 register 写成 /api/open/v1/domains。 */
   r = await j(await post('/api/admin/partner/config', {
@@ -491,13 +477,44 @@ async function run() {
     && cfgOld.endpoints.dnsRecords === '/api/noxc/dns/records'
     && cfgOld.endpoints.register !== '/api/open/v1/domains'
     && !Object.values(cfgOld.endpoints).some((v) => String(v).includes('/api/open/')),
-    'I4 · 旧界面发来的 roots/check/create 一律忽略，13 个端点无一被写成开放 API 路径');
+    'K1 · 旧界面发来的 roots/check/create 一律忽略，13 个端点无一被写成开放 API 路径');
+
+  mock.notConfigured = true;
+  const testRespBad = await post('/api/admin/partner/test', {});
+  const testStatusBad = testRespBad.status;
+  r = await j(testRespBad);
+  check(testStatusBad === 502 && r.success === false && r.partnerTestFailed === true
+    && /对方尚未配置 NOXC_API_TOKEN/.test(r.message),
+    'K2 · 对方尚未配置 → 502「操作失败」+ 明确提示要对方配置');
+  const cfgBad = await loadPartnerConfig(env);
+  check(cfgBad.lastTestOk === false && cfgBad.displayRoots === false
+    && (await partnerVisibleRoots(env)).length === 0,
+    'K3 · 联调不通过 → 显示自动收回、两后缀立即隐藏');
+  r = await j(await post('/api/admin/partner/visibility', { visible: true }));
+  check(r.success === false && r.partnerNotReady === true
+    && (r.missing || []).some((x: string) => /联调/.test(x)),
+    'K4 · 硬闸门：没联调通过就想开显示 → 409');
+
+  mock.notConfigured = false;   /* ← user94：「我这边配置好了」 */
+  r = await j(await post('/api/admin/partner/test', {}));
+  check(r.success === true && /连通成功/.test(r.message),
+    'K5 · 对方配置好后重跑联调即通过（同一串令牌，本站不改任何设置）');
+  const cfgGood = await loadPartnerConfig(env);
+  check(cfgGood.lastTestOk === true && partnerStatus(cfgGood).ready === true,
+    'K6 · 联调通过 → ready=true');
+  r = await j(await post('/api/admin/partner/visibility', { visible: true }));
+  check(r.success === true && (await partnerVisibleRoots(env)).join(',') === 'fj.kg,awa.bz',
+    'K7 · 站长打开显示 → 两个后缀可注册');
+
   const libEarly = read('src/lib/partnerApi.ts');
-  const brokenReady = libEarly.replace('    && cfg.nameservers.length >= 2;',
-    '    && cfg.nameservers.length >= 2 && cfg.lastTestOk;');
-  check(/&& cfg\.lastTestOk;/.test(brokenReady)
-    && !/const ready = [^;]+lastTestOk/.test(libEarly),
-    'I5 · 反向对照：把 lastTestOk 加回 ready，I1/I3 会真的失败');
+  const relaxed = libEarly.replace('    && cfg.nameservers.length >= 2 && cfg.lastTestOk;',
+    '    && cfg.nameservers.length >= 2;');
+  check(/const ready = [^;]+lastTestOk/.test(libEarly)
+    && /&& cfg\.nameservers\.length >= 2;/.test(relaxed),
+    'K8 · 反向对照：把 lastTestOk 从 ready 删掉，K2/K3/K4 的闸门会真的失效');
+  check(/if \(!ok\) cfg\.displayRoots = false;/.test(libEarly)
+    && /partnerTestFailed/.test(read('src/routes/partner.ts')),
+    'K9 · 静态防回流：联调失败收回显示 + 502 标志仍在');
 
   /* ── J. DNS 写入 / NS 委派（user94 2026-12-10 反馈补齐） ─────────── */
   const svcKey2: string = svc.apiKey;
@@ -634,11 +651,9 @@ async function run() {
     && (lib.match(/\/api\/noxc\//g) || []).length >= 13
     && /zerexa-noxc-v1/.test(lib),
     'H3 · 13 个真实端点与协议写在数据层单一真源');
-  const readyStmt = lib.match(/const ready = [^;]+;/)?.[0] || '';
-  check(/cfg\.nameservers\.length >= 2/.test(readyStmt)
-    && !/lastTestOk/.test(readyStmt)
+  check(/ready = cfg\.enabled[\s\S]{0,240}lastTestOk/.test(lib)
     && /visible:\s*ready && cfg\.displayRoots/.test(lib),
-    'H4 · ready 只判本站配置 + 手动显示，不含对方应答结果');
+    'H4 · 两道闸恢复：联调通过 + 手动显示');
   check(/partnerQuotaCheck/.test(sub) && /partnerCreate\(c\.env, \{/.test(sub)
     && /markPartnerDomain[\s\S]{0,160}u\.email/.test(sub)
     && /partnerDeleteDomain\(c\.env, pInfo\.ownerEmail/.test(sub),
