@@ -141,6 +141,16 @@ integration tab. Once payment is confirmed Noxc calls the partner's
 `/api/noxc/register` to create the domain for real, not just a local record.
 The expanded root picker shows each suffix's type badge and NL price.
 
+**DNS records**: partner domains are hosted on Zerexa DNS, but you do
+**not** need to visit the partner console. Create / edit / delete in Noxc's
+"DNS records" page is proxied by the Noxc Worker (Bearer token) to the
+partner's `POST /api/noxc/dns/records` with `email`, `fqdn`, `action`,
+optional `id` and `record {name, type, content, ttl, priority}`. Opening the
+record list fetches `GET /api/noxc/dns/records` to sync the authoritative
+list into the local mirror; if the partner is unavailable the local mirror
+is kept instead of being cleared. Partner errors are passed through verbatim
+and never written locally as if they succeeded.
+
 **Which suffixes are open**: the "Partner integration" tab next to Site
 Settings has a "Load suffixes from Zerexa" button that calls the partner's
 public `GET /api/domains`, returns the actual registrable suffixes, the

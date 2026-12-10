@@ -3,6 +3,11 @@ import { dnsUnlimited } from '../lib/aiReview.js';
 import { dnsPauseConfig, dnsPauseBlockMessage } from '../lib/dnsPause.js';
 
 /**
+ * 合作方域名（fj.kg / awa.bz / 3fmc / mikufans …）的 DNS 由对方托管。
+ * 六个写端点现在统一走 dnsBackend()：本站 Worker 带 Bearer 调对方
+ * /api/noxc/dns/records 的 create / update / delete，本地只留镜像记录；
+ * 「DNS 记录」页 GET 时会从对方拉一次权威列表同步镜像（失败则保留本地）。
+ *
  * 取某条子域名所属的根域名，用于选择对应的 Cloudflare Zone。
  * 优先用库里的 root_domain 列，缺失时从 fqdn 反推。
  */
@@ -15,7 +20,7 @@ import { ok, fail, now, audit } from '../lib/util.js';
 import { buildRecord, resolveHost, RECORD_TYPES, VERIFY_PRESETS, formatDisplay } from '../lib/records.js';
 import { cfCreate, cfUpdate, cfDelete, cfSoa, cfErrorMessage } from '../lib/cf.js';
 import { loadSubdomain } from './subdomains.js';
-import { partnerDnsBlock } from '../lib/partnerApi.js';
+import { partnerDnsManaged, partnerDnsWrite, partnerDnsRead } from '../lib/partnerApi.js';
 
 const app = new Hono();
 const MAX_RECORDS_PER_SUBDOMAIN = 50;
@@ -51,6 +56,85 @@ async function dnsWriteBlock(c, sub) {
   } catch { return ''; }
 }
 
+/**
+ * 统一 DNS 后端：本站自有域名仍走 Cloudflare / Spaceship；
+ * **合作方域名由本站 Worker 带 Bearer 直接调对方 /api/noxc/dns/records**，
+ * 用户在 Noxc 的「DNS 记录」页就能增删改，不再被拦去对方控制台。
+ * 返回形状与 cfCreate / cfUpdate / cfDelete 一致（ok / result.id / message），
+ * 所以下面六个写端点的原有校验、幂等、审计一行都不用改。
+ */
+async function dnsBackend(c: any, info: any, sub: any,
+  action: 'create' | 'update' | 'delete', payload: any, remoteId = '') {
+  if (!info) {
+    const root = rootOf(c, sub);
+    if (action === 'create') return cfCreate(c.env, payload, root);
+    if (action === 'update') return cfUpdate(c.env, remoteId, payload, root);
+    return cfDelete(c.env, remoteId, root);
+  }
+  const record = action === 'delete' ? undefined : {
+    name: String(payload.name || ''),
+    type: String(payload.type || '').toUpperCase(),
+    content: String(payload.content ?? payload.value ?? ''),
+    ttl: Number(payload.ttl ?? 1),
+    ...(payload.priority !== undefined && payload.priority !== null
+      ? { priority: Number(payload.priority) } : {}),
+  };
+  const w = await partnerDnsWrite(c.env, info, action, record as any,
+    action === 'create' ? undefined : remoteId);
+  if (!w.ok) {
+    return {
+      ok: false, message: `合作方 DNS 写入失败：${w.message}`,
+      code: w.code, partnerDnsFailed: true, partnerCode: w.code,
+      result: null, errors: [] as any[],
+    };
+  }
+  /* 对方返回更新后的完整 records[]：挑出刚写入那条作为远端 id，
+     后续 PATCH / DELETE 才拿得到正确的对象。找不到时回退旧 id。 */
+  let picked = '';
+  const hit = w.records.find((x: any) =>
+    String(x.name || '') === String(record?.name || '')
+    && String(x.type || '').toUpperCase() === String(record?.type || '').toUpperCase()
+    && String(x.content ?? x.value ?? '') === String(record?.content || ''));
+  if (hit && hit.id !== undefined && hit.id !== null) picked = String(hit.id);
+  return {
+    ok: true, records: w.records, result: { id: picked || remoteId || '' },
+    message: '', errors: [], partnerDnsWritten: true,
+  };
+}
+
+/** 打开「DNS 记录」页时把对方控制台里改过的记录同步回本地镜像。
+ *  只在**真的拿到 records 数组**时才覆盖；对方 503 / 限流 / 非 JSON
+ *  一律原样保留本地镜像，绝不因一次失败把列表清空。 */
+async function syncPartnerRecords(env: any, subdomainId: number, info: any) {
+  const r = await partnerDnsRead(env, info);
+  if (!r.ok || !Array.isArray(r.records)) return false;
+  const fqdn = String(info.partnerFqdn || '');
+  await env.DB.prepare(
+    'DELETE FROM dns_records WHERE subdomain_id = ? AND IFNULL(verify_lock,0) = 0'
+  ).bind(subdomainId).run();
+  for (const x of r.records) {
+    const name = String(x.name || '');
+    const type = String(x.type || '').toUpperCase();
+    if (!name || !type) continue;
+    const host = name === fqdn ? '@'
+      : (fqdn && name.endsWith('.' + fqdn) ? name.slice(0, -(fqdn.length + 1)) : name);
+    const ts = now();
+    await env.DB.prepare(
+      `INSERT INTO dns_records
+       (subdomain_id, cf_record_id, type, host, name, content, data, ttl, proxied, priority,
+        comment, verify_lock, verify_preset, locked_at, locked_by, created_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+    ).bind(
+      subdomainId, x.id !== undefined && x.id !== null ? String(x.id) : '',
+      type, host, name, String(x.content ?? x.value ?? ''), null,
+      Number(x.ttl ?? 1), 0,
+      x.priority !== undefined && x.priority !== null ? Number(x.priority) : null,
+      'Zerexa DNS 托管（经 Noxc API 同步）', 0, null, null, null, ts, ts,
+    ).run();
+  }
+  return true;
+}
+
 function shape(r) {
   return {
     id: r.id,
@@ -79,6 +163,10 @@ app.get('/subdomains/:id/records', async (c) => {
   const id = Number(c.req.param('id'));
   const { row, error } = await loadSubdomain(c, id);
   if (error) return fail(c, error, 404);
+  const pInfo = await partnerDnsManaged(c.env, id);
+  if (pInfo) {
+    try { await syncPartnerRecords(c.env, id, pInfo); } catch { /* 对方失败保留本地镜像 */ }
+  }
   const { results } = await c.env.DB.prepare(
     'SELECT * FROM dns_records WHERE subdomain_id = ? ORDER BY verify_lock DESC, type, host, id'
   )
@@ -93,8 +181,7 @@ app.post('/subdomains/:id/records', async (c) => {
   const id = Number(c.req.param('id'));
   const { row: sub, error } = await loadSubdomain(c, id);
   if (error) return fail(c, error, 404);
-  const pBlock = await partnerDnsBlock(c.env, id);
-  if (pBlock) return fail(c, pBlock, 409, { partnerManaged: true });
+  const pInfo = await partnerDnsManaged(c.env, id);
   const block = requireActive(sub);
   if (block) return fail(c, block, 403);
   const pauseBlock = await dnsWriteBlock(c, sub);
@@ -143,8 +230,9 @@ app.post('/subdomains/:id/records', async (c) => {
   if (dup) return ok(c, { record: shape(dup), duplicate: true });
 
   const payload = { ...built.payload, name: hostRes.name };
-  const cf = await cfCreate(c.env, payload, rootOf(c, sub));
-  if (!cf.ok) return fail(c, `DNS 写入失败：${cfErrorMessage(cf)}`, 502, { cf: cf.errors });
+  const cf = await dnsBackend(c, pInfo, sub, 'create', payload);
+  if (!cf.ok) return fail(c, `DNS 写入失败：${cfErrorMessage(cf)}`, 502,
+    { cf: cf.errors, partnerDnsFailed: !!cf.partnerDnsFailed, partnerCode: cf.code || '' });
 
   const res = await c.env.DB.prepare(
     `INSERT INTO dns_records
@@ -184,8 +272,7 @@ app.patch('/records/:id', async (c) => {
   const rid = Number(c.req.param('id'));
   const { rec, sub, error } = await loadRecord(c, rid);
   if (error) return fail(c, error, 404);
-  const pBlock = await partnerDnsBlock(c.env, Number(rec.subdomain_id));
-  if (pBlock) return fail(c, pBlock, 409, { partnerManaged: true });
+  const pInfo = await partnerDnsManaged(c.env, Number(rec.subdomain_id));
   if (rec.verify_lock) return fail(c, '该记录已被「根域名验证」锁定，请先点击“确认认证完成”解除锁定', 403);
   const block = requireActive(sub);
   if (block) return fail(c, block, 403);
@@ -210,8 +297,9 @@ app.patch('/records/:id', async (c) => {
   if (locked) return fail(c, '目标记录名正在被「根域名验证」占用');
 
   const payload = { ...built.payload, name: hostRes.name };
-  const cf = await cfUpdate(c.env, rec.cf_record_id, payload, rootOf(c, sub));
-  if (!cf.ok) return fail(c, `DNS 更新失败：${cfErrorMessage(cf)}`, 502, { cf: cf.errors });
+  const cf = await dnsBackend(c, pInfo, sub, 'update', payload, String(rec.cf_record_id || ''));
+  if (!cf.ok) return fail(c, `DNS 更新失败：${cfErrorMessage(cf)}`, 502,
+    { cf: cf.errors, partnerDnsFailed: !!cf.partnerDnsFailed, partnerCode: cf.code || '' });
 
   // Spaceship 后端的记录 id 内含「域名 + 记录内容」，改值后 id 会变，
   // 必须写回数据库，否则下次删除会拿旧对象去删、删不掉。
@@ -247,16 +335,16 @@ app.delete('/records/:id', async (c) => {
   const rid = Number(c.req.param('id'));
   const { rec, sub, error } = await loadRecord(c, rid);
   if (error) return fail(c, error, 404);
-  const pBlock = await partnerDnsBlock(c.env, Number(rec.subdomain_id));
-  if (pBlock) return fail(c, pBlock, 409, { partnerManaged: true });
+  const pInfo = await partnerDnsManaged(c.env, Number(rec.subdomain_id));
   if (rec.verify_lock) return fail(c, '该记录已被「根域名验证」锁定，请先点击“确认认证完成”解除锁定', 403);
   const block = requireActive(sub);
   if (block && sub.status !== 'rejected') return fail(c, block, 403);
   const pauseBlock = await dnsWriteBlock(c, sub);
   if (pauseBlock) return fail(c, pauseBlock, 403);
 
-  const cf = await cfDelete(c.env, rec.cf_record_id, rootOf(c, sub));
-  if (!cf.ok) return fail(c, `DNS 删除失败：${cfErrorMessage(cf)}`, 502, { cf: cf.errors });
+  const cf = await dnsBackend(c, pInfo, sub, 'delete', {}, String(rec.cf_record_id || ''));
+  if (!cf.ok) return fail(c, `DNS 删除失败：${cfErrorMessage(cf)}`, 502,
+    { cf: cf.errors, partnerDnsFailed: !!cf.partnerDnsFailed, partnerCode: cf.code || '' });
   await c.env.DB.prepare('DELETE FROM dns_records WHERE id = ?').bind(rid).run();
   await audit(c, u.id, 'record.delete', rec.name, `${rec.type}`);
   return ok(c, {});
@@ -268,8 +356,7 @@ app.post('/subdomains/:id/verify', async (c) => {
   const id = Number(c.req.param('id'));
   const { row: sub, error } = await loadSubdomain(c, id);
   if (error) return fail(c, error, 404);
-  const pBlock = await partnerDnsBlock(c.env, id);
-  if (pBlock) return fail(c, pBlock, 409, { partnerManaged: true });
+  const pInfo = await partnerDnsManaged(c.env, id);
   const block = requireActive(sub);
   if (block) return fail(c, block, 403);
   const pauseBlock = await dnsWriteBlock(c, sub);
@@ -314,14 +401,12 @@ app.post('/subdomains/:id/verify', async (c) => {
     );
   }
 
-  const cf = await cfCreate(c.env, {
-    type: 'TXT',
-    name: hostRes.name,
-    content: value,
-    ttl: 1,
+  const cf = await dnsBackend(c, pInfo, sub, 'create', {
+    type: 'TXT', name: hostRes.name, content: value, ttl: 1,
     comment: 'root-domain verification (locked)',
-  }, rootOf(c, sub));
-  if (!cf.ok) return fail(c, `DNS 写入失败：${cfErrorMessage(cf)}`, 502, { cf: cf.errors });
+  });
+  if (!cf.ok) return fail(c, `DNS 写入失败：${cfErrorMessage(cf)}`, 502,
+    { cf: cf.errors, partnerDnsFailed: !!cf.partnerDnsFailed, partnerCode: cf.code || '' });
 
   const res = await c.env.DB.prepare(
     `INSERT INTO dns_records
@@ -361,8 +446,7 @@ app.post('/records/:id/verify-confirm', async (c) => {
   const rid = Number(c.req.param('id'));
   const { rec, sub, error } = await loadRecord(c, rid);
   if (error) return fail(c, error, 404);
-  const pBlock = await partnerDnsBlock(c.env, Number(rec.subdomain_id));
-  if (pBlock) return fail(c, pBlock, 409, { partnerManaged: true });
+  const pInfo = await partnerDnsManaged(c.env, Number(rec.subdomain_id));
   if (!rec.verify_lock) return fail(c, '该记录未被锁定');
   const pauseBlock = await dnsWriteBlock(c, sub);
   if (pauseBlock) return fail(c, pauseBlock, 403);
@@ -371,8 +455,9 @@ app.post('/records/:id/verify-confirm', async (c) => {
   const keep = Boolean(body.keep);
 
   if (!keep) {
-    const cf = await cfDelete(c.env, rec.cf_record_id, rootOf(c, sub));
-    if (!cf.ok) return fail(c, `DNS 删除失败：${cfErrorMessage(cf)}`, 502, { cf: cf.errors });
+    const cf = await dnsBackend(c, pInfo, sub, 'delete', {}, String(rec.cf_record_id || ''));
+    if (!cf.ok) return fail(c, `DNS 删除失败：${cfErrorMessage(cf)}`, 502,
+      { cf: cf.errors, partnerDnsFailed: !!cf.partnerDnsFailed, partnerCode: cf.code || '' });
     await c.env.DB.prepare('DELETE FROM dns_records WHERE id = ?').bind(rid).run();
   } else {
     await c.env.DB.prepare(
@@ -392,12 +477,11 @@ app.post('/records/:id/force-unlock', async (c) => {
   const rid = Number(c.req.param('id'));
   const rec = await c.env.DB.prepare('SELECT * FROM dns_records WHERE id = ?').bind(rid).first();
   if (!rec) return fail(c, '记录不存在', 404);
-  const pBlock = await partnerDnsBlock(c.env, Number(rec.subdomain_id));
-  if (pBlock) return fail(c, pBlock, 409, { partnerManaged: true });
+  const pInfo = await partnerDnsManaged(c.env, Number(rec.subdomain_id));
   const body = await c.req.json().catch(() => ({}));
   if (body.delete !== false) {
     const owner = await c.env.DB.prepare('SELECT root_domain, fqdn FROM subdomains WHERE id = ?').bind(rec.subdomain_id).first();
-    await cfDelete(c.env, rec.cf_record_id, rootOf(c, owner));
+    await dnsBackend(c, pInfo, owner, 'delete', {}, String(rec.cf_record_id || ''));
     await c.env.DB.prepare('DELETE FROM dns_records WHERE id = ?').bind(rid).run();
   } else {
     await c.env.DB.prepare(

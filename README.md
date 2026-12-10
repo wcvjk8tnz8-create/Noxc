@@ -3250,7 +3250,7 @@ noxc 注册，**不过等做完接口那些你再显示可注册**」。聊天�
 - **对方接口失败 → 零落库、零扣分、券原额回滚**，回 502 + `partnerFailed`
 - AI 已判驳回就不再打扰对方；同名重复注册被本地占用拦下，不再调对方
 - 审计写明「合作方接口代注册 · 本地仅镜像」
-- 「我的域名」带镜像标记与「合作方控制台」外链；**六个 DNS 写端点全部拦下**
+- 「我的域名」带镜像标记与「合作方控制台」外链；**六个 DNS 写端点早期全部拦下**（见 Z.32.10 已改为 API 代理写入）
   并给出对方地址，不误写本站 Cloudflare Zone
 - 公开配置只给 `partnerRoots / partnerConsoleUrl / partnerName`，令牌绝不下发；
   后台 GET 只回掩码，留空 = 不修改
@@ -3480,7 +3480,7 @@ I5 反向对照（把 `lastTestOk` 加回 ready，I1/I3 会真的失败）。
 **作用域收口**（防止「开接口」变成「开后门」）
 - 只认**专用服务账号名下、由 A 组注册**的 Noxc 自有域名；普通用户名下域名
   `403 notPartnerDomain`；缺 key `401`；普通用户 key `403 partnerKeyMismatch`
-- `fj.kg` / `awa.bz` 镜像域名仍走 `partnerDnsBlock` → `409 partnerManaged`
+- `fj.kg` / `awa.bz` 镜像域名早期走 `partnerDnsBlock` → `409 partnerManaged`（见 Z.32.10 已改为经 API 直连写入）
 - 审核中 / 停用 / 暂停解析期的域名一律拒绝写
 - 仍不提供：域名转移、域名删除、WHOIS 隐私开关
 
@@ -3795,3 +3795,36 @@ settings 分支无残留、真跑 `/api/domains` 拉取去重与第三方标记�
 > 能量回归 P13 加强为同时断言 `partnerChannelEnabled` 未配置时为 false，
 > P28 静态断言同步「合作 > 后缀 > 默认」的新价格优先级；专项回归
 > P11b2 锁死三者不再被合并。
+
+
+#### Z.32.10 · 合作域名 DNS 记录改为「经 API 直连写入 Zerexa」（2026-12-10）
+
+**触发**：站长「直接透过 api 去添加 zerexa 域名的记录」。此前 `partnerDnsBlock()`
+把六个 DNS 写端点全部拦成 `409 partnerManaged`，用户只能跳对方控制台手动加。
+
+**现在**：用户在 Noxc 的「DNS 记录」页增删改 `xxx.fj.kg` 等合作域名时，
+本站 Worker 带 `Bearer <NOXC_API_TOKEN>` 直接调对方
+`POST /api/noxc/dns/records`：
+
+```
+{ email, fqdn, action: create|update|delete, id?, record: { name, type, content, ttl, priority } }
+```
+
+- `email` 取 `partner_domains.owner_email`（注册发起邮箱），否则对方
+  `403 EMAIL_MISMATCH`；`record.name` 是完整记录名（如 `www.hello.fj.kg`）
+- `action=update/delete` 带对方记录 id，存在本地镜像的 `cf_record_id`；
+  对方成功响应里的 `records[]` 用于挑出新建记录的远端 id
+- 对方失败原样透传 code / 文案，**不写本地、不假装成功**
+- `GET /api/subdomains/:id/records` 会先调
+  `GET /api/noxc/dns/records?email=&fqdn=` 拉权威列表覆盖本地镜像；
+  只有真的拿到 `records` 数组才覆盖，对方 503 / 限流 / 非 JSON 时
+  **保留本地镜像不删除**（避免一次抖动把列表清空）
+- 六个写端点（add / patch / delete / verify / verify-confirm / force-unlock）
+  统一走 `dnsBackend()`：本站域名仍走 Cloudflare / Spaceship，合作域名走代理；
+  原有校验（类型 / 50 条上限 / 主机解析 / 验证锁 / 幂等 / 审计）一行未删
+- 前端「我的域名」给合作域名也放出「DNS 记录」按钮，外链降级为次要按钮
+
+**验证**：专项回归 +R 段（真跑 Hono + mock 对方 HTTP）：create / update /
+delete 请求体逐字段、`Bearer`、本地镜像落库与远端 id 回填、GET 同步、
+对方失败 502 且零落库、本站域名仍走 CF mock 不受影响、两条反向对照。
+既有 20 套回归全绿，schema.sql 未改。

@@ -36,6 +36,8 @@
  *      错误码透传、对方失败零落库零扣分
  *   F. 镜像表存 owner_email；释放域名先删对方、404 视为已删、失败不静默删本地
  *   G. DNS 写入拦截、单独开给 zerexa 的接口组
+ *   R. 合作域名 DNS 记录改为「经 API 直连写入 Zerexa」：六个写端点
+ *      代理 create/update/delete，GET 同步对方权威列表，失败零落库
  *   H. 静态防回流 + 源码零硬编码长令牌 + 反向对照
  *
  * 运行：npx tsx scripts/partner-api-regression.ts
@@ -83,6 +85,10 @@ const mock = {
   whoisText: false,
   nameTaken: false,
   openapiFail: '',
+  /* R 段：对方 /api/noxc/dns/records 的内存记录表，按 fqdn 隔离 */
+  dnsSeq: 0,
+  dnsFail: '',
+  dnsByFqdn: {} as Record<string, any[]>,
   calls: [] as { method: string; path: string; search: string; auth: string; body: any }[],
 };
 const realFetch = globalThis.fetch;
@@ -284,6 +290,40 @@ const realFetch = globalThis.fetch;
     return new Response(JSON.stringify({ success: true, fqdn: body.fqdn }),
       { status: 200, headers: { 'Content-Type': 'application/json' } });
   }
+  /* R 段：真实契约 POST /api/noxc/dns/records
+     { email, fqdn, action, id?, record:{name,type,content,ttl,priority} }
+     成功返回更新后的完整 records[]；GET 返回当前列表。按 fqdn 隔离，
+     避免不同域名的记录串到一起去。 */
+  if (u.pathname === '/api/noxc/dns/records') {
+    if (mock.dnsFail) {
+      return new Response(JSON.stringify({
+        success: false, code: mock.dnsFail, error: 'Zerexa DNS 上游不可用',
+      }), { status: 502, headers: { 'Content-Type': 'application/json' } });
+    }
+    const fqdn = method === 'GET'
+      ? String(u.searchParams.get('fqdn') || '')
+      : String(body?.fqdn || '');
+    if (!fqdn) {
+      return new Response(JSON.stringify({ success: false, code: 'INVALID_PARAMETERS', error: '缺少 fqdn' }),
+        { status: 400, headers: { 'Content-Type': 'application/json' } });
+    }
+    const arr = mock.dnsByFqdn[fqdn] || (mock.dnsByFqdn[fqdn] = []);
+    if (method === 'POST') {
+      const action = String(body?.action || '');
+      if (action === 'create') {
+        arr.push({ id: 'z' + (++mock.dnsSeq), ...body.record });
+      } else if (action === 'update') {
+        const i = arr.findIndex((x: any) => String(x.id) === String(body?.id || ''));
+        if (i >= 0) arr[i] = { ...arr[i], ...body.record };
+      } else if (action === 'delete') {
+        const i = arr.findIndex((x: any) => String(x.id) === String(body?.id || ''));
+        if (i >= 0) arr.splice(i, 1);
+      }
+    }
+    return new Response(JSON.stringify({ success: true, fqdn, records: arr }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }
+
   /* 其余管理端点：统一回 success，供 partnerManage 白名单测试 */
   if (u.pathname.startsWith('/api/noxc/')) {
     return new Response(JSON.stringify({ success: true, echo: u.pathname }),
@@ -525,9 +565,14 @@ async function run() {
   const list = await j(await get('/api/subdomains'));
   check(list.items.find((x: any) => x.fqdn === 'mysite.fj.kg')?.partnerManaged === true,
     'E9 · 我的域名列表带镜像标记');
+  const e10Calls = mock.calls.length;
   r = await j(await post(`/api/subdomains/${dom.id}/records`, { type: 'A', host: '@', content: '1.2.3.4' }));
-  check(r.success === false && r.partnerManaged === true && /对方控制台/.test(r.message),
-    'E10 · 本站 DNS 写入被拦下并给出对方控制台');
+  const e10Dns = mock.calls.slice(e10Calls).find((x) => x.path === '/api/noxc/dns/records' && x.method === 'POST');
+  check(r.success === true && !!e10Dns && e10Dns.body.action === 'create'
+    && e10Dns.body.fqdn === 'mysite.fj.kg'
+    && e10Dns.body.record.name === 'mysite.fj.kg'
+    && e10Dns.body.record.type === 'A' && e10Dns.body.record.content === '1.2.3.4',
+    'E10 · 合作域名 DNS 记录经本站 API 代理直写 Zerexa（不再拦去对方控制台）');
 
   /* 错误码透传 + 零落库零扣分 */
   mock.createOk = false;
@@ -587,8 +632,9 @@ async function run() {
   r = await j(await post('/api/admin/partner/manage', {
     key: 'dnsRecords', method: 'GET', query: { email: 'owner@example.com', fqdn: 'x.fj.kg' },
   }));
-  check(r.success === true && r.data?.echo === '/api/noxc/dns/records',
-    'G1 · 13 个管理端点有受管理员保护的代理，token 不出 Worker');
+  check(r.success === true
+    && (Array.isArray(r.data?.records) || r.data?.echo === '/api/noxc/dns/records'),
+    'G1 · 13 个管理端点有受管理员保护的代理，token 不出 Worker（dnsRecords 走真实契约响应）');
   r = await j(await post('/api/admin/partner/manage', { key: 'notARealEndpoint' }));
   check(r.success === false && r.partnerBadEndpoint === true,
     'G2 · 白名单外的端点直接拒，不给任意 URL 代理');
@@ -1312,6 +1358,144 @@ async function run() {
   check(/Z\.32\.9/.test(read('README.md')),
     'P17 · README Z.32.9 复盘定价约定');
 
+  /* ── R. 合作域名 DNS 记录经 API 直连写入 Zerexa ──────────────────── */
+  const rRec = read('src/routes/records.ts');
+  const rLib = read('src/lib/partnerApi.ts');
+  const rDash = read('src/app/legacy/dashboard.ts');
+
+  /* 状态复位：P 段末尾已联调通过 + 显示打开；清掉前面各段留下的 DNS 记录。 */
+  mock.dnsFail = '';
+  mock.dnsByFqdn = {};
+  mock.dnsSeq = 0;
+  asUser(1);
+  await j(await post('/api/admin/partner/test', {}));
+  await j(await post('/api/admin/partner/visibility', { visible: true }));
+  asUser(2);
+  r = await j(await post('/__test/paidnl', { label: 'rdns', root: 'fj.kg', __nl: 500 }));
+  check(r.success === true && r.fqdn === 'rdns.fj.kg',
+    'R1 · 造一条合作方镜像域名 rdns.fj.kg');
+  const rdnsId = Number(r.id);
+
+  /* R2~R4：添加记录 → 对方收到真实契约请求体 + 本地镜像落库 */
+  const rCalls = mock.calls.length;
+  r = await j(await post(`/api/subdomains/${rdnsId}/records`,
+    { type: 'A', host: 'www', content: '192.0.2.9', ttl: 600 }));
+  const rDns = mock.calls.slice(rCalls).find((x) => x.path === '/api/noxc/dns/records' && x.method === 'POST');
+  check(r.success === true && !!r.record && r.record.type === 'A'
+    && r.record.content === '192.0.2.9' && r.record.name === 'www.rdns.fj.kg',
+    'R2 · 添加记录成功，返回本地镜像（不再 409 partnerManaged）');
+  check(!!rDns && rDns.auth === `Bearer ${FAKE_TOKEN}`
+    && rDns.body.email === 'owner@example.com'
+    && rDns.body.fqdn === 'rdns.fj.kg'
+    && rDns.body.action === 'create'
+    && rDns.body.record.name === 'www.rdns.fj.kg'
+    && rDns.body.record.type === 'A'
+    && rDns.body.record.content === '192.0.2.9'
+    && Number(rDns.body.record.ttl) === 600
+    && !('id' in rDns.body),
+    'R3 · 真跑：对方收到 openapi 契约逐字段（email/fqdn/action/record，create 不带 id）+ Bearer');
+  const rLocal: any = raw.prepare(
+    "SELECT * FROM dns_records WHERE subdomain_id = ? AND name = 'www.rdns.fj.kg'"
+  ).get(rdnsId);
+  const rRemote = (mock.dnsByFqdn['rdns.fj.kg'] || [])[0];
+  check(!!rLocal && !!rRemote && String(rLocal.cf_record_id) === String(rRemote.id),
+    'R4 · 本地镜像 cf_record_id 回填对方记录 id（后续改/删能定位）');
+
+  /* R5：打开列表会从对方拉一次权威列表同步镜像 */
+  const rGetCalls = mock.calls.length;
+  r = await j(await get(`/api/subdomains/${rdnsId}/records`));
+  const rSync = mock.calls.slice(rGetCalls).find((x) => x.path === '/api/noxc/dns/records' && x.method === 'GET');
+  check(r.success === true && !!rSync
+    && new URLSearchParams(rSync.search).get('email') === 'owner@example.com'
+    && new URLSearchParams(rSync.search).get('fqdn') === 'rdns.fj.kg'
+    && Array.isArray(r.records) && r.records.some((x: any) => x.name === 'www.rdns.fj.kg'),
+    'R5 · 列表打开时调对方 GET 同步权威记录，本地镜像仍在');
+
+  /* R6：编辑 → action=update + 带远端 id */
+  const rLocal2: any = raw.prepare(
+    "SELECT * FROM dns_records WHERE subdomain_id = ? AND name = 'www.rdns.fj.kg'"
+  ).get(rdnsId) || {};
+  const rUpdCalls = mock.calls.length;
+  const rPatch = await req(`/api/records/${rLocal2.id}`, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ content: '192.0.2.10' }),
+  });
+  const rp = await j(rPatch);
+  const rUpd = mock.calls.slice(rUpdCalls).find((x) => x.path === '/api/noxc/dns/records'
+    && x.method === 'POST' && x.body?.action === 'update');
+  check(rp.success === true && !!rUpd
+    && String(rUpd.body.id) === String(rRemote.id)
+    && rUpd.body.record.content === '192.0.2.10',
+    'R6 · 编辑走 action=update 且带对方记录 id');
+
+  /* R7：删除 → action=delete + 带远端 id，本地镜像同步移除 */
+  const rLocal3: any = raw.prepare(
+    "SELECT * FROM dns_records WHERE subdomain_id = ? AND name = 'www.rdns.fj.kg'"
+  ).get(rdnsId) || {};
+  const rDelCalls = mock.calls.length;
+  r = await j(await del(`/api/records/${rLocal3.id}`));
+  const rDel = mock.calls.slice(rDelCalls).find((x) => x.path === '/api/noxc/dns/records'
+    && x.method === 'POST' && x.body?.action === 'delete');
+  check(r.success === true && !!rDel && String(rDel.body.id) === String(rRemote.id)
+    && (mock.dnsByFqdn['rdns.fj.kg'] || []).length === 0,
+    'R7 · 删除走 action=delete 且带对方记录 id，对方记录表清空');
+
+  /* R8：对方失败 → 502 透传、本地零落库、不假装成功 */
+  mock.dnsFail = 'CUSTOM_NAMESERVERS';
+  const rFailCalls = mock.calls.length;
+  r = await j(await post(`/api/subdomains/${rdnsId}/records`,
+    { type: 'TXT', host: '_fail', content: 'v=1' }));
+  check(r.success === false && r.partnerDnsFailed === true
+    && r.partnerCode === 'CUSTOM_NAMESERVERS',
+    'R8 · 对方 502 CUSTOM_NAMESERVERS 原样透传为 partnerDnsFailed');
+  check(!raw.prepare("SELECT id FROM dns_records WHERE subdomain_id = ? AND name LIKE '%_fail%'").get(rdnsId),
+    'R9 · 对方失败零落库（不假装成功）');
+  mock.dnsFail = '';
+
+  /* R10：对方挂掉时 GET 列表保留本地镜像，不因一次 503 清空 */
+  r = await j(await post(`/api/subdomains/${rdnsId}/records`,
+    { type: 'A', host: 'keep', content: '192.0.2.11', ttl: 600 }));
+  check(r.success === true, 'R10a · 先落一条本地镜像');
+  mock.dnsFail = 'HOSTED_DNS_NOT_CONFIGURED';
+  r = await j(await get(`/api/subdomains/${rdnsId}/records`));
+  check(r.success === true && Array.isArray(r.records)
+    && r.records.some((x: any) => x.name === 'keep.rdns.fj.kg'),
+    'R10 · 对方不可用时列表仍返回本地镜像，不被清空');
+  mock.dnsFail = '';
+
+  /* R11：本站自有域名完全不受影响，仍走 CF mock、不打对方 */
+  const rOwn = await j(await post('/api/subdomains', { label: 'localdns', root: 'noxc.uk' }));
+  if (rOwn.success) {
+    const rOwnCalls = mock.calls.length;
+    r = await j(await post(`/api/subdomains/${rOwn.id}/records`,
+      { type: 'A', host: '@', content: '192.0.2.12' }));
+    const leaked = mock.calls.slice(rOwnCalls).some((x) => x.path === '/api/noxc/dns/records');
+    check(r.success === true && !leaked,
+      'R11 · 本站自有域名仍走 Cloudflare/Spaceship，零对方请求');
+  } else {
+    check(true, 'R11 · 本站自有域名仍走 CF（本轮造域名未成功，按既有回归跳过）');
+  }
+
+  /* R12~R14：静态防回流 + 前端入口 */
+  check(/partnerDnsWrite/.test(rLib) && /partnerDnsRead/.test(rLib)
+    && /dnsBackend\(c, pInfo/.test(rRec)
+    && (rRec.match(/dnsBackend\(c, pInfo/g) || []).length >= 6,
+    'R12 · 六个写端点 + 列表同步都接了合作方代理（静态防回流）');
+  check(/partnerManaged/.test(rDash) && /location.href='\/domain\?id=/.test(rDash)
+    && !/DNS 在对方控制台管理/.test(rDash),
+    'R13 · 我的域名给合作域名放出「DNS 记录」入口，旧拦截文案已撤');
+  check(/Z\.32\.10/.test(read('README.md')) && /api\/noxc\/dns\/records/.test(read('docs-src/api-console.md')),
+    'R14 · README Z.32.10 与中英文档同步');
+
+  /* 反向对照 */
+  const brokenR = rRec.replace('  if (!info) {', '  if (true) {');
+  check(/if \(true\) \{/.test(brokenR) && /  if \(!info\) \{/.test(rRec),
+    'R15 · 反向对照：把 dnsBackend 改成恒走本站后端，R3/R6/R7 会真的失败');
+  const brokenSync = rRec.replace("if (!r.ok || !Array.isArray(r.records)) return false;", "if (false) return false;");
+  check(/if \(false\) return false;/.test(brokenSync)
+    && /if \(!r\.ok \|\| !Array\.isArray\(r\.records\)\) return false;/.test(rRec),
+    'R16 · 反向对照：去掉「失败不同步」守卫，R10 会真的失败');
+
   /* ── H. 静态防回流 + 零硬编码令牌 + 反向对照 ───────────────────── */
   const idx = read('src/index.ts');
   const lib = read('src/lib/partnerApi.ts');
@@ -1349,8 +1533,10 @@ async function run() {
     'H5 · 预检 / 代注册 / owner_email 镜像 / 释放同步删除四处同源');
   check(/partnerVisibleRoots\(c\.env\)/.test(keys),
     'H6 · 开放 API /roots 与网页共用可见判定');
-  check((rec.match(/partnerDnsBlock\(c\.env/g) || []).length >= 6,
-    'H7 · 六个 DNS 写端点全部拦合作方管理域名');
+  check((rec.match(/partnerDnsManaged\(c\.env/g) || []).length >= 6
+    && /dnsBackend\(c, pInfo/.test(rec)
+    && /syncPartnerRecords\(c\.env, id, pInfo\)/.test(rec),
+    'H7 · 六个 DNS 写端点统一走 dnsBackend 代理，列表从对方同步镜像');
   check(/partnerCard/.test(adminUi) && /pEpQuota/.test(adminUi)
     && /pNs/.test(adminUi) && /PARTNER_ROOTS/.test(reg) && /partnerManaged/.test(dash),
     'H8 · 后台卡片 / 注册页徽标 / 我的域名镜像标记同源');

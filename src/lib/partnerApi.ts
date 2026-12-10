@@ -974,12 +974,82 @@ export async function partnerDomainInfo(env: any, subdomainId: number) {
   } : { partnerManaged: false };
 }
 
-/** DNS 写入前的统一拦截：合作方管理的域名不写本站 Cloudflare Zone。 */
-export async function partnerDnsBlock(env: any, subdomainId: number): Promise<string | null> {
+/** 合作域名 DNS 托管信息。
+ *
+ * 旧版在这里「拦下并让用户跳对方控制台」；站长 2026-12-10 要求改为
+ * **本站 Worker 带 Bearer 直接调对方 /api/noxc/dns/records**，用户在
+ * Noxc 的「DNS 记录」页就能增删改，不再来回跳站点。返回 null = 本站域名。 */
+export async function partnerDnsManaged(env: any, subdomainId: number) {
   const info = await partnerDomainInfo(env, subdomainId);
-  return info.partnerManaged
-    ? `该域名由合作方 ${info.partnerName} 管理，DNS 记录请在对方控制台添加：${info.consoleUrl}`
-    : null;
+  return info.partnerManaged ? info : null;
+}
+
+/** 对方记录对象（openapi.json 的 POST 响应 example 用 content / ttl / priority）。 */
+export type PartnerDnsRecord = {
+  name: string;
+  type: string;
+  content: string;
+  ttl?: number;
+  priority?: number;
+};
+
+/** 调对方 POST /api/noxc/dns/records。
+ *  body: { email, fqdn, action: create|update|delete, id?, record? }
+ *  email 必须是镜像表里记下的注册发起邮箱，否则对方 403 EMAIL_MISMATCH。
+ *  record.name 是**完整记录名**（如 www.hello.fj.kg），不是相对 host。
+ *  对方每次成功返回更新后的完整 records[]，据此挑出远端 id 供后续改/删。 */
+export async function partnerDnsWrite(
+  env: any, info: any, action: 'create' | 'update' | 'delete',
+  record?: PartnerDnsRecord, id?: string,
+) {
+  const body: any = {
+    email: String(info.ownerEmail || ''),
+    fqdn: String(info.partnerFqdn || ''),
+    action,
+  };
+  if (id) body.id = String(id);
+  if (record) body.record = record;
+  const r = await partnerManage(env, 'dnsRecords', { method: 'POST', body });
+  if (!r.ok) {
+    return {
+      ok: false as const, records: [] as any[],
+      code: r.code,
+      message: partnerErrorMessage(r.code, r.message),
+      status: r.status,
+    };
+  }
+  return {
+    ok: true as const,
+    records: Array.isArray(r.data?.records) ? r.data.records : [] as any[],
+    code: '', message: '', status: r.status,
+  };
+}
+
+/** 调对方 GET /api/noxc/dns/records?email=&fqdn= 拉权威记录列表。
+ *  用于「DNS 记录」页打开时把对方控制台里改过的记录同步回本地镜像。
+ *  失败时返回 ok:false，调用方**不动本地数据**（绝不因对方 503 清空列表）。 */
+export async function partnerDnsRead(env: any, info: any) {
+  const r = await partnerManage(env, 'dnsRecords', {
+    method: 'GET',
+    query: { email: String(info.ownerEmail || ''), fqdn: String(info.partnerFqdn || '') },
+  });
+  if (!r.ok) {
+    return {
+      ok: false as const, records: [] as any[],
+      code: r.code,
+      message: partnerErrorMessage(r.code, r.message),
+    };
+  }
+  return {
+    ok: true as const,
+    records: Array.isArray(r.data?.records) ? r.data.records : [] as any[],
+    code: '', message: '',
+  };
+}
+
+/** 兼容旧调用点：不再拦截，统一返回 null。 */
+export async function partnerDnsBlock(_env: any, _subdomainId: number): Promise<string | null> {
+  return null;
 }
 
 /* ───────────────────── 给 zerexa 的专用服务账号 ───────────────────── */

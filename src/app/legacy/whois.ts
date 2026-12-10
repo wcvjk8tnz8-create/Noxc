@@ -128,7 +128,7 @@ export async function mountWhois(_root: HTMLElement | null): Promise<void> {
     }
     const notice = r.partnerUnavailable
       ? `<div class="alert warn" style="margin:12px 0 0"><b>非权威结果</b><br>${esc(r.error || '')}</div>`
-      : `<div class="hint" style="margin-top:10px">注册详情来自 ${esc(r.partnerName || '合作方')} 的 OpenAPI 公开 WHOIS 端点；DNS 与 NS 由对方控制台管理。</div>`;
+      : `<div class="hint" style="margin-top:10px">注册详情来自 ${esc(r.partnerName || '合作方')} 的 OpenAPI 公开 WHOIS 端点；DNS 记录可在本站「DNS 记录」页经 API 直连 Zerexa 增删改，NS 由对方托管。</div>`;
     return `
       <div class="card flat" style="margin-top:13px">
         <div class="row between" style="align-items:flex-start;margin-bottom:10px">
