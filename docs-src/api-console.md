@@ -99,7 +99,9 @@ echo $res['fqdn'] ?? $res['message'];
 
 显示后注册这些后缀时，本站会先通过对方 API 真正创建域名，再在本地写一条
 **镜像域名**挂到你账号名下（配额、积分、审计与网页一致），DNS 记录请在
-对方托管 —— 本站「DNS 记录」页的增删改会由 Worker 带 Bearer 直接调用对方 `/api/noxc/dns/records`（create / update / delete），无需跳对方控制台；打开记录页时还会拉一次对方权威列表同步本地镜像。对方接口失败时
+对方托管 —— 本站「DNS 记录」页的增删改会由 Worker 带 Bearer 直接调用对方 `/api/noxc/dns/records`（create / update / delete），无需跳对方控制台；打开记录页时还会拉一次对方权威列表同步本地镜像。「域名托管 / NS 委派」
+则走 `POST /api/noxc/update { email, fqdn, nameservers }` 改注册项委派，
+撤销时改回默认 NS，不再往本站 Cloudflare Zone 写 NS 记录。对方接口失败时
 不会落库、不会扣分。
 
 另有一组单独开给合作方服务器的 `/api/partner/v1/*` 接口，使用专用服务账号

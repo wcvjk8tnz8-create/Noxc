@@ -3828,3 +3828,37 @@ settings 分支无残留、真跑 `/api/domains` 拉取去重与第三方标记�
 delete 请求体逐字段、`Bearer`、本地镜像落库与远端 id 回填、GET 同步、
 对方失败 502 且零落库、本站域名仍走 CF mock 不受影响、两条反向对照。
 既有 20 套回归全绿，schema.sql 未改。
+
+
+#### Z.32.11 · 合作域名 NS 委派改走 `/api/noxc/update`（2026-12-10）
+
+**触发**：站长截图 —— 给 `fujian.fj.kg` 托管到 Cloudflare 时报
+「Cloudflare 写入 NS 失败：margot.ns.cloudflare.com: **根域名 fujian.fj.kg
+未配置可用的 DNS 后端**…」。上一轮 Z.32.10 只把**六个 DNS 记录写端点**
+改成了对方 API 代理，漏了 `delegation.ts` 这条「域名托管 / NS 委派」链路：
+它仍用 `cfCreate({type:'NS', name: sub.fqdn}, sub.fqdn)` 往**本站**
+Cloudflare Zone 写记录，而 `fujian.fj.kg` 根本不是本站 zone，于是必然
+撞 `noBackendError`。
+
+**改法**：合作域名的 NS 是**对方注册项的属性**，不是父 zone 里的记录，
+按真实契约改走 `POST /api/noxc/update`：
+
+```
+{ email, fqdn, nameservers: string[] }
+```
+
+- `email` 取 `partner_domains.owner_email`；`nameservers` 是服务商
+  （Cloudflare / DNSHE / 自定义）返回的整组 NS，一次整体下发，
+  不再逐条写 NS 记录
+- 撤销托管 = 把 NS 改回后台「NS 主机名」配置的两台（缺省用内置
+  `ns1/ns2.dns.zerexa.net`），**不调 `cfList` / `cfDelete`**
+- 已托管记录存在时先删本地 `delegations` 行，合作域名跳过
+  `deleteNsRecord`（否则又会触发那条 Cloudflare 报错）
+- 对方失败原样透传 `partnerNsFailed` / `partnerCode`，502 且**零落库**
+- 本站自有域名行为完全不变，仍走 Cloudflare / Spaceship 写父 zone NS
+- 报错文案「Cloudflare 写入 NS 失败」改为中性的「NS 写入失败」
+
+**验证**：专项回归 +S 段 16 项（真跑 Hono + mock 对方 `/api/noxc/update`）：
+托管逐字段 + Bearer、本地登记、撤销改回默认 NS、对方 502 零落库、
+本站域名零对方请求、旧报错文案已撤、两条反向对照；
+既有 20 套回归全绿。schema.sql 未改。

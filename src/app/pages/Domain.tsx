@@ -227,7 +227,7 @@ export default function DomainPage() {
             <h3 style={{margin: "0"}}>SOA 记录</h3>
             <button className="btn sm" id="btnSoa">查看 SOA</button>
           </div>
-          <div className="hint" style={{marginTop: "8px"}}>SOA 由 Cloudflare 自动生成，只读，无法通过 API 修改。</div>
+          <div className="hint" style={{marginTop: "8px"}}>SOA 由 DNS 服务商自动生成，只读，无法通过 API 修改。</div>
         </div>
             </div>
       

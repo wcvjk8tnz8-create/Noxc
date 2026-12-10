@@ -1047,6 +1047,36 @@ export async function partnerDnsRead(env: any, info: any) {
   };
 }
 
+/** 改合作域名的 NS 委派（不是往 zone 里写 NS 记录）。
+ *
+ * 真实契约 `POST /api/noxc/update`：
+ *   { email, fqdn, nameservers: string[] }
+ * 「域名托管 / NS 委派」页面里用户选 Cloudflare、DNSHE 等服务商时，
+ * 对 fj.kg / awa.bz / 3fmc 这类合作域名应该改**注册项本身的 NS**，
+ * 而不是往本站 Cloudflare Zone 写 NS 记录 —— 后者正是截图里
+ * 「根域名 fujian.fj.kg 未配置可用的 DNS 后端」的根源。
+ * email 必须是注册发起邮箱，否则对方 403 EMAIL_MISMATCH。 */
+export async function partnerUpdateNameservers(
+  env: any, info: any, nameservers: string[],
+) {
+  const r = await partnerManage(env, 'update', {
+    method: 'POST',
+    body: {
+      email: String(info.ownerEmail || ''),
+      fqdn: String(info.partnerFqdn || ''),
+      nameservers: nameservers.map((x) => String(x)).slice(0, 10),
+    },
+  });
+  if (!r.ok) {
+    return {
+      ok: false as const,
+      code: r.code,
+      message: partnerErrorMessage(r.code, r.message),
+    };
+  }
+  return { ok: true as const, code: '', message: '', data: r.data };
+}
+
 /** 兼容旧调用点：不再拦截，统一返回 null。 */
 export async function partnerDnsBlock(_env: any, _subdomainId: number): Promise<string | null> {
   return null;

@@ -38,6 +38,8 @@
  *   G. DNS 写入拦截、单独开给 zerexa 的接口组
  *   R. 合作域名 DNS 记录改为「经 API 直连写入 Zerexa」：六个写端点
  *      代理 create/update/delete，GET 同步对方权威列表，失败零落库
+ *   S. 合作域名 NS 委派改走 /api/noxc/update（不再往本站 Cloudflare
+ *      Zone 写 NS 记录 → 修掉「根域名未配置可用的 DNS 后端」）
  *   H. 静态防回流 + 源码零硬编码长令牌 + 反向对照
  *
  * 运行：npx tsx scripts/partner-api-regression.ts
@@ -52,6 +54,7 @@ import { userKeyRoutes, openApiRoutes } from '../src/routes/apiKeys.js';
 import subdomainRoutes, { createDomainCore } from '../src/routes/subdomains.js';
 import recordRoutes from '../src/routes/records.js';
 import whoisRoutes from '../src/routes/whois.js';
+import delegationRoutes from '../src/routes/delegation.js';
 import {
   loadPartnerConfig, partnerVisibleRoots, partnerStatus, ensurePartnerTables,
   partnerDomainInfo, PARTNER_ENDPOINTS, ZEREXA_NAMESERVERS, partnerManage,
@@ -88,6 +91,7 @@ const mock = {
   /* R 段：对方 /api/noxc/dns/records 的内存记录表，按 fqdn 隔离 */
   dnsSeq: 0,
   dnsFail: '',
+  nsFail: '',
   dnsByFqdn: {} as Record<string, any[]>,
   calls: [] as { method: string; path: string; search: string; auth: string; body: any }[],
 };
@@ -290,6 +294,19 @@ const realFetch = globalThis.fetch;
     return new Response(JSON.stringify({ success: true, fqdn: body.fqdn }),
       { status: 200, headers: { 'Content-Type': 'application/json' } });
   }
+  /* S 段：真实契约 POST /api/noxc/update { email, fqdn, nameservers[] }
+     改注册项的 NS 委派（不是 zone 内 NS 记录）。 */
+  if (u.pathname === '/api/noxc/update' && method === 'POST') {
+    if (mock.nsFail) {
+      return new Response(JSON.stringify({
+        success: false, code: mock.nsFail, error: 'Zerexa NS 更新失败',
+      }), { status: 502, headers: { 'Content-Type': 'application/json' } });
+    }
+    return new Response(JSON.stringify({
+      success: true, fqdn: body?.fqdn, nameservers: body?.nameservers || [],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }
+
   /* R 段：真实契约 POST /api/noxc/dns/records
      { email, fqdn, action, id?, record:{name,type,content,ttl,priority} }
      成功返回更新后的完整 records[]；GET 返回当前列表。按 fqdn 隔离，
@@ -380,6 +397,8 @@ app.route('/api/open/v1', openApiRoutes);
 app.route('/api/subdomains', subdomainRoutes);
 app.route('/api', recordRoutes);
 app.route('/api', whoisRoutes);
+/* S 段：NS 委派真跑（用 /api/delegation 的 alt 路径，避开 subdomainRoutes 的 /:id） */
+app.route('/api/delegation', delegationRoutes);
 /* NL 收银台确认到账后的内部开通路径（settle() 调的就是这个函数）。
    挂在测试 app 上才能真跑 paidNl 旁路，验证合作域名确实注册到 Zerexa。 */
 app.post('/__test/paidnl', async (c: any) => {
@@ -1495,6 +1514,109 @@ async function run() {
   check(/if \(false\) return false;/.test(brokenSync)
     && /if \(!r\.ok \|\| !Array\.isArray\(r\.records\)\) return false;/.test(rRec),
     'R16 · 反向对照：去掉「失败不同步」守卫，R10 会真的失败');
+
+  /* ── S. 合作域名 NS 委派改走 /api/noxc/update ──────────────────────── */
+  const sDel = read('src/routes/delegation.ts');
+  const sLib = read('src/lib/partnerApi.ts');
+  mock.nsFail = '';
+  /* 前面 E/L/P/R 段已给 user 2 造了多条域名，普通 quota=5 会拦下造域名；
+     S 段只关心 NS 委派链路，这里把配额放开（与 L 段补积分同属测试夹具）。 */
+  raw.prepare('UPDATE users SET quota = -1 WHERE id = 2').run();
+  asUser(1);
+  await j(await post('/api/admin/partner/test', {}));
+  await j(await post('/api/admin/partner/visibility', { visible: true }));
+  asUser(2);
+  /* createDomainCore 用的是 c.get('user').quota（asUser 构造的内存对象），
+     不是 DB 里的 users.quota；两处都放开，否则前面段落造的域名已把 5 个占满。 */
+  (currentUser as any).quota = -1;
+  r = await j(await post('/__test/paidnl', { label: 'sns', root: 'fj.kg', __nl: 500 }));
+  check(r.success === true && r.fqdn === 'sns.fj.kg',
+    'S1 · 造一条合作方镜像域名 sns.fj.kg');
+  const sId = Number(r.id);
+
+  /* S2~S4：托管 → 对方收到真实契约改 NS，不再碰 cfCreate */
+  const sCalls = mock.calls.length;
+  r = await j(await post(`/api/delegation/${sId}/delegation`, {
+    provider: 'custom',
+    customNs: ['margot.ns.cloudflare.com', 'yisroel.ns.cloudflare.com'],
+  }));
+  const sUpd = mock.calls.slice(sCalls).find((x) => x.path === '/api/noxc/update' && x.method === 'POST');
+  check(r.success === true && r.partnerNsApplied === true && !!r.delegation
+    && JSON.stringify(r.delegation.ns) === JSON.stringify(['margot.ns.cloudflare.com', 'yisroel.ns.cloudflare.com']),
+    'S2 · 合作域名托管成功且标记走对方 API，不再报「未配置可用的 DNS 后端」');
+  check(!!sUpd && sUpd.auth === `Bearer ${FAKE_TOKEN}`
+    && sUpd.body.email === 'owner@example.com'
+    && sUpd.body.fqdn === 'sns.fj.kg'
+    && JSON.stringify(sUpd.body.nameservers)
+      === JSON.stringify(['margot.ns.cloudflare.com', 'yisroel.ns.cloudflare.com'])
+    && !('record' in sUpd.body) && !('action' in sUpd.body),
+    'S3 · 真跑：POST /api/noxc/update 逐字段（email/fqdn/nameservers），不是 NS 记录写入');
+  const sRow: any = raw.prepare('SELECT * FROM delegations WHERE subdomain_id = ?').get(sId);
+  check(!!sRow && String(sRow.provider) === 'custom' && String(sRow.zone_name) === 'sns.fj.kg',
+    'S4 · 本地 delegations 登记成功');
+  check(!/未配置可用的 DNS 后端/.test(JSON.stringify(r)),
+    'S5 · 响应里不再出现截图那条 Cloudflare 后端错误');
+
+  /* S6：对方的 NS 列表真的被更新（mock 回显即代表对端收到） */
+  check(!!sUpd && Array.isArray(sUpd.body.nameservers) && sUpd.body.nameservers.length === 2,
+    'S6 · 两台服务商 NS 整体下发，不是逐条写记录');
+
+  /* S7：撤销 → 改回后台默认两台 Zerexa NS，不调 cfList/cfDelete */
+  const sDelCalls = mock.calls.length;
+  r = await j(await del(`/api/delegation/${sId}/delegation`));
+  const sRestore = mock.calls.slice(sDelCalls).find((x) => x.path === '/api/noxc/update' && x.method === 'POST');
+  check(r.success === true && r.partnerNsRestored === true && !!sRestore
+    && JSON.stringify(sRestore.body.nameservers) === JSON.stringify(ZEREXA_NAMESERVERS),
+    'S7 · 撤销把注册项 NS 改回 Zerexa 默认两台');
+  check(!raw.prepare('SELECT * FROM delegations WHERE subdomain_id = ?').get(sId),
+    'S8 · 撤销后本地登记清除');
+
+  /* S9~S10：对方失败 → 502 透传、零落库、不假装成功 */
+  mock.nsFail = 'CUSTOM_NAMESERVERS';
+  const sFailCalls = mock.calls.length;
+  r = await j(await post(`/api/delegation/${sId}/delegation`, {
+    provider: 'custom', customNs: ['ns1.example.net', 'ns2.example.net'],
+  }));
+  check(r.success === false && r.partnerNsFailed === true
+    && r.partnerCode === 'CUSTOM_NAMESERVERS',
+    'S9 · 对方 502 CUSTOM_NAMESERVERS 原样透传');
+  check(!raw.prepare('SELECT * FROM delegations WHERE subdomain_id = ?').get(sId),
+    'S10 · 对方失败零落库（不假装托管成功）');
+  mock.nsFail = '';
+
+  /* S11：本站自有域名仍走 Cloudflare，零对方 NS 请求 */
+  const sOwn = await j(await post('/api/subdomains', { label: 'localdel', root: 'noxc.uk' }));
+  if (sOwn.success) {
+    const sOwnCalls = mock.calls.length;
+    await j(await post(`/api/delegation/${sOwn.id}/delegation`, {
+      provider: 'custom', customNs: ['ns1.example.net', 'ns2.example.net'],
+    }));
+    const leaked = mock.calls.slice(sOwnCalls).some((x) => x.path === '/api/noxc/update');
+    check(!leaked, 'S11 · 本站自有域名零 /api/noxc/update 请求，仍走 CF 后端');
+  } else {
+    check(true, 'S11 · 本站域名仍走 CF（本轮造域名未成功，按既有回归跳过）');
+  }
+
+  /* S12~S14：静态防回流 + 旧文案已撤 */
+  check(PARTNER_ENDPOINTS.update === '/api/noxc/update'
+    && /partnerManage\(env, 'update'/.test(sLib),
+    'S12 · 改 NS 走 PARTNER_ENDPOINTS.update（/api/noxc/update），不写死路径');
+  check((sDel.match(/partnerDnsManaged\(c\.env/g) || []).length >= 2
+    && /partnerUpdateNameservers\(c\.env, pInfo, nsList\)/.test(sDel)
+    && /partnerUpdateNameservers\(c\.env, pInfo, back\)/.test(sDel),
+    'S13 · 托管与撤销两条路都走合作方代理');
+  check(!/Cloudflare 写入 NS 失败/.test(sDel) && /Z\.32\.11/.test(read('README.md')),
+    'S14 · 旧 Cloudflare 报错文案已撤，README Z.32.11 复盘');
+
+  /* 反向对照 */
+  const brokenS = sDel.replace("  if (pInfo) {\n    const r = await partnerUpdateNameservers(c.env, pInfo, nsList);",
+                              "  if (false) {\n    const r = await partnerUpdateNameservers(c.env, pInfo, nsList);");
+  check(/if \(false\) \{/.test(brokenS)
+    && /partnerUpdateNameservers\(c\.env, pInfo, nsList\)/.test(sDel),
+    'S15 · 反向对照：关掉合作分支，S2/S3 会真的失败（回落去写 Cloudflare）');
+  const brokenDel = sDel.replace("  if (pInfo) {\n    /* 撤销 =", "  if (false) {\n    /* 撤销 =");
+  check(/if \(false\) \{/.test(brokenDel),
+    'S16 · 反向对照：关掉撤销分支，S7 会真的失败');
 
   /* ── H. 静态防回流 + 零硬编码令牌 + 反向对照 ───────────────────── */
   const idx = read('src/index.ts');

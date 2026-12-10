@@ -148,8 +148,11 @@ partner's `POST /api/noxc/dns/records` with `email`, `fqdn`, `action`,
 optional `id` and `record {name, type, content, ttl, priority}`. Opening the
 record list fetches `GET /api/noxc/dns/records` to sync the authoritative
 list into the local mirror; if the partner is unavailable the local mirror
-is kept instead of being cleared. Partner errors are passed through verbatim
-and never written locally as if they succeeded.
+is kept instead of being cleared. "NS delegation" uses
+`POST /api/noxc/update { email, fqdn, nameservers }` to change the
+registration's nameservers (and restores the defaults on removal) instead of
+writing NS records into Noxc's own Cloudflare zone. Partner errors are passed
+through verbatim and never written locally as if they succeeded.
 
 **Which suffixes are open**: the "Partner integration" tab next to Site
 Settings has a "Load suffixes from Zerexa" button that calls the partner's
