@@ -21,7 +21,8 @@
  *      隐藏闸 / 邮箱脱敏 / 缓存隔离 / 上游失败降级镜像 / 无镜像不编
  *   M. 站长指定「其实你应该看 /openapi.json」：Worker 运行时同步规范，
  *      自动提取公开只读 WHOIS 端点；任意合作域名可查、代查降级为回退
- *   N. 拿到**真实** openapi.json（2026-11-21, 69 端点）后校正：
+ *   N. 拿到**真实** openapi.json（2026-11-21, 69 端点，已存
+ *      scripts/fixtures/zerexa-openapi.json 供 CI 复现）后校正：
  *      端点打分选中 /api/whois 而非 /api/domain、format=json、
  *      404=未登记是合法应答、statuses 数组、公开查名 /api/check-subdomain
  *   D. /check 额度预检 + 公开查名（真实契约有 /api/check-subdomain）
@@ -969,7 +970,9 @@ async function run() {
     'M18 · 反向对照：去掉公开端点调用，M5 会回退成 NOT_LOCAL_MIRROR');
 
   /* ── N. 拿到真实 openapi.json 后的逐条校正（2026-12-10） ────────── */
-  const realSpec = JSON.parse(read('/data/inputs/openapi.json'));
+  /* fixture 来自站长上传的真实 openapi.json（已落进仓库，CI runner 也读得到）。
+     绝不依赖沙盒 /data/inputs 路径 —— 否则本地绿、CI 第 53 步必挂。 */
+  const realSpec = JSON.parse(read('scripts/fixtures/zerexa-openapi.json'));
   const realHits = parseOpenApiWhois(realSpec);
   const realChk = parseOpenApiCheck(realSpec);
   check(realSpec.openapi === '3.0.3' && Object.keys(realSpec.paths).length === 69,
@@ -1108,6 +1111,7 @@ async function run() {
     && /noxc\/domain/.test(lib)
     && /partnerPublicWhois/.test(read('src/routes/whois.ts'))
     && /Z\.32\.5/.test(readme) && /Z\.32\.6/.test(readme) && /Z\.32\.7/.test(readme)
+    && fs.existsSync('scripts/fixtures/zerexa-openapi.json')
     && /openapi\.json/.test(zh) && /openapi\.json/.test(en)
     && /check-subdomain/.test(zh),
     'H21 · 合作域名 WHOIS 已接入、OpenAPI 真源与中英/README 同步');

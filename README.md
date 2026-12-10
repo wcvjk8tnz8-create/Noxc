@@ -3677,3 +3677,10 @@ D3/D4 口径同步更新），既有 20 套回归全绿。
 对沙盒/文档解析出口仍全 403，所以线上真实请求仍以 Worker 出口为准 ——
 后台点一次「同步 OpenAPI」，状态条会显示读到 69 个端点、选中
 `GET /api/whois（format=json）` 与公开查名 `/api/check-subdomain`。
+
+> **Z.32.7 补记**：首次推送的 CI 第 53 步「合作方接入与镜像域名回归」失败，
+> 原因是 N 段直接读了沙盒 `/data/inputs/openapi.json`（站长上传的文件），
+> CI runner 上没有这个路径 —— 典型的「本地绿、CI 挂」。已把真实规范作为
+> 公开 fixture 落进 `scripts/fixtures/zerexa-openapi.json`（69 端点、
+> 零凭据、232KB），回归改读仓库内路径并加了 `existsSync` 断言。
+> 静态健康巡检复跑通过（仓库基线只限制 `.html` / `.js`，不限制 `.json`）。
