@@ -23,6 +23,8 @@ import { reservedLabelsOf } from '../lib/reserved.js';
 import { nlOfferOf, reservedNlConfig } from '../lib/reservedNl.js';
 import { validateLabel } from '../lib/records.js';
 import { defaultRoot, isAllowedRoot } from '../lib/roots.js';
+import { partnerVisibleRoots } from '../lib/partnerApi.js';
+import { createDomainCore } from './subdomains.js';
 import { expiryRules, computeExpiry } from '../lib/expiry.js';
 import { applyGate, isRootApplyPaused, rootApplyMessage } from '../lib/applyGate.js';
 import { rootRegLimitOf, userRootRegCount, bumpRootRegCount } from '../lib/rootLimits.js';
@@ -279,6 +281,36 @@ async function settle(c: any, id: string): Promise<{ ok: boolean; duplicate?: bo
       await audit(c, uid, 'energy.reserved.conflict', id,
         `${fqdn}：${conflict}；退款 ${rf.ok ? '成功' : '失败'} ${Number(o.amount)} 能量`);
       return { ok: false, message: `${fqdn} 已无法开通（${conflict}），${rf.ok ? '能量已全额原路退回' : '退款失败，请联系站长处理'}`, order: o };
+    }
+
+    /* ★ 合作方后缀（fj.kg / awa.bz / 3fmc / mikufans …）必须真正调
+       /api/noxc/register 在 Zerexa 侧注册，不能只在本地插一条空记录。
+       走 createDomainCore 的 paidNl 旁路：跳过积分与滑块，但保留配额、
+       占用复核、partnerCreate、partner_domains 镜像标记与审计。 */
+    if ((await partnerVisibleRoots(env)).includes(root)) {
+      const user: any = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(uid).first();
+      if (!user) {
+        await audit(c, uid, 'energy.reserved.partner_no_user', id, `${fqdn} 用户不存在，需人工处理`);
+        return { ok: false, message: '域名开通失败，请联系站长处理', order: o };
+      }
+      try {
+        const resp = await createDomainCore(c, user,
+          { label, root, note: `NodeLoc 能量兑换（${id}，${Number(o.amount)} NL）` },
+          { skipCaptcha: true, paidNl: true, paidNlAmount: Number(o.amount), source: 'nl-redeem' });
+        if (!resp || resp.status >= 400) {
+          const body: any = await resp.json().catch(() => ({}));
+          const why = String(body?.message || body?.error || `HTTP ${resp?.status}`);
+          await audit(c, uid, 'energy.reserved.partner_failed', id, `${fqdn}：${why}`);
+          return { ok: false, message: `合作方注册未完成：${why}（请联系站长处理退款）`, order: o };
+        }
+      } catch (e: any) {
+        await audit(c, uid, 'energy.reserved.partner_failed', id,
+          `${fqdn}：${String(e?.message || e).slice(0, 200)}`);
+        return { ok: false, message: '合作方注册异常，请联系站长处理', order: o };
+      }
+      await audit(c, uid, 'energy.reserved.redeem', id,
+        `${Number(o.amount)} NL 兑换合作域名 ${fqdn} 已开通（Zerexa 侧同步注册）`);
+      return { ok: true, message: `兑换成功，域名 ${fqdn} 已开通`, order: o };
     }
 
     const exp = await expiryRules(env);
@@ -625,8 +657,11 @@ app.get('/reserved/config', async (c) => {
   const cfg = await nlPayConfig(c.env, c.req.url);
   const rsv = await reservedNlConfig(c.env);
   return ok(c, {
-    enabled: rsv.channelEnabled && payReady(cfg),
-    configEnabled: rsv.channelEnabled,
+    /* 合作后缀是独立通道：即使「指定域名 / 指定根域名」都关着，
+       只要有开放的合作后缀，NL 收银台也必须可用。 */
+    enabled: rsv.anyChannelEnabled && payReady(cfg),
+    configEnabled: rsv.anyChannelEnabled,
+    partnerChannelEnabled: rsv.partnerChannelEnabled,
     payReady: payReady(cfg),
     defaultPrice: rsv.defaultPrice,
     /** 1 NL 折多少积分（与能量充值同真源，默认 3）；20 NL ≈ 60 积分 */
@@ -652,7 +687,9 @@ app.post('/reserved/redeem', async (c) => {
   const label = String(v.label || '').toLowerCase();
 
   const root = String(b.root || '').trim().toLowerCase().replace(/\.+$/, '') || defaultRoot(c.env);
-  if (!isAllowedRoot(c.env, root)) return fail(c, '该根域名不在可申请列表中');
+  /* 合作后缀不在本站 isAllowedRoot 清单里，但必须由 NL 收银台结算 */
+  const partnerOk = (await partnerVisibleRoots(c.env)).includes(root);
+  if (!isAllowedRoot(c.env, root) && !partnerOk) return fail(c, '该根域名不在可申请列表中');
   const fqdn = `${label}.${root}`;
 
   /* ★ 不再要求「必须是保留名」：后台价格表写 `abc=20` 就能用 20 NL

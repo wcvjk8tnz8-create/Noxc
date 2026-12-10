@@ -3726,3 +3726,72 @@ settings 分支无残留、真跑 `/api/domains` 拉取去重与第三方标记�
 默认不自动全量开放、勾选写回 roots 与可见后缀一致、同步写入 rootsPath、
 分组网格与 5/3/2 列断点、点击逻辑未破坏、README/文档同步、两条反向对照），
 既有 20 套回归全绿。schema.sql 未改，13 个 `/api/noxc/*` 端点与 WHOIS 契约未动。
+
+
+#### Z.32.9 · Zerexa 域名定价：fj.kg 500 NL、其它 100 NL、必须 NL 支付（2026-12-10）
+
+**触发**：站长与 user94 的聊天截图 —— 「至于 fj.kg 多少能量一个」→「你设置即可」，
+「ok 那就 500nl 进我帐还是进你帐」→「进我账还算啥合作 / 进我账就是单纯融合了 /
+你价格随便调都可以」。以及「它们家有 web3/handshake 域名，例如 xxx.3fmc xxx.mikufans」。
+
+**口径（已与站长确认）**：站内「能量」实为 **NodeLoc NL 收银台**，付款进本站
+站长账；注册域名本身不扣本站积分。
+- `fj.kg` = **500 NL / 个**
+- 其它 Zerexa 后缀 = **100 NL / 个**（含 web3 / handshake 单标签后缀）
+- **必须 NL 支付**：积分 / 免费 / 优惠码一律不可绕过
+- web3 / handshake 类后缀**同价 + 标注类型**，后台可单独改价
+
+**实现**
+- `reservedNl.ts` 新增 `nl_partner_nl_prices`（`fj.kg=500`，未写按默认 100）、
+  `nl_partner_nl_default`、`nl_partner_nl_enabled`。`nlOfferOf` 以
+  `partner_api_config.roots` 为白名单兜底 —— **凡是开放的合作后缀一定走 NL**，
+  即使站长用旧后台保存 roots、定价表还没同步，也不会漏成免费积分注册。
+  `/check`、普通申请拦截、收银台下单、查单确认四处仍共用这一个函数。
+- `createDomainCore` 新增 `opts.paidNl` 旁路：跳过滑块 / 积分扣费 / AI 审核 /
+  「必须走 NL」拦截，但**保留**配额、占用复核、`partnerCreate`、
+  `partner_domains` 镜像标记与审计。另加一道 `visiblePartner` 双保险拦截。
+- **修掉一个真实漏洞**：`energy.ts` 的 `settle()` 原来对 `kind='reserved'`
+  只往本地 `subdomains` 插一条记录，根本不调 Zerexa —— 用户付了 500 NL
+  却拿到一个没有 DNS、对方侧不存在的空壳域名。现在合作后缀改走
+  `createDomainCore(paidNl)` 真正注册；普通后缀仍走原路径。
+  下单处 `isAllowedRoot` 也放行合作后缀（它本来不在本站根域名清单里）。
+- 后台「合作方接入」页每个后缀带 **Web3 / Handshake / PSL / 第三方** 类型徽标
+  和 NL 价格输入框；「应用所选后缀」把 `后缀=价格` 一起写进 settings，
+  只保留本次勾选的后缀（取消勾选不留历史白名单）。
+- 注册页展开网格里合作后缀显示类型徽标与「500 NL / 100 NL」，
+  `/api/config` 下发 `partnerRootKinds` / `partnerNlPrices`。
+- **单标签后缀**：`cleanPartnerRoots` 放宽 DNS 标签正则，`3fmc`、
+  `mikufans` 不再被 `includes('.')` 丢掉；`xxx.3fmc` 作为完整 fqdn 照常工作。
+
+**验证**：专项回归 **205 项**（+P 段 23 项：500/100 价格真源、本站后缀不受影响、
+定价表支持单标签、/check 报价、保存 roots/kinds/价格、单标签后缀强制 NL、
+类型识别、/api/config 与注册页标注、paidNl 旁路、settle 真正调 Zerexa、
+后台价格输入框、两条反向对照），既有 20 套回归全绿。schema.sql 未改。
+
+
+> **Z.32.9 补记（收尾时查出的两个真问题）**：代码上一轮已写好但未提交、
+> 未推送、未验证。收尾时静态 + 真跑复核又抓到两处：
+> 1. **`/api/config` 永远下发内置价格**：它读 `s.nl_partner_nl_prices`，而
+>    `CONFIG_KEYS` 没收录这个 key → 后台逐后缀改价后，注册页仍显示
+>    `fj.kg=500` / 其它 100，与 `nlOfferOf` 实际下单金额不一致。现改走
+>    `Promise.all` 里已有的 `reservedNlConfig(env).partnerPrices` 单真源，
+>    并下发 `partnerNlDefaultPrice`（注册页不再写死 100）。P11b/P11c 锁死。
+> 2. **加载 roots 被截断到 8**：`/partner/config` 保存上限已放宽到 40，
+>    但 `loadPartnerConfig` 仍用旧的 `cleanRoots(raw, 8)`，勾了第 9 个之后的
+>    web3/handshake 后缀会「后台勾了、注册页没有」。现统一 40，P11d 锁死。
+> 另将 P13 的「付款后真正注册」从纯静态断言补强为静态 + 单真源真跑。
+
+
+> **Z.32.9 补记 2（收尾时抓到的语义污染）**：上一轮把
+> `reservedNlConfig().channelEnabled` 改成了
+> `enabled || rootEnabled || partnerEnabled`。`partnerEnabled` 默认是开，
+> 于是**所有站点**的 `channelEnabled` 都变成 true —— 既让能量回归
+> 「关掉指定根域名模式 = NL 通道整体关闭」这条既有契约失效，也让
+> `/reserved/config` 在没配支付之外的任何情况下都显示已启用。
+> 现恢复 `channelEnabled` 原义（只指两种指定模式），另加
+> `partnerChannelEnabled`（须真有开放的合作后缀）与
+> `anyChannelEnabled`（`/reserved/config` 用）。`nlOfferOf` 仍按
+> `partnerMode` 独立放行，合作域名必须 NL 支付的行为不变。
+> 能量回归 P13 加强为同时断言 `partnerChannelEnabled` 未配置时为 false，
+> P28 静态断言同步「合作 > 后缀 > 默认」的新价格优先级；专项回归
+> P11b2 锁死三者不再被合并。

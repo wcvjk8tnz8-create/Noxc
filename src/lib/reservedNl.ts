@@ -44,6 +44,13 @@ export const RESERVED_NL_KEYS = {
   rootDomain: 'nl_root_nl_domain',
   /** 该后缀每个子域名多少 NL（默认 20 ≈ 60 积分） */
   rootPrice: 'nl_root_nl_price',
+  /* ★ Zerexa 合作后缀：整条后缀强制走 NL 收银台，价格按后缀分别设定。
+     与 zerexa 站长约定（2026-12-10）：fj.kg = 500 NL，其它 Zerexa 后缀
+     （含 web3 / handshake 类如 3fmc / mikufans）= 100 NL。
+     付款进本站站长账（不是对方账），积分 / 免费 / 优惠码一律不可绕过。 */
+  partnerEnabled: 'nl_partner_nl_enabled',
+  partnerPrices: 'nl_partner_nl_prices',
+  partnerDefaultPrice: 'nl_partner_nl_default',
 } as const;
 
 /** 默认 20 NL ≈ 60 积分（1:3），对应「用 20 NL 买一个子域名」 */
@@ -51,6 +58,10 @@ export const RESERVED_NL_DEFAULT_PRICE = 20;
 /** 指定根域名模式的独立默认价，同样是 20 NL ≈ 60 积分。
     独立于「保留名默认价」，避免旧库里那个 100 NL 默认值把新口径带偏。 */
 export const RESERVED_NL_ROOT_DEFAULT_PRICE = 20;
+/** 其它 Zerexa 后缀默认 100 NL / 个（站长与 user94 约定） */
+export const PARTNER_NL_DEFAULT_PRICE = 100;
+/** fj.kg 单独 500 NL / 个；老库没写过定价表时的内置默认值 */
+export const PARTNER_NL_DEFAULT_PRICES: Record<string, number> = { 'fj.kg': 500 };
 /** 100 NL 兑换多少积分的默认比例（1:3 → 300）；管理员可在能量后台改 */
 export const NL_POINTS_PER_100_KEY = 'nl_pay_points_per_100';
 const MAX_PRICE = 1_000_000;
@@ -82,6 +93,29 @@ export function serializeReservedNlPrices(map: Record<string, number>): string {
     .map(([l, n]) => `${l}=${n}`)
     .join(',')
     .slice(0, 4000);
+}
+
+/** 合作后缀定价表：`fj.kg=500,awa.bz=100,3fmc=100`。
+ *  后缀允许单标签（handshake / web3 TLD 如 3fmc、mikufans），
+ *  也允许带点（fj.kg、awa.bz）。0 = 显式关闭该后缀的 NL 通道。 */
+const PARTNER_ROOT_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
+export function parsePartnerNlPrices(raw: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const seg of String(raw ?? '').split(/[\s,，;；]+/)) {
+    const i = seg.search(/[:=]/);
+    if (i <= 0) continue;
+    const root = normalizeRoot(seg.slice(0, i));
+    const n = Number(seg.slice(i + 1).trim());
+    if (!PARTNER_ROOT_RE.test(root) || !Number.isInteger(n) || n < 0 || n > MAX_PRICE) continue;
+    out[root] = n;
+  }
+  return out;
+}
+export function serializePartnerNlPrices(map: Record<string, number>): string {
+  return Object.entries(map || {})
+    .filter(([r, n]) => PARTNER_ROOT_RE.test(normalizeRoot(r))
+      && Number.isInteger(n) && n >= 0 && n <= MAX_PRICE)
+    .map(([r, n]) => `${normalizeRoot(r)}=${n}`).join(',').slice(0, 4000);
 }
 
 function clampPrice(v: unknown, fallback: number): number {
@@ -118,12 +152,36 @@ export async function reservedNlConfig(env: any) {
   const rootPrice = clampPrice(
     await readSetting(env, RESERVED_NL_KEYS.rootPrice), RESERVED_NL_ROOT_DEFAULT_PRICE,
   );
+  /* 合作后缀定价：老库没写过 → 用内置默认表（fj.kg=500）；
+     默认价 100 覆盖所有已开放但表里没单独写的 Zerexa 后缀。 */
+  const partnerRaw = await readSetting(env, RESERVED_NL_KEYS.partnerPrices);
+  const partnerPrices = partnerRaw === undefined || String(partnerRaw).trim() === ''
+    ? { ...PARTNER_NL_DEFAULT_PRICES } : parsePartnerNlPrices(partnerRaw);
+  const partnerEnabled = String(await readSetting(env, RESERVED_NL_KEYS.partnerEnabled) ?? '1').trim() !== '0';
+  const partnerDefaultPrice = clampPrice(
+    await readSetting(env, RESERVED_NL_KEYS.partnerDefaultPrice), PARTNER_NL_DEFAULT_PRICE,
+  );
+  /* ★ channelEnabled 必须保持原义：只代表「指定域名 / 指定根域名」两种模式。
+     把它跟合作通道合并会让「关掉指定根域名模式 = NL 通道整体关闭」这条既有
+     契约失效，也会让 /reserved/config 在所有站点上永远显示已启用。
+     合作通道单独算：只有 partner_api_config 里真有开放后缀时才算启用。 */
+  let partnerRoots: string[] = [];
+  try {
+    const rawCfg = JSON.parse(String(await readSetting(env, 'partner_api_config') || '{}'));
+    if (Array.isArray(rawCfg.roots)) partnerRoots = rawCfg.roots.map((x: any) => normalizeRoot(x)).filter(Boolean);
+  } catch { /* 没配置过合作方 → 空数组 */ }
+  const partnerChannelEnabled = partnerEnabled && partnerRoots.length > 0;
+  const channelEnabled = enabled || rootEnabled;
   const pointsPerEnergy = await nlPointsPerEnergy(env);
   return {
     enabled, defaultPrice, prices, allNames, exclusive,
     rootEnabled, rootDomain, rootPrice,
-    /** NL 通道整体是否开启（任一模式开即可），供 /reserved/config 与下单判断 */
-    channelEnabled: enabled || rootEnabled,
+    partnerEnabled, partnerPrices, partnerDefaultPrice,
+    partnerRoots, partnerChannelEnabled,
+    /** 指定域名 / 指定根域名 两模式的开关（保持原义，回归 P13 依赖） */
+    channelEnabled,
+    /** 任一 NL 通道可用： /reserved/config 用这个，合作通道独立也放行 */
+    anyChannelEnabled: channelEnabled || partnerChannelEnabled,
     pointsPerEnergy,
   };
 }
@@ -147,6 +205,8 @@ export type NlOffer = {
   isReserved: boolean;
   /** 是否必须用 NL（普通积分申请被拒） */
   exclusive: boolean;
+  /** 当前后缀是否为「合作方 NL 专售」 */
+  partnerMode: boolean;
   /** 1 NL 折多少积分 */
   pointsPerEnergy: number;
   /** 等值积分 = price × pointsPerEnergy（向下取整，仅展示/审计） */
@@ -163,6 +223,22 @@ export async function nlOfferOf(
 ): Promise<NlOffer> {
   const cfg = await reservedNlConfig(env);
   const l = String(label || '').trim().toLowerCase();
+  /* ★ 合作方后缀：整条后缀强制 NL 收银台。价格表优先，其次默认价 100。
+     白名单以 partner_api_config 里实际开放的 roots 为准（settingsCache，
+     稳态 0 次额外 D1）—— 即使站长用旧后台保存 roots、定价表还没同步，
+     也不会出现「能用积分免费注册合作域名」的漏洞。
+     web3 / handshake 单标签后缀（3fmc / mikufans）同样命中。
+     这里的 key 字面量与 partnerApi.ts 的 PARTNER_CONFIG_KEY 一致，
+     回归里有断言防漂移；刻意不 import 以避免模块环。 */
+  const partnerRootNorm = normalizeRoot(root);
+  /* 复用 reservedNlConfig 里读好的合作后缀白名单，避免重复解析 settings */
+  const partnerRoots: string[] = cfg.partnerRoots || [];
+  const isPartnerRoot = !!(partnerRootNorm && partnerRoots.includes(partnerRootNorm));
+  const tableHit = Object.prototype.hasOwnProperty.call(cfg.partnerPrices, partnerRootNorm);
+  const partnerPrice = tableHit ? cfg.partnerPrices[partnerRootNorm] : cfg.partnerDefaultPrice;
+  /* 表里显式写 0 = 关闭该后缀 NL 通道（此时退回普通积分链路，由站点自己负责） */
+  const partnerMode = !!(partnerRootNorm && cfg.partnerEnabled && isPartnerRoot
+    && partnerPrice !== undefined && partnerPrice > 0);
   /* ★ 指定根域名：当前查询/申请的后缀命中 → 该后缀下所有可用名称按 rootPrice 走 NL。
      不传 root（旧调用点）时行为与之前完全一致，不误伤其它后缀。 */
   const rootNorm = normalizeRoot(root);
@@ -173,30 +249,37 @@ export async function nlOfferOf(
   const custom = cfg.enabled ? cfg.prices[l] : undefined;
   const listed = custom !== undefined;
   /* 价格优先级：逐名 > 后缀 > 保留名默认价 */
-  const price = listed ? custom : rootMatch ? cfg.rootPrice : cfg.defaultPrice;
+  const price = listed ? custom : partnerMode ? partnerPrice!
+    : rootMatch ? cfg.rootPrice : cfg.defaultPrice;
 
   /* 名单里显式写 0 = 这个名称彻底不开放 NL（即使它是保留名/全开/指定后缀） */
   const hardOff = listed && price <= 0;
   /* 只有「对应模式真的开着」才给报价：只开了根域名模式时，
      别的后缀上的保留名不能顺带拿到 NL 报价。 */
-  const eligible = rootMatch
+  const eligible = partnerMode || rootMatch
     || (cfg.enabled && (listed || isReserved || (cfg.allNames && available)));
-  const enabled = cfg.channelEnabled && !hardOff && price > 0 && eligible
+  /* 合作后缀不依赖「指定域名/指定根域名」总开关：它自己就是一条独立通道 */
+  const channelOn = partnerMode || cfg.channelEnabled;
+  const enabled = channelOn && !hardOff && price > 0 && eligible
     && (isReserved || available);
 
   return {
     enabled,
-    configEnabled: cfg.channelEnabled,
+    configEnabled: partnerMode || cfg.channelEnabled,
     price: price > 0 ? price : 0,
     defaultPrice: cfg.defaultPrice,
-    source: listed ? 'custom' : rootMatch ? 'root' : 'default',
+    source: listed ? 'custom' : partnerMode ? 'partner'
+      : rootMatch ? 'root' : 'default',
     rootMode: rootMatch,
+    partnerMode,
     rootDomain: cfg.rootDomain,
     listed,
     isReserved: !!isReserved,
     /* 指定后缀下**一律专售**（含系统保留名），否则能用积分/免费渠道绕过；
        关闭全局 exclusive 开关则允许积分并行。 */
-    exclusive: cfg.exclusive && (rootMatch || (!isReserved && (listed || cfg.allNames))),
+    /* 合作后缀一律专售：关掉全局 exclusive 也不允许积分并行，
+       否则用户能用免费/优惠码渠道绕过站长与对方定好的 NL 价格。 */
+    exclusive: partnerMode || (cfg.exclusive && (rootMatch || (!isReserved && (listed || cfg.allNames)))),
     pointsPerEnergy: cfg.pointsPerEnergy,
     pointsEquivalent: price > 0 ? Math.floor(price * cfg.pointsPerEnergy) : 0,
   };

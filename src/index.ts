@@ -10,7 +10,7 @@ import { emailRuleHint, emailRuleOf } from './lib/emailRule.js';
 import { DEFAULT_FOOTER_ICP_HTML } from './lib/footerIcp.js';
 import { DEFAULT_FOOTER_CONTACT_HTML } from './lib/footerContact.js';
 import { reservedLabelsOf } from './lib/reserved.js';
-import { reservedNlConfig, RESERVED_NL_DEFAULT_PRICE } from './lib/reservedNl.js';
+import { reservedNlConfig, RESERVED_NL_DEFAULT_PRICE, PARTNER_NL_DEFAULT_PRICE, PARTNER_NL_DEFAULT_PRICES } from './lib/reservedNl.js';
 import { publicStats, invalidatePublicStats } from './lib/publicStats.js';
 import { getConfigCache, setConfigCache, CONFIG_CACHE_CONTROL, invalidatePublicConfig } from './lib/configCache.js';
 import { pickSettings, invalidateSettings } from './lib/settingsCache.js';
@@ -256,6 +256,10 @@ async function buildConfigData(c: any) {
     reservedNlConfig(c.env).catch(() => ({
       enabled: false, defaultPrice: RESERVED_NL_DEFAULT_PRICE, prices: {},
       allNames: false, exclusive: true, pointsPerEnergy: 3,
+      partnerEnabled: true, partnerPrices: { ...PARTNER_NL_DEFAULT_PRICES },
+      partnerDefaultPrice: PARTNER_NL_DEFAULT_PRICE,
+      partnerRoots: [], partnerChannelEnabled: false,
+      channelEnabled: false, anyChannelEnabled: false,
     })),
     captchaEnabled(c.env),
     nodelocEnabled(c.env),
@@ -279,6 +283,14 @@ async function buildConfigData(c: any) {
     rootDomains,
     /* 公开可读的合作后缀信息与控制台地址（绝不含令牌 / 端点细节） */
     partnerRoots: partnerRootsVisible,
+    /* 后缀类型标注（web3 / handshake / psl / dns / third）与 NL 价格，
+       注册页据此在展开网格里标注类型、显示「500 NL / 100 NL」 */
+    partnerRootKinds: partnerCfg ? (partnerCfg.rootKinds || {}) : {},
+    /* 与 nlOfferOf（/check、下单、查单确认）共用同一份 reservedNlConfig，
+       不再另从 CONFIG_KEYS 的 s 里读 —— 那个列表没收录这个 key，
+       会让后台改过的价格永远下发不出去。 */
+    partnerNlPrices: reservedNl.partnerPrices || { ...PARTNER_NL_DEFAULT_PRICES },
+    partnerNlDefaultPrice: reservedNl.partnerDefaultPrice ?? PARTNER_NL_DEFAULT_PRICE,
     partnerConsoleUrl: partnerCfg ? partnerCfg.consoleUrl : '',
     partnerName: partnerCfg ? partnerCfg.partnerName : '',
     // 系统保留名称：公开名单，注册页 / WHOIS 可即时提示；管理员仍可自建

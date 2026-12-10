@@ -318,11 +318,16 @@ export const createDomainCore = async (c, u, body, opts: any = {}) => {
 
   const { label, note, root: rootReq, captchaToken, discountCode } = body || {};
   const isAdmin = u.role === 'admin';
+  /* ★ NL 收银台已确认到账后的开通旁路：跳过滑块、跳过积分扣费、
+     跳过「必须走 NL」拦截，但**保留** quota / 占用 / AI / partnerCreate /
+     镜像标记 / 审计。settle() 用它把合作域名真正注册到 Zerexa，
+     而不是只在本地插一条没有 DNS 的空记录。 */
+  const paidNl = !!opts.paidNl;
 
   /* 滑块验证：管理员「开通」不拦，普通用户必须先拿到一次性 passToken。
      放在 label 校验之前 —— 未通过验证不给探测名称是否可用的机会。
      与 /api/config、/captcha 共用同一份开关判定，关掉即全链路放行。 */
-  if (!opts.skipCaptcha && !isAdmin && (await captchaEnabled(c.env))) {
+  if (!paidNl && !opts.skipCaptcha && !isAdmin && (await captchaEnabled(c.env))) {
     if (!(await consumePass(c.env, captchaToken, u.id))) {
       return fail(c, '请先完成滑块验证', 403, { captchaRequired: true });
     }
@@ -357,12 +362,19 @@ export const createDomainCore = async (c, u, body, opts: any = {}) => {
   /* ★ NL 专售：后台「指定域名」列出的名称必须走 NodeLoc 收银台，
      否则用户能用普通积分 / 免费渠道绕过站长定的 NL 价格。
      放在占用校验之前，提示更明确；管理员自建不受限。 */
-  if (!isAdmin) {
+  if (!isAdmin && !paidNl) {
     const nl = await nlOfferOf(c.env, v.label, !!lk.isReserved, !!lk.available, reqRoot);
     if (nl.enabled && nl.exclusive) {
       return fail(c,
         `该域名需使用 ${nl.price} NL（≈${nl.pointsEquivalent} 积分）兑换，请在注册页点「用 NL 兑换」`,
         409, { nlRequired: true, nlPrice: nl.price, pointsEquivalent: nl.pointsEquivalent });
+    }
+    /* 双保险：合作后缀一律必须走 NL 收银台。万一报价链路异常没给出
+       exclusive，也不能让用户用积分 / 免费 / 优惠码把域名拿走。 */
+    if (visiblePartner) {
+      return fail(c,
+        `合作方域名必须使用 NodeLoc 能量收银台兑换（${nl.price || 100} NL / 个），请在注册页点「用 NL 兑换」`,
+        409, { nlRequired: true, nlPrice: nl.price || 100, partnerRequired: true });
     }
   }
   if (!lk.available) return fail(c, lk.message, 409);
@@ -440,10 +452,10 @@ export const createDomainCore = async (c, u, body, opts: any = {}) => {
   if (dcFilled && !isAdmin && !dc.row && !/不消耗积分/.test(dc.reason)) {
     return fail(c, dc.reason, 400, { discountInvalid: true });
   }
-  const payable = isAdmin ? 0 : dc.payable;
+  const payable = (isAdmin || paidNl) ? 0 : dc.payable;
   await ensurePoolSchema(c.env.DB);
   let points = UNLIMITED_POINTS;
-  if (!isAdmin) {
+  if (!isAdmin && !paidNl) {
     points = pool === POOL_SHORT
       ? await getShortPoints(c.env.DB, u.id, rules.shortInitial)
       : await ensurePoints(c.env.DB, u.id, rules);
@@ -479,7 +491,8 @@ export const createDomainCore = async (c, u, body, opts: any = {}) => {
   // 失败时返回带原因的诊断，前端与审计日志都会写明为什么没自动审核。
   let ai = null;
   let aiDiag: any = null;
-  if (!isAdmin) {
+  /* 已付款 NL 兑换不再走 AI 审核：钱已经收了，不该被模型驳回后还得退款 */
+  if (!isAdmin && !paidNl) {
     try {
       const out = await aiReviewDetailed(c.env, {
         fqdn, label: v.label, root: reqRoot, note: String(note || ''),
@@ -500,11 +513,12 @@ export const createDomainCore = async (c, u, body, opts: any = {}) => {
   const approvalSource = aiRejected ? 'ai-reject'
     : aiApproved ? 'ai-pass'
       : isAdmin ? 'admin'
-        : noApprovalRequired ? 'no-approval-required'
-          : 'pending-manual';
+        : paidNl ? 'nl-paid'
+          : noApprovalRequired ? 'no-approval-required'
+            : 'pending-manual';
 
-  // 免审核：全局关闭审核 / 管理员 / AI 判定通过
-  const autoApprove = noApprovalRequired || isAdmin || aiApproved;
+  // 免审核：全局关闭审核 / 管理员 / AI 判定通过 / NL 已付款
+  const autoApprove = noApprovalRequired || isAdmin || aiApproved || paidNl;
   const status = aiRejected ? 'rejected' : autoApprove ? 'approved' : 'pending';
   const statusReason = aiRejected ? String(ai.reason || 'AI 审核未通过').slice(0, 200) : '';
 
@@ -584,7 +598,7 @@ export const createDomainCore = async (c, u, body, opts: any = {}) => {
 
   // 扣除积分（管理员不扣；AI 驳回视为未受理，不扣）
   let pointsAfter = UNLIMITED_POINTS;
-  if (!isAdmin && !aiRejected && payable > 0) {
+  if (!isAdmin && !paidNl && !aiRejected && payable > 0) {
     pointsAfter = await addPoolPoints(
       c.env.DB,
       u.id,
@@ -599,7 +613,8 @@ export const createDomainCore = async (c, u, body, opts: any = {}) => {
   const detail = [status, `来源 ${approvalSource}`,
     opts.source === 'api' ? `API key ${String(opts.keyPrefix || '').slice(0, 24)} 代注册`
       : opts.source === 'partner-api' ? `合作方专用接口 ${String(opts.keyPrefix || '').slice(0, 24)} 代注册`
-        : '网页注册'];
+        : paidNl ? `NodeLoc 能量收银台已付款 ${String(opts.paidNlAmount || '')} NL 兑换` : '网页注册'];
+  if (paidNl) detail.push('已付款 NL 兑换 · 不扣本站积分');
   if (visiblePartner) detail.push(`合作方 ${partnerResp?.partnerName || 'nic.fj.kg'} 接口代注册 · 本地仅镜像`);
   if (isAdmin) detail.push('管理员自建，免审核（AI 未调用）');
   else if (ai) detail.push(`AI 自动审核：${aiApproved ? '通过' : '驳回'} · 模型 ${ai.model || '自动探测'} · 耗时 ${aiElapsedMs}ms · ${ai.reason}`);
@@ -625,7 +640,7 @@ export const createDomainCore = async (c, u, body, opts: any = {}) => {
   /* 有新申请时自动审核「所有」待审域名，而不只是这一条：
      提交瞬间的同步 AI 判定可能因网关抖动失败，历史积压的 pending 也该一起重试。
      挂到 waitUntil，不拖慢接口响应；与整点 cron 靠 ai_claim_at 原子锁互斥。 */
-  const aiQueued = !isAdmin && queueAiBatch(c, 'new-request');
+  const aiQueued = !isAdmin && !paidNl && queueAiBatch(c, 'new-request');
   if (aiQueued) detail.push('已排队后台审核全部待审域名');
 
   await audit(c, u.id, 'subdomain.create', fqdn, detail.join(' · '));

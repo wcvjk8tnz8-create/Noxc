@@ -1689,9 +1689,10 @@ let firstOrder = '';
   check(!(await nlOfferOf(env, 'myblog', false, true, ROOT)).enabled,
     'P12 · 后缀价填 0 = 暂时不开放该后缀的 NL 通道');
   setRootCfg({ rootEnabled: '0' });
+  const rsvP13 = await reservedNlConfig(env);
   check(!(await nlOfferOf(env, 'myblog', false, true, ROOT)).enabled
-    && !(await reservedNlConfig(env)).channelEnabled,
-    'P13 · 关闭指定根域名模式后 NL 通道整体关闭');
+    && !rsvP13.channelEnabled && !rsvP13.partnerChannelEnabled,
+    'P13 · 关闭指定根域名模式后 NL 通道整体关闭（合作通道未配置时也不能伪装成开启）');
   setRootCfg({});
 
   // ④ 真跑 /check：注册页拿到的报价与纯函数一致
@@ -1769,9 +1770,10 @@ let firstOrder = '';
     && /nlOfferOf\(c\.env, label, isReservedLabel, !taken0, root\)/.test(energyRouteSrc),
     'P27 · /check、普通申请拦截、下单三处都传当前后缀，口径一致');
   check(/rootEnabled/.test(rsvLibSrc) && /rootMatch/.test(rsvLibSrc)
-    && /source: listed \? 'custom' : rootMatch \? 'root' : 'default'/.test(rsvLibSrc)
+    && /source: listed \? 'custom' : partnerMode \? 'partner'/.test(rsvLibSrc)
+    && /rootMatch \? 'root' : 'default'/.test(rsvLibSrc)
     && /RESERVED_NL_ROOT_DEFAULT_PRICE = 20/.test(rsvLibSrc),
-    'P28 · 单一真源：按后缀选组 + 价格优先级 + 默认 20 NL');
+    'P28 · 单一真源：按后缀选组 + 价格优先级（合作 > 后缀 > 默认）+ 默认 20 NL');
   check(/reservedNlRootEnabled/.test(adminSrc) && /reservedNlRootDomain/.test(adminSrc)
     && /reservedNlRootPrice/.test(adminSrc)
     && /sReservedNlRootEnabled/.test(adminUiSrc) && /sReservedNlRootPrice/.test(adminUiSrc)

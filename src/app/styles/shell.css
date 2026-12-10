@@ -3999,6 +3999,12 @@ body .site-foot, body:has(.main) .site-foot {
   line-height: 1.25;
 }
 .root-opt-grid .root-opt-free { font-size: 10px; opacity: .82; }
+.root-kind-badge { opacity: .8; }
+.root-opt-grid .root-nl-price {
+  color: hsl(var(--primary));
+  font-weight: 700;
+  opacity: 1;
+}
 @media (max-width: 640px) {
   .root-opt-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }

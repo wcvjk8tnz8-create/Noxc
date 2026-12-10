@@ -132,6 +132,15 @@ verbatim without guessing registration status. **HTTP 404 means the domain
 is not registered** (`found:false` in JSON, `No match` in text) — it is
 rendered as "available", not treated as an API failure.
 
+**Pricing**: partner domains always go through the NodeLoc energy
+checkout (**NL payment required** — points, free registration and discount
+codes cannot bypass it). `fj.kg` costs **500 NL per domain**; every other
+Zerexa suffix (including web3 / handshake TLDs such as `3fmc` and
+`mikufans`) defaults to **100 NL**, adjustable per suffix in the Partner
+integration tab. Once payment is confirmed Noxc calls the partner's
+`/api/noxc/register` to create the domain for real, not just a local record.
+The expanded root picker shows each suffix's type badge and NL price.
+
 **Which suffixes are open**: the "Partner integration" tab next to Site
 Settings has a "Load suffixes from Zerexa" button that calls the partner's
 public `GET /api/domains`, returns the actual registrable suffixes, the

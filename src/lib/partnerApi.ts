@@ -102,6 +102,9 @@ export interface PartnerCfg {
   checkRootParam: string;
   /* 公开「后缀列表」端点 GET /api/domains：站长据此勾选开放哪几个合作后缀 */
   rootsPath: string;
+  /* 每个合作后缀的类型：dns / psl / web3 / handshake / third，
+     从对方 /api/domains 的 domainSettings.network|mode 解析，供注册页标注 */
+  rootKinds: Record<string, string>;
   openapiSyncedAt: number;
   openapiPathCount: number;
   openapiWhoisCandidates: string[];
@@ -132,20 +135,44 @@ export function defaultPartnerConfig(): PartnerCfg {
     checkLabelParam: 'subdomain',
     checkRootParam: 'domain',
     rootsPath: '',
+    rootKinds: {},
     openapiSyncedAt: 0,
     openapiPathCount: 0,
     openapiWhoisCandidates: [],
   };
 }
 
-function cleanRoots(raw: unknown): string[] {
+/** 合作后缀既可以是带点的（fj.kg / awa.bz），也可以是**单标签**的
+ *  handshake / web3 TLD（3fmc、mikufans 等，`xxx.3fmc` 就是完整域名）。
+ *  旧版强制 includes('.') 会把这类后缀全部丢掉，这里放宽为 DNS 标签正则。 */
+const PARTNER_ROOT_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
+export function cleanPartnerRoots(raw: unknown, limit = 40): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const p of Array.isArray(raw) ? raw : String(raw || '').split(/[\s,，]+/)) {
     const d = normalizeDomain(p);
-    if (d && d.includes('.') && !seen.has(d)) { seen.add(d); out.push(d); }
+    if (d && PARTNER_ROOT_RE.test(d) && !seen.has(d)) { seen.add(d); out.push(d); }
   }
-  return out.slice(0, 8);
+  return out.slice(0, limit);
+}
+/* 与 /partner/config 保存上限保持一致（40）：Zerexa 的 web3 / handshake
+   单标签后缀数量不少，加载时截断会让后台勾了却不出现在注册页。 */
+function cleanRoots(raw: unknown): string[] { return cleanPartnerRoots(raw, 40); }
+
+/** 从对方 domainSettings 判定后缀类型（web3 / handshake / psl / dns / third）。
+ *  · network / mode 里含 web3|handshake|chain|blockchain → web3
+ *  · 单标签后缀（不含点）默认视作 handshake / web3 TLD
+ *  · thirdPartyDomains 里的 → third
+ *  · mode=psl → psl，其余 → dns */
+export function partnerRootKind(domain: string, settings: any, thirdParty: boolean): string {
+  const d = normalizeDomain(domain);
+  const st = settings && typeof settings === 'object' ? (settings[d] || {}) : {};
+  const hay = `${String(st.network || '')} ${String(st.mode || '')} ${String(st.type || '')}`.toLowerCase();
+  if (/web3|handshake|chain|blockchain|ens|hns/.test(hay)) return 'web3';
+  if (thirdParty) return 'third';
+  if (String(st.mode || '').toLowerCase() === 'psl') return 'psl';
+  if (!d.includes('.')) return 'handshake';
+  return 'dns';
 }
 
 /** NS 2–10 个主机名；默认 Zerexa DNS。文档要求必须能解析到 A/AAAA。 */
@@ -211,6 +238,9 @@ export async function loadPartnerConfig(env: any): Promise<PartnerCfg> {
     checkLabelParam: String(raw.checkLabelParam || 'subdomain').trim() || 'subdomain',
     checkRootParam: String(raw.checkRootParam || 'domain').trim() || 'domain',
     rootsPath: String(raw.rootsPath || '').trim(),
+    rootKinds: raw.rootKinds && typeof raw.rootKinds === 'object'
+      ? Object.fromEntries(Object.entries(raw.rootKinds).slice(0, 40)
+          .map(([k, v]) => [normalizeDomain(k), String(v).slice(0, 20)])) : {},
     openapiSyncedAt: Number(raw.openapiSyncedAt) || 0,
     openapiPathCount: Number(raw.openapiPathCount) || 0,
     openapiWhoisCandidates: Array.isArray(raw.openapiWhoisCandidates)
@@ -585,19 +615,27 @@ export async function fetchPartnerRoots(env: any, cfg: PartnerCfg) {
   const seen = new Set<string>();
   const roots = all.filter((x) => { if (seen.has(x)) return false; seen.add(x); return true; }).slice(0, 40);
   const settings = d.domainSettings && typeof d.domainSettings === 'object' ? d.domainSettings : {};
+  const thirds = (Array.isArray(d.thirdPartyDomains) ? d.thirdPartyDomains : []).map(String);
+  const rootsOut = roots.map((domain) => {
+    const st = settings[domain] || {};
+    const thirdParty = thirds.includes(domain);
+    return {
+      domain,
+      isDefault: String(d.defaultDomain || '') === domain,
+      mode: String(st.mode || ''),
+      network: String(st.network || ''),
+      unitAmount: Number(st.unitAmount ?? 0),
+      nodelocUnitAmount: Number(st.nodelocUnitAmount ?? 0),
+      thirdParty,
+      kind: partnerRootKind(domain, settings, thirdParty),
+    };
+  });
+  const kinds: Record<string, string> = {};
+  for (const x of rootsOut) kinds[x.domain] = x.kind;
   return {
     ok: true as const,
-    roots: roots.map((domain) => {
-      const st = settings[domain] || {};
-      return {
-        domain,
-        isDefault: String(d.defaultDomain || '') === domain,
-        mode: String(st.mode || ''),
-        unitAmount: Number(st.unitAmount ?? 0),
-        nodelocUnitAmount: Number(st.nodelocUnitAmount ?? 0),
-        thirdParty: (Array.isArray(d.thirdPartyDomains) ? d.thirdPartyDomains : []).map(String).includes(domain),
-      };
-    }),
+    roots: rootsOut,
+    kinds,
     defaultDomain: String(d.defaultDomain || ''),
     hostedDns: !!d.hostedDns?.enabled,
     nameservers: Array.isArray(d.hostedDns?.nameservers) ? d.hostedDns.nameservers.map(String) : [],

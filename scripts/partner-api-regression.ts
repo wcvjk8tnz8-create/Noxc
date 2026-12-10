@@ -27,6 +27,10 @@
  *      404=未登记是合法应答、statuses 数组、公开查名 /api/check-subdomain
  *   O. 后台「合作方接入」独立页 + 从 Zerexa 加载后缀勾选开放 +
  *      注册页展开分组网格（每行 5 个，单独一行「其他域名」）
+ *   P. 与 zerexa 站长定价约定：fj.kg = 500 NL、其它 Zerexa 后缀
+ *      （含 web3 / handshake 单标签 3fmc / mikufans）= 100 NL，
+ *      **必须 NL 收银台**、积分/免费/优惠码不可绕过；付款后真正
+ *      调 /api/noxc/register 在对方注册（不是只插本地空记录）
  *   D. /check 额度预检 + 公开查名（真实契约有 /api/check-subdomain）
  *   E. 注册请求体逐字段、影子账号 / 额度 / alreadyRegistered 透传、
  *      错误码透传、对方失败零落库零扣分
@@ -43,7 +47,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { Hono } from 'hono';
 import { partnerAdminRoutes, partnerServiceRoutes } from '../src/routes/partner.js';
 import { userKeyRoutes, openApiRoutes } from '../src/routes/apiKeys.js';
-import subdomainRoutes from '../src/routes/subdomains.js';
+import subdomainRoutes, { createDomainCore } from '../src/routes/subdomains.js';
 import recordRoutes from '../src/routes/records.js';
 import whoisRoutes from '../src/routes/whois.js';
 import {
@@ -52,6 +56,11 @@ import {
   partnerRootFor, parseOpenApiWhois, parseOpenApiCheck, parseOpenApiRoots,
 } from '../src/lib/partnerApi.js';
 import { invalidateSettings } from '../src/lib/settingsCache.js';
+import {
+  nlOfferOf, parsePartnerNlPrices, serializePartnerNlPrices, reservedNlConfig,
+  PARTNER_NL_DEFAULT_PRICE, PARTNER_NL_DEFAULT_PRICES,
+} from '../src/lib/reservedNl.js';
+import { partnerRootKind, cleanPartnerRoots, PARTNER_CONFIG_KEY } from '../src/lib/partnerApi.js';
 
 if (!globalThis.crypto?.subtle) (globalThis as any).crypto = webcrypto;
 
@@ -331,6 +340,16 @@ app.route('/api/open/v1', openApiRoutes);
 app.route('/api/subdomains', subdomainRoutes);
 app.route('/api', recordRoutes);
 app.route('/api', whoisRoutes);
+/* NL 收银台确认到账后的内部开通路径（settle() 调的就是这个函数）。
+   挂在测试 app 上才能真跑 paidNl 旁路，验证合作域名确实注册到 Zerexa。 */
+app.post('/__test/paidnl', async (c: any) => {
+  const u = c.get('user');
+  const b: any = await c.req.json();
+  return createDomainCore(c, u, b, {
+    skipCaptcha: true, paidNl: true, paidNlAmount: Number(b.__nl || 500),
+    source: 'nl-redeem',
+  });
+});
 
 const req = (p: string, init?: RequestInit) => app.request(p, init, env, {
   waitUntil: () => {}, passThroughOnException: () => {},
@@ -466,9 +485,14 @@ async function run() {
   /* ── E. 注册：请求体逐字段 + 透传 ──────────────────────────────── */
   asUser(2);
   const beforePts = Number((raw.prepare('SELECT points FROM user_points WHERE user_id = 2').get() as any).points);
+  /* ★ 定价约定后：合作域名一律必须走 NL 收银台，普通积分申请直接 409 */
   r = await j(await post('/api/subdomains', { label: 'mysite', root: 'fj.kg', note: 'from noxc' }));
+  check(r.success === false && r.nlRequired === true && Number(r.nlPrice) === 500,
+    'E0 · 合作域名禁止积分申请：409 nlRequired，报价 500 NL（fj.kg）');
+  /* NL 已付款 → 走 createDomainCore 的 paidNl 旁路，真正注册到 Zerexa */
+  r = await j(await post('/__test/paidnl', { label: 'mysite', root: 'fj.kg', note: 'from noxc', __nl: 500 }));
   check(r.success === true && r.fqdn === 'mysite.fj.kg' && r.partnerManaged === true,
-    `E1 · 注册成功（${r.message || r.status}）`);
+    `E1 · NL 已付款后注册成功（${r.message || r.status}）`);
   const regCall = mock.calls.filter((x) => x.path === '/api/noxc/register' && x.method === 'POST').pop();
   check(regCall?.auth === `Bearer ${FAKE_TOKEN}`
     && regCall?.body.email === 'owner@example.com'
@@ -494,7 +518,7 @@ async function run() {
   check(info.partnerManaged === true && info.ownerEmail === 'owner@example.com',
     'E6 · partnerDomainInfo 能读出所有者邮箱');
   const afterPts = Number((raw.prepare('SELECT points FROM user_points WHERE user_id = 2').get() as any).points);
-  check(afterPts < beforePts, 'E7 · 本站积分照扣（合作接入不送积分）');
+  check(afterPts === beforePts, 'E7 · 已付款 NL 兑换不再扣本站积分（钱走 NodeLoc 收银台）');
   const auditRow: any = raw.prepare("SELECT * FROM audit_log WHERE action = 'subdomain.create' ORDER BY id DESC LIMIT 1").get();
   check(auditRow && /合作方/.test(String(auditRow.detail)) && Number(auditRow.user_id) === 2,
     'E8 · 审计写明合作方代注册 + 本地镜像');
@@ -508,7 +532,7 @@ async function run() {
   /* 错误码透传 + 零落库零扣分 */
   mock.createOk = false;
   const beforeFail = Number((raw.prepare('SELECT points FROM user_points WHERE user_id = 2').get() as any).points);
-  r = await j(await post('/api/subdomains', { label: 'failcase', root: 'awa.bz' }));
+  r = await j(await post('/__test/paidnl', { label: 'failcase', root: 'awa.bz', __nl: 100 }));
   check(r.success === false && r.partnerFailed === true
     && r.partnerCode === 'PSL_QUOTA_EXCEEDED'
     && /PSL 额度已用完/.test(r.message),
@@ -519,7 +543,7 @@ async function run() {
     'E13 · 对方失败零扣分');
   mock.createOk = true;
   const callsBefore = mock.calls.filter((x) => x.path === '/api/noxc/register').length;
-  r = await j(await post('/api/subdomains', { label: 'mysite', root: 'fj.kg' }));
+  r = await j(await post('/__test/paidnl', { label: 'mysite', root: 'fj.kg', __nl: 500 }));
   check(r.success === false && mock.calls.filter((x) => x.path === '/api/noxc/register').length === callsBefore,
     'E14 · 同名重复注册被本地拦下，不再调对方（幂等重试安全）');
 
@@ -541,7 +565,7 @@ async function run() {
     'F5 · 本地镜像标记一并清理');
   /* 404 视为已删除 */
   asUser(2);
-  r = await j(await post('/api/subdomains', { label: 'gone-case', root: 'fj.kg' }));
+  r = await j(await post('/__test/paidnl', { label: 'gone-case', root: 'fj.kg', __nl: 500 }));
   const dom2: any = raw.prepare('SELECT id FROM subdomains WHERE fqdn = ?').get('gone-case.fj.kg');
   mock.deleteGone = true;
   r = await j(await del(`/api/subdomains/${dom2.id}`));
@@ -761,7 +785,7 @@ async function run() {
   asUser(1);
   await j(await post('/api/admin/partner/visibility', { visible: true }));
   asUser(2);
-  r = await j(await post('/api/subdomains', { label: 'mirrorcase', root: 'fj.kg' }));
+  r = await j(await post('/__test/paidnl', { label: 'mirrorcase', root: 'fj.kg', __nl: 500 }));
   if (r.success) {
     asUser(null);
     const mid = (raw.prepare('SELECT id FROM subdomains WHERE fqdn = ?').get('mirrorcase.fj.kg') as any).id;
@@ -796,7 +820,7 @@ async function run() {
   await j(await post('/api/admin/partner/visibility', { visible: true }));
   raw.prepare('UPDATE user_points SET points = 10000 WHERE user_id = 2').run();
   asUser(2);
-  r = await j(await post('/api/subdomains', { label: 'whois-case', root: 'fj.kg' }));
+  r = await j(await post('/__test/paidnl', { label: 'whois-case', root: 'fj.kg', __nl: 500 }));
   check(r.success === true && r.fqdn === 'whois-case.fj.kg',
     'L3 · 造一条通过本站注册的合作域名（镜像表带 owner_email）');
 
@@ -1163,6 +1187,131 @@ async function run() {
   check(/Z\.32\.8/.test(read('README.md')) && /api\/domains/.test(read('docs-src/api-console.md')),
     'O17 · README Z.32.8 与中文文档同步');
 
+  /* ── P. Zerexa 定价约定：500 / 100 NL、必须 NL、单标签后缀、真正注册 ── */
+  /* P 段开头把 roots 恢复到 fj.kg + awa.bz（O 段曾改成 fj.kg + ccp.tw） */
+  asUser(1);
+  /* G 段为测「改端点清空联调」把 register 改成了 /v2 且没恢复。
+     P 段要按**真实契约**真跑注册，这里先恢复默认端点，否则后面
+     的 /api/noxc/register 断言永远落空（mock 对 /v2 也返回成功，
+     会把「路径错了」伪装成通过）。 */
+  await j(await post('/api/admin/partner/config', {
+    roots: 'fj.kg, awa.bz', partnerNlPrices: 'fj.kg=500,awa.bz=100', displayRoots: false,
+    endpoints: { quota: '/api/noxc/quota', register: '/api/noxc/register', deleteDomain: '/api/noxc/delete' },
+  }));
+  const pNlLib = read('src/lib/reservedNl.ts');
+  const pSub = read('src/routes/subdomains.ts');
+  const pEnergy = read('src/routes/energy.ts');
+  const pIndex = read('src/index.ts');
+  const pAdmin = read('src/app/legacy/admin.ts');
+  const pReg = read('src/app/legacy/register.ts');
+
+  /* P1~P4：价格真源 */
+  check(PARTNER_NL_DEFAULT_PRICE === 100
+    && PARTNER_NL_DEFAULT_PRICES['fj.kg'] === 500
+    && PARTNER_CONFIG_KEY === 'partner_api_config',
+    'P1 · 默认价 100 NL / fj.kg 500 NL；settings key 与 partnerApi 未漂移');
+  const pEndpoints = (await loadPartnerConfig(env)).endpoints;
+  check(pEndpoints.register === '/api/noxc/register' && pEndpoints.quota === '/api/noxc/quota',
+    'P1b · P 段真跑基于真实契约端点（G 段的 /v2 污染已恢复）');
+  const ofFj = await nlOfferOf(env, 'pcase', false, true, 'fj.kg');
+  const ofAwa = await nlOfferOf(env, 'pcase', false, true, 'awa.bz');
+  const ofNoxc = await nlOfferOf(env, 'pcase', false, true, 'noxc.uk');
+  check(ofFj.enabled && ofFj.price === 500 && ofFj.partnerMode && ofFj.exclusive
+    && ofFj.configEnabled,
+    'P2 · fj.kg → 500 NL，强制专售；NL 通道独立放行（下单不会被「站点未启用」拒）');
+  check(ofAwa.enabled && ofAwa.price === 100 && ofAwa.partnerMode && ofAwa.exclusive,
+    'P3 · 其它 Zerexa 后缀 → 100 NL，同样强制专售');
+  check(!ofNoxc.partnerMode && !ofNoxc.enabled,
+    'P4 · 本站自有后缀不受合作定价影响（仍走积分）');
+  check(serializePartnerNlPrices({ 'fj.kg': 500, '3fmc': 100 }) === 'fj.kg=500,3fmc=100'
+    && parsePartnerNlPrices('fj.kg=500,mikufans=120')['mikufans'] === 120,
+    'P5 · 定价表序列化/解析支持单标签 handshake 后缀');
+
+  /* P6~P8：/check 与后台保存 */
+  asUser(2);
+  r = await j(await get('/api/subdomains/check?label=pcheck&root=fj.kg'));
+  check(r.nlReserve && r.nlReserve.price === 500 && r.nlReserve.exclusive === true,
+    'P6 · /check 对合作后缀返回 500 NL 报价（注册页据此显示「用 NL 兑换」）');
+  asUser(1);
+  r = await j(await post('/api/admin/partner/config', {
+    roots: 'fj.kg, awa.bz, 3fmc, mikufans',
+    partnerNlPrices: 'fj.kg=500,awa.bz=100,3fmc=100,mikufans=100',
+    rootKinds: { '3fmc': 'handshake', 'mikufans': 'web3' },
+    displayRoots: false,
+  }));
+  const cfgP = await loadPartnerConfig(env);
+  check(r.success === true && cfgP.roots.includes('3fmc') && cfgP.roots.includes('mikufans')
+    && cfgP.rootKinds['3fmc'] === 'handshake' && cfgP.rootKinds['mikufans'] === 'web3',
+    'P7 · 单标签 web3/handshake 后缀可保存，类型标注一并落库');
+  await j(await post('/api/admin/partner/test', {}));
+  await j(await post('/api/admin/partner/visibility', { visible: true }));
+  const of3f = await nlOfferOf(env, 'pcase', false, true, '3fmc');
+  check(of3f.enabled && of3f.price === 100 && of3f.exclusive,
+    'P8 · 单标签后缀同样 100 NL 且强制 NL（不会漏成免费积分注册）');
+
+  /* P9~P11：类型识别 */
+  check(partnerRootKind('3fmc', {}, false) === 'handshake'
+    && partnerRootKind('mikufans', { mikufans: { network: 'web3' } }, false) === 'web3'
+    && partnerRootKind('fj.kg', { 'fj.kg': { network: 'dns', mode: 'free' } }, false) === 'dns'
+    && partnerRootKind('mydomain.com', {}, true) === 'third',
+    'P9 · 类型识别：单标签→handshake，network=web3→web3，第三方→third');
+  check(JSON.stringify(cleanPartnerRoots('fj.kg, 3fmc, mikufans, awa.bz'))
+    === JSON.stringify(['fj.kg', '3fmc', 'mikufans', 'awa.bz']),
+    'P10 · cleanPartnerRoots 不再丢掉不含点的 handshake TLD');
+  check(/partnerRootKinds/.test(pIndex) && /partnerNlPrices/.test(pIndex)
+    && /partnerRootKinds/.test(pReg) && /root-nl-price/.test(pReg),
+    'P11 · /api/config 下发类型与价格，注册页网格标注不靠猜');
+  /* ★ 防回流：/api/config 必须走 reservedNlConfig 单真源。
+     旧写法读 s.nl_partner_nl_prices，但 CONFIG_KEYS 没这个 key，
+     导致后台改价后注册页仍显示内置 500/100，与下单实际扣款不一致。 */
+  check(/reservedNl\.partnerPrices/.test(pIndex)
+    && !/s\.nl_partner_nl_prices/.test(pIndex)
+    && /partnerNlDefaultPrice/.test(pIndex),
+    'P11b · /api/config 的价格来自 reservedNlConfig 单真源（不再读 CONFIG_KEYS 漏项）');
+  const pCfgNl = await reservedNlConfig(env);
+  check(pCfgNl.partnerChannelEnabled === true && pCfgNl.anyChannelEnabled === true
+    && typeof pCfgNl.channelEnabled === 'boolean',
+    'P11b2 · 合作通道独立计数，不污染「指定域名/指定根域名」的 channelEnabled 语义');
+  check(JSON.stringify(pCfgNl.partnerPrices)
+    === JSON.stringify({ 'fj.kg': 500, 'awa.bz': 100, '3fmc': 100, mikufans: 100 }),
+    'P11c · 后台逐后缀定价真跑落库，与 /check / 下单 /config 是同一份');
+  check(/cleanPartnerRoots\(raw, 40\)/.test(pLib),
+    'P11d · 加载 roots 上限与保存一致（40），不会悄悄截断第 9 个之后的 handshake 后缀');
+
+  /* P12~P14：必须 NL 与付款后真正注册 */
+  check(/paidNl/.test(pSub) && /partnerRequired/.test(pSub)
+    && /paidNl \|\|/.test(pNlLib) === false,
+    'P12 · createDomainCore 有已付款旁路 + 合作后缀双保险拦截');
+  check(/partnerVisibleRoots\(env\)\)\.includes\(root\)/.test(pEnergy)
+    && /createDomainCore\(c, user/.test(pEnergy)
+    && /paidNl: true/.test(pEnergy),
+    'P13 · 收银台确认后走 createDomainCore(paidNl) 真正调 Zerexa 注册，不再只插本地空记录');
+  check(/RESERVED_NL_KEYS\.partnerPrices/.test(read('src/routes/partner.ts'))
+    && /p-root-price/.test(pAdmin) && /partnerNlPrices/.test(pAdmin),
+    'P14 · 后台逐后缀 NL 价格输入框与后端单真源写入都在');
+
+  /* 反向对照 */
+  const brokenP = pNlLib.replace("partnerPrice !== undefined && partnerPrice > 0", "false");
+  check(/false\);/.test(brokenP) && /partnerPrice !== undefined && partnerPrice > 0/.test(pNlLib),
+    'P15 · 反向对照：关掉合作后缀判定，P2/P3/P8 会真的失败');
+  const brokenE = pEnergy.replace("if ((await partnerVisibleRoots(env)).includes(root)) {", "if (false) {");
+  check(/if \(false\) \{/.test(brokenE) && /partnerVisibleRoots\(env\)\)\.includes\(root\)/.test(pEnergy),
+    'P16 · 反向对照：删掉 settle 的合作分支，P13 会真的失败');
+  /* P13 补强：静态断言之外再真跑一次「NL 已付款 → 对方真注册 → 本站零扣分」。
+     E 段已用 /__test/paidnl 覆盖请求体，这里用新名称复核积分池与调用发生。 */
+  asUser(2);
+  const p13Before = Number((raw.prepare('SELECT points FROM user_points WHERE user_id = 2').get() as any).points);
+  const p13Calls = mock.calls.length;
+  r = await j(await post('/__test/paidnl', { label: 'pnl-case', root: 'fj.kg', __nl: 500 }));
+  const p13After = Number((raw.prepare('SELECT points FROM user_points WHERE user_id = 2').get() as any).points);
+  const p13Reg = mock.calls.slice(p13Calls).find((x) => x.path === '/api/noxc/register' && x.method === 'POST');
+  check(r.success === true && r.fqdn === 'pnl-case.fj.kg' && !!p13Reg
+    && p13Reg.body.subdomain === 'pnl-case' && p13Reg.body.domain === 'fj.kg'
+    && p13Before === p13After,
+    'P13b · 真跑：NL 已付款 → 确实调 /api/noxc/register 在 Zerexa 创建，本站积分一分不扣');
+  check(/Z\.32\.9/.test(read('README.md')),
+    'P17 · README Z.32.9 复盘定价约定');
+
   /* ── H. 静态防回流 + 零硬编码令牌 + 反向对照 ───────────────────── */
   const idx = read('src/index.ts');
   const lib = read('src/lib/partnerApi.ts');
@@ -1222,7 +1371,7 @@ async function run() {
   check(/partnerWhoisLookup/.test(read('src/routes/whois.ts'))
     && /noxc\/domain/.test(lib)
     && /partnerPublicWhois/.test(read('src/routes/whois.ts'))
-    && /Z\.32\.5/.test(readme) && /Z\.32\.6/.test(readme) && /Z\.32\.7/.test(readme) && /Z\.32\.8/.test(readme)
+    && /Z\.32\.5/.test(readme) && /Z\.32\.6/.test(readme) && /Z\.32\.7/.test(readme) && /Z\.32\.8/.test(readme) && /Z\.32\.9/.test(readme)
     && fs.existsSync('scripts/fixtures/zerexa-openapi.json')
     && /openapi\.json/.test(zh) && /openapi\.json/.test(en)
     && /check-subdomain/.test(zh),

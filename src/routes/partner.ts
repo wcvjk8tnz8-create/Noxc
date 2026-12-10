@@ -16,7 +16,13 @@ import {
   partnerTest, validatePartnerUrl, partnerVisibleRoots, ensurePartnerServiceAccount,
   defaultPartnerConfig, cleanNameservers, PARTNER_ENDPOINTS, partnerManage,
   partnerErrorMessage, partnerDnsBlock, fetchPartnerOpenApi, fetchPartnerRoots,
+  cleanPartnerRoots,
 } from '../lib/partnerApi.js';
+import { invalidateSettings, readSetting } from '../lib/settingsCache.js';
+import {
+  RESERVED_NL_KEYS, parsePartnerNlPrices, serializePartnerNlPrices,
+  PARTNER_NL_DEFAULT_PRICES,
+} from '../lib/reservedNl.js';
 import { listRoots, defaultRoot, normalizeDomain, matchRoot } from '../lib/roots.js';
 import { verifyApiKey, extractApiKey, listApiKeys } from '../lib/apiKeys.js';
 import { checkLabelFor, createDomainCore } from './subdomains.js';
@@ -71,8 +77,8 @@ partnerAdminRoutes.post('/partner/config', async (c) => {
   if (err) return fail(c, err);
 
   const rootsRaw = b.roots === undefined ? cfg.roots : b.roots;
-  const roots: string[] = (Array.isArray(rootsRaw) ? rootsRaw : String(rootsRaw).split(/[\s,，]+/))
-    .map((x: any) => normalizeDomain(x)).filter((x: string) => x.includes('.')).slice(0, 8);
+  /* 单标签后缀（handshake / web3 TLD 如 3fmc、mikufans）同样合法 */
+  const roots: string[] = cleanPartnerRoots(rootsRaw, 40);
   if (b.enabled !== false && !roots.length) return fail(c, '至少填写一个合作根域名');
 
   const tokenTouched = Object.prototype.hasOwnProperty.call(b, 'token')
@@ -102,6 +108,26 @@ partnerAdminRoutes.post('/partner/config', async (c) => {
   const nextWhoisJsonParam = b.whoisJsonParam === undefined ? cfg.whoisJsonParam : String(b.whoisJsonParam).trim();
   const nextCheckPath = b.checkPath === undefined ? cfg.checkPath : String(b.checkPath).trim();
   const nextRootsPath = b.rootsPath === undefined ? cfg.rootsPath : String(b.rootsPath).trim();
+  const nextRootKinds = b.rootKinds && typeof b.rootKinds === 'object'
+    ? Object.fromEntries(Object.entries(b.rootKinds).slice(0, 40)
+        .map(([k, v]) => [normalizeDomain(k), String(v).slice(0, 20)]))
+    : cfg.rootKinds;
+  /* 合作后缀 NL 定价：后台「应用所选后缀」会连价格一起提交。
+     没显式给价格的新后缀按默认 100 NL 补齐；fj.kg 首次给 500 NL。
+     写进 settings 让 reservedNl.ts 的 nlOfferOf（/check / 下单 / 查单）
+     与注册页看到的是同一份真值。 */
+  const rawPrices = b.partnerNlPrices === undefined
+    ? await readSetting(c.env, RESERVED_NL_KEYS.partnerPrices)
+    : String(b.partnerNlPrices);
+  const priceMap: Record<string, number> = (rawPrices === undefined || String(rawPrices).trim() === '')
+    ? { ...PARTNER_NL_DEFAULT_PRICES } : parsePartnerNlPrices(rawPrices);
+  for (const r of roots) {
+    if (!Object.prototype.hasOwnProperty.call(priceMap, r)) priceMap[r] = 100;
+  }
+  /* 只保留本次开放的后缀：取消勾选的后缀不该继续留在定价表里 */
+  for (const k of Object.keys(priceMap)) {
+    if (!roots.includes(k)) delete priceMap[k];
+  }
 
   /* 任何影响接口的字段变了，探测结论作废、显示开关同步收回 ——
      这是本站自身的一致性保护（避免拿着旧地址/旧令牌开放注册），
@@ -129,6 +155,7 @@ partnerAdminRoutes.post('/partner/config', async (c) => {
     whoisJsonParam: nextWhoisJsonParam,
     checkPath: nextCheckPath,
     rootsPath: nextRootsPath,
+    rootKinds: nextRootKinds,
     partnerName: String(b.partnerName ?? cfg.partnerName).slice(0, 80) || def.partnerName,
     consoleUrl: String(b.consoleUrl ?? cfg.consoleUrl).trim().replace(/\/+$/, '') || def.consoleUrl,
     displayRoots: wantVisible,
@@ -146,6 +173,15 @@ partnerAdminRoutes.post('/partner/config', async (c) => {
      再回 409 让站长去点「联调测试」，否则他得把整张表重填一遍。 */
   const canDisplay = st.ready && wantVisible && !interfaceChanged;
   next.displayRoots = canDisplay;
+  /* 定价表与类型标注存进 settings：与 reservedNl.ts 单真源，绝不复制两份 */
+  const priceValue = serializePartnerNlPrices(priceMap);
+  await c.env.DB.prepare(
+    'INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+  ).bind(RESERVED_NL_KEYS.partnerPrices, priceValue).run();
+  await c.env.DB.prepare(
+    'INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+  ).bind(RESERVED_NL_KEYS.partnerEnabled, '1').run();
+  invalidateSettings();
   await writePartnerConfig(c.env, next);
   await audit(c, u.id, 'admin.partner.config', 'nic.fj.kg',
     `enabled=${next.enabled} displayRoots=${next.displayRoots} roots=${roots.join(',')} base=${nextBase} ns=${nextNs.join('+')}${tokenTouched ? ' token=***' : ''}`);
@@ -172,12 +208,18 @@ partnerAdminRoutes.post('/partner/roots', async (c) => {
   const out = await fetchPartnerRoots(c.env, cfg);
   if (!out.ok) return fail(c, out.message, 502, { partnerRootsFailed: true });
   await audit(c, u.id, 'admin.partner.roots', 'nic.fj.kg', out.message);
+  const rawPrices = await readSetting(c.env, RESERVED_NL_KEYS.partnerPrices);
+  const prices = (rawPrices === undefined || String(rawPrices).trim() === '')
+    ? { ...PARTNER_NL_DEFAULT_PRICES } : parsePartnerNlPrices(rawPrices);
   return ok(c, {
     roots: out.roots,
+    kinds: out.kinds,
     defaultDomain: out.defaultDomain,
     hostedDns: out.hostedDns,
     nameservers: out.nameservers,
     configured: cfg.roots,
+    prices,
+    defaultPrice: 100,
     message: out.message,
   });
 });

@@ -17,6 +17,9 @@ export async function mountRegister(_root: HTMLElement | null): Promise<void> {
   
   var ROOTS = [];
   var PARTNER_ROOTS = [];
+  var PARTNER_ROOT_KINDS: any = {};
+  var PARTNER_NL_PRICES: any = {};
+  var PARTNER_NL_DEFAULT_PRICE_FALLBACK = 100;
   var AI_ROOTS = [];
   var DNS_UNLIMITED = [];
   var ROOT_COSTS = {};
@@ -266,6 +269,10 @@ export async function mountRegister(_root: HTMLElement | null): Promise<void> {
       ROOTS = list;
       AI_ROOTS = Array.isArray(cfg.aiReviewRoots) ? cfg.aiReviewRoots : [];
       PARTNER_ROOTS = Array.isArray(cfg.partnerRoots) ? cfg.partnerRoots : [];
+      PARTNER_ROOT_KINDS = (cfg.partnerRootKinds && typeof cfg.partnerRootKinds === 'object') ? cfg.partnerRootKinds : {};
+      PARTNER_NL_PRICES = (cfg.partnerNlPrices && typeof cfg.partnerNlPrices === 'object') ? cfg.partnerNlPrices : {};
+      PARTNER_NL_DEFAULT_PRICE_FALLBACK = Number(cfg.partnerNlDefaultPrice) > 0
+        ? Number(cfg.partnerNlDefaultPrice) : 100;
       DNS_UNLIMITED = Array.isArray(cfg.dnsUnlimitedRoots) ? cfg.dnsUnlimitedRoots : [];
       ROOT_COSTS = (cfg.rootPointCosts && typeof cfg.rootPointCosts === 'object') ? cfg.rootPointCosts : {};
       if (cfg.pointRules) POINT_RULES = Object.assign({}, POINT_RULES, cfg.pointRules);
@@ -347,10 +354,16 @@ export async function mountRegister(_root: HTMLElement | null): Promise<void> {
           + (paused ? ' disabled aria-disabled="true" title="该后缀已暂停新申请"' : '')
           + ' aria-selected="' + (d === first ? 'true' : 'false') + '">'
           + '<span class="root-opt-name">.' + esc(d.toUpperCase())
-          + (partnerSet[d] ? '<span class="badge inf" style="margin-left:4px;font-size:9px">Z</span>' : '') + '</span>'
-          + (paused
-              ? '<span class="root-opt-free" data-en="PAUSED" style="opacity:.75">暂停</span>'
-              : '<span class="root-opt-free">' + esc(costLabel(d)) + '</span>')
+          + (partnerSet[d] ? '<span class="badge inf" style="margin-left:4px;font-size:9px">Z</span>' : '')
+          + (partnerSet[d] && PARTNER_ROOT_KINDS[d] && PARTNER_ROOT_KINDS[d] !== 'dns'
+              ? '<span class="badge inf root-kind-badge" style="margin-left:3px;font-size:8.5px">'
+                + esc(String(PARTNER_ROOT_KINDS[d]).toUpperCase()) + '</span>' : '')
+          + '</span>'
+          + (partnerSet[d]
+              ? '<span class="root-opt-free root-nl-price">' + esc(String(PARTNER_NL_PRICES[d] ?? PARTNER_NL_DEFAULT_PRICE_FALLBACK)) + ' NL</span>'
+              : (paused
+                  ? '<span class="root-opt-free" data-en="PAUSED" style="opacity:.75">暂停</span>'
+                  : '<span class="root-opt-free">' + esc(costLabel(d)) + '</span>'))
           + '</button>';
       }
       var menuHtml = '';
