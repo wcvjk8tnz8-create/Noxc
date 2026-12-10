@@ -11,6 +11,7 @@ import { defaultRoot, isAllowedRoot, listRoots } from '../lib/roots.js';
 /* 合作方深度接入：隐藏闸 / 对方可用性 / 代注册 / 本地镜像 */
 import {
   partnerVisibleRoots, isConfiguredPartnerRoot, partnerQuotaCheck, partnerCreate,
+  partnerCheckSubdomain, loadPartnerConfig,
   partnerDeleteDomain, partnerDomainInfo,
   markPartnerDomain, ensurePartnerTables,
 } from '../lib/partnerApi.js';
@@ -117,12 +118,26 @@ export async function checkLabelFor(c, u, rawLabel, rawRoot, rawDc) {
   let partnerMsg = '';
   let partnerQuota: any = null;
   if (visiblePartner) {
+    /* ★ 2026-12-10 按真实 openapi.json 校正：对方**有**公开查名接口
+       GET /api/check-subdomain?subdomain=&domain=（x-audience: public），
+       不需要登录、不需要 email。/check 阶段就能判名字是否被对方占用，
+       不用等提交时 409 DOMAIN_TAKEN。未登录的公开首页查询同样生效。 */
+    const pcfg = await loadPartnerConfig(c.env);
+    const pc: any = await partnerCheckSubdomain(c.env, String(rawLabel || '').trim().toLowerCase(), qRoot0, pcfg);
+    if (pc.ok && !pc.available) {
+      partnerAvail = false;
+      partnerMsg = `该名称在 Zerexa 已被注册（${pc.fqdn || ''}）`;
+    } else if (!pc.ok && !pc.skipped) {
+      /* 查名端点挂了不硬判可注册，但也不冒充成功：交给提交时的对方校验兜底 */
+      partnerMsg = `合作方查名暂不可用（${pc.message}），提交时以对方结果为准`;
+    }
+    /* 额度预检仍需登录（要带用户邮箱），与公开查名分开 */
     if (u && u.email) {
-      /* 真实契约没有「查名」接口，只有只读额度预检（不建号、不注册）。
-         名字被别人占用要等提交时 409 DOMAIN_TAKEN，不编接口。 */
       const pq = await partnerQuotaCheck(c.env, String(u.email), qRoot0);
-      partnerAvail = pq.canRegister;
-      partnerMsg = pq.message;
+      if (!pq.canRegister) {
+        partnerAvail = false;
+        partnerMsg = pq.message || partnerMsg;
+      }
       partnerQuota = {
         canRegister: pq.canRegister,
         banned: pq.banned,
@@ -132,11 +147,13 @@ export async function checkLabelFor(c, u, rawLabel, rawRoot, rawDc) {
         accountStatus: pq.accountStatus,
         quotaType: pq.quota?.type || '',
         remaining: pq.quota?.remaining ?? null,
+        nameCheck: pc.skipped ? 'notConfigured' : (pc.ok ? (pc.available ? 'available' : 'taken') : 'unavailable'),
       };
     } else {
-      /* 公开首页未登录查询：不发对方请求（没有所有者邮箱），
-         只按本地占用判定；真正提交时必须登录并做额度预检。 */
-      partnerQuota = { needLogin: true };
+      partnerQuota = {
+        needLogin: true,
+        nameCheck: pc.skipped ? 'notConfigured' : (pc.ok ? (pc.available ? 'available' : 'taken') : 'unavailable'),
+      };
     }
   }
   const r = await lookupLabel(c, rawLabel, rawRoot);

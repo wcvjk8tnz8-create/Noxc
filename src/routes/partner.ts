@@ -99,6 +99,8 @@ partnerAdminRoutes.post('/partner/config', async (c) => {
   const nextWhoisParam = b.whoisParam === undefined ? cfg.whoisParam
     : (String(b.whoisParam).trim() || 'domain');
   const nextWhoisNeedsAuth = b.whoisNeedsAuth === undefined ? cfg.whoisNeedsAuth : !!b.whoisNeedsAuth;
+  const nextWhoisJsonParam = b.whoisJsonParam === undefined ? cfg.whoisJsonParam : String(b.whoisJsonParam).trim();
+  const nextCheckPath = b.checkPath === undefined ? cfg.checkPath : String(b.checkPath).trim();
 
   /* 任何影响接口的字段变了，探测结论作废、显示开关同步收回 ——
      这是本站自身的一致性保护（避免拿着旧地址/旧令牌开放注册），
@@ -123,6 +125,8 @@ partnerAdminRoutes.post('/partner/config', async (c) => {
     whoisLookup: nextWhoisLookup,
     whoisParam: nextWhoisParam,
     whoisNeedsAuth: nextWhoisNeedsAuth,
+    whoisJsonParam: nextWhoisJsonParam,
+    checkPath: nextCheckPath,
     partnerName: String(b.partnerName ?? cfg.partnerName).slice(0, 80) || def.partnerName,
     consoleUrl: String(b.consoleUrl ?? cfg.consoleUrl).trim().replace(/\/+$/, '') || def.consoleUrl,
     displayRoots: wantVisible,
@@ -169,23 +173,33 @@ partnerAdminRoutes.post('/partner/openapi', async (c) => {
   next.openapiPathCount = out.pathCount;
   next.openapiWhoisCandidates = out.whois.map((h) =>
     `${h.method} ${h.path} · ${h.param}${h.summary ? ' · ' + h.summary : ''}`);
-  const chosen = out.whois.find((h) => h.method === 'GET') || out.whois[0];
+  /* parseOpenApiWhois 已按分数排好序：真实的 /api/whois（路径含 whois）
+     排第一，/api/domain 只因 description 提到「WHOIS 隐私」不会被误选。 */
+  const chosen = out.whois[0];
   if (chosen) {
     next.whoisLookup = chosen.path;
     next.whoisParam = chosen.param;
+    next.whoisJsonParam = chosen.jsonParam || '';
+  }
+  /* 公开查名端点：/check 阶段据此判断名字是否被对方占用 */
+  if (out.check) {
+    next.checkPath = out.check.path;
+    next.checkLabelParam = out.check.labelParam;
+    next.checkRootParam = out.check.rootParam;
   }
   /* 不带 token 读不到、带 token 才读到 → 这个规范文件本身需要鉴权 */
   if (out.authUsed) next.whoisNeedsAuth = true;
   await writePartnerConfig(c.env, next);
   await audit(c, u.id, 'admin.partner.openapi', 'nic.fj.kg',
-    `${out.message} · WHOIS=${chosen ? chosen.method + ' ' + chosen.path : '未识别'}`);
+    `${out.message} · WHOIS=${chosen ? chosen.path : '未识别'}${out.check ? ' · CHECK=' + out.check.path : ''}`);
   return ok(c, {
     config: publicPartnerConfig(next),
     specVersion: out.specVersion,
     pathCount: out.pathCount,
     whois: out.whois,
+    check: out.check,
     message: chosen
-      ? `${out.message}；已自动采用 ${chosen.method} ${chosen.path} 作为公开 WHOIS 端点`
+      ? `${out.message}；已自动采用 GET ${chosen.path}${chosen.jsonParam ? '（' + chosen.jsonParam + '）' : ''} 作为公开 WHOIS 端点${out.check ? '，公开查名 ' + out.check.path : ''}`
       : `${out.message}；规范里没有识别到 WHOIS 端点，可在下方手动填写`,
   });
 });

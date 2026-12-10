@@ -21,7 +21,10 @@
  *      隐藏闸 / 邮箱脱敏 / 缓存隔离 / 上游失败降级镜像 / 无镜像不编
  *   M. 站长指定「其实你应该看 /openapi.json」：Worker 运行时同步规范，
  *      自动提取公开只读 WHOIS 端点；任意合作域名可查、代查降级为回退
- *   D. /check 带当前用户邮箱做额度预检（真实契约没有查名接口）
+ *   N. 拿到**真实** openapi.json（2026-11-21, 69 端点）后校正：
+ *      端点打分选中 /api/whois 而非 /api/domain、format=json、
+ *      404=未登记是合法应答、statuses 数组、公开查名 /api/check-subdomain
+ *   D. /check 额度预检 + 公开查名（真实契约有 /api/check-subdomain）
  *   E. 注册请求体逐字段、影子账号 / 额度 / alreadyRegistered 透传、
  *      错误码透传、对方失败零落库零扣分
  *   F. 镜像表存 owner_email；释放域名先删对方、404 视为已删、失败不静默删本地
@@ -43,7 +46,7 @@ import whoisRoutes from '../src/routes/whois.js';
 import {
   loadPartnerConfig, partnerVisibleRoots, partnerStatus, ensurePartnerTables,
   partnerDomainInfo, PARTNER_ENDPOINTS, ZEREXA_NAMESERVERS, partnerManage,
-  partnerRootFor, parseOpenApiWhois,
+  partnerRootFor, parseOpenApiWhois, parseOpenApiCheck,
 } from '../src/lib/partnerApi.js';
 import { invalidateSettings } from '../src/lib/settingsCache.js';
 
@@ -64,8 +67,9 @@ const mock = {
   notConfigured: false,
   deleteOk: true,
   deleteGone: false,
-  whoisFail: '' as '' | '503' | '404' | 'public-down',
+  whoisFail: '' as '' | '503' | '404' | 'public-down' | '404-json' | '404-text',
   whoisText: false,
+  nameTaken: false,
   openapiFail: '',
   calls: [] as { method: string; path: string; search: string; auth: string; body: any }[],
 };
@@ -81,28 +85,48 @@ const realFetch = globalThis.fetch;
   }
   mock.calls.push({ method, path: u.pathname, search: u.search, auth, body });
 
-  /* 公开只读路径：不需要 NOXC_API_TOKEN（对方 /api-docs 明确说明） */
+  /* 公开只读路径：不需要 NOXC_API_TOKEN。
+     ★ 规范片段按真实 openapi.json（2026-11-21）的顺序排列：
+       /api/domain 在 /api/whois 之前，且 description 提到「WHOIS 隐私情况」。
+       这正是上一版自动解析会选错端点的场景。 */
   if (u.pathname === '/openapi.json' && method === 'GET') {
     if (mock.openapiFail === '403') {
       return new Response(JSON.stringify({ success: false, code: 'NOXC_UNAUTHORIZED', error: 'token 缺失或错误' }),
         { status: 403, headers: { 'Content-Type': 'application/json' } });
     }
     return new Response(JSON.stringify({
-      openapi: '3.1.0',
-      info: { title: 'Zerexa Domains API', version: '1.0.0' },
+      openapi: '3.0.3',
+      info: { title: 'Zerexa Domains API', version: '2026-11-21' },
+      servers: [{ url: 'https://nic.fj.kg' }],
       paths: {
-        '/api/whois': {
-          get: {
-            operationId: 'publicWhoisLookup', summary: 'WHOIS 在线查询',
-            description: '公开只读查询，默认文本', tags: ['WHOIS'],
-            parameters: [{ name: 'domain', in: 'query', required: true, schema: { type: 'string' } }],
-            responses: { '200': { description: 'OK' } },
-          },
-        },
-        '/api/noxc/quota': { get: { summary: '额度预检', parameters: [{ name: 'email', in: 'query' }] } },
-        '/api/noxc/register': { post: { summary: '注册域名' } },
-        '/api/noxc/domain': { get: { summary: '单个域名详情' } },
-        '/api/noxc/dns/records': { get: { summary: '读取 DNS 记录' } },
+        '/api/domains': { get: { tags: ['公开查询'], 'x-audience': 'public', summary: '后缀及 DNS 配置信息' } },
+        '/api/check-subdomain': { get: {
+          tags: ['公开查询'], 'x-audience': 'public', summary: '检查域名可用性',
+          description: '综合后台 DNS、域名登记与待支付订单判断；available 为 true 才可继续注册。',
+          operationId: 'get_api_check_subdomain',
+          parameters: [
+            { name: 'subdomain', in: 'query', required: true, description: '单个域名前缀' },
+            { name: 'domain', in: 'query', required: false, description: '根后缀' },
+          ],
+        } },
+        '/api/domain': { get: {
+          tags: ['公开查询'], 'x-audience': 'public', summary: '查询域名配置',
+          description: '查询指定已登记域名的 NS、EPP 状态、WHOIS 隐私情况。',
+          parameters: [{ name: 'fqdn', in: 'query' }, { name: 'subdomain', in: 'query' }, { name: 'domain', in: 'query' }],
+        } },
+        '/api/whois': { get: {
+          tags: ['公开查询'], 'x-audience': 'public', summary: 'WHOIS 查询',
+          description: '默认返回 WHOIS 文本；添加 format=json 或 Accept: application/json 返回 JSON。公开隐私邮箱可能为代理邮箱；未找到时返回 404。',
+          operationId: 'get_api_whois',
+          parameters: [
+            { name: 'domain', in: 'query', required: true, description: '完整域名；也接受 fqdn 或 name' },
+            { name: 'format', in: 'query', required: false, description: 'json 返回结构化数据' },
+          ],
+        } },
+        '/api/turnstile-sitekey': { get: { tags: ['公开查询'], 'x-audience': 'public', summary: '读取 Turnstile 公共 Site Key' } },
+        '/api/noxc/quota': { get: { tags: ['NOXC 合作方'], 'x-audience': 'server', summary: 'NOXC 额度预检' } },
+        '/api/noxc/register': { post: { tags: ['NOXC 合作方'], 'x-audience': 'server', summary: 'NOXC 注册域名' } },
+        '/api/noxc/domain': { get: { tags: ['NOXC 合作方'], 'x-audience': 'server', summary: 'NOXC 域名详情' } },
       },
     }), { status: 200, headers: { 'Content-Type': 'application/json' } });
   }
@@ -111,18 +135,35 @@ const realFetch = globalThis.fetch;
       return new Response(JSON.stringify({ success: false, code: 'WHOIS_UNAVAILABLE', error: 'WHOIS service down' }),
         { status: 502, headers: { 'Content-Type': 'application/json' } });
     }
+    if (mock.whoisFail === '404-json') {
+      return new Response(JSON.stringify({ success: false, found: false, domain: u.searchParams.get('domain') || '' }),
+        { status: 404, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (mock.whoisFail === '404-text') {
+      return new Response('No match for "' + (u.searchParams.get('domain') || '') + '"\n',
+        { status: 404, headers: { 'Content-Type': 'text/plain' } });
+    }
     const d = u.searchParams.get('domain') || '';
     if (mock.whoisText) {
       return new Response('Domain Name: ' + d + '\nRegistrar: Zerexa Domains\nStatus: active\n',
         { status: 200, headers: { 'Content-Type': 'text/plain' } });
     }
+    /* 真实响应字段：statuses 是数组，没有 display_domain / registry / status 单值 */
     return new Response(JSON.stringify({
-      success: true, found: true, domain: d, display_domain: d, status: 'active',
-      registrant_email: 'whois+abc123@privacy.example',
+      success: true, found: true, domain: d,
+      statuses: ['active'],
       privacy_protected: true,
+      registrant_email: 'whois+abc123@privacy.example',
       nameservers: ZEREXA_NAMESERVERS,
-      registered_at: '2026-07-20T13:01:43.416Z',
-      registry: 'Zerexa Domains',
+      registered_at: '2026-11-21T00:00:00Z',
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }
+  if (u.pathname === '/api/check-subdomain' && method === 'GET') {
+    return new Response(JSON.stringify({
+      success: true, available: !mock.nameTaken,
+      fqdn: `${u.searchParams.get('subdomain') || ''}.${u.searchParams.get('domain') || 'fj.kg'}`,
+      displayFqdn: `${u.searchParams.get('subdomain') || ''}.${u.searchParams.get('domain') || 'fj.kg'}`,
+      domain: u.searchParams.get('domain') || 'fj.kg',
     }), { status: 200, headers: { 'Content-Type': 'application/json' } });
   }
 
@@ -392,12 +433,13 @@ async function run() {
   mock.canRegister = false;
   r = await j(await get('/api/subdomains/check?label=mysite&root=fj.kg'));
   check(r.available === false && /合作方/.test(r.message),
-    'D3 · 对方额度不足 → /check 判不可注册（真实契约没有查名接口，不编）');
+    'D3 · 对方额度不足 → /check 判不可注册');
   mock.canRegister = true;
   asUser(null);
+  const d4Before = mock.calls.length;
   r = await j(await get('/api/subdomains/check?label=anon&root=fj.kg'));
-  check(r.partnerQuota?.needLogin === true,
-    'D4 · 未登录公开查询不发对方请求，只标记需登录');
+  check(r.partnerQuota?.needLogin === true && r.partnerQuota?.nameCheck !== undefined,
+    'D4 · 未登录仍需登录才能做额度预检，但公开查名可以照常发出');
 
   /* ── E. 注册：请求体逐字段 + 透传 ──────────────────────────────── */
   asUser(2);
@@ -818,32 +860,38 @@ async function run() {
 
   /* ── M. 以 /openapi.json 为真源（站长 2026-12-10 指定） ───────────── */
   const spec = {
-    openapi: '3.1.0',
+    openapi: '3.0.3',
     paths: {
-      '/api/whois': { get: { summary: 'WHOIS 在线查询',
-        parameters: [{ name: 'domain', in: 'query' }] } },
-      '/api/noxc/quota': { get: { summary: '额度预检' } },
+      '/api/domain': { get: { 'x-audience': 'public', summary: '查询域名配置',
+        description: '查询指定已登记域名的 NS、EPP 状态、WHOIS 隐私情况。',
+        parameters: [{ name: 'fqdn', in: 'query' }] } },
+      '/api/whois': { get: { 'x-audience': 'public', summary: 'WHOIS 查询',
+        operationId: 'get_api_whois',
+        parameters: [{ name: 'domain', in: 'query' }, { name: 'format', in: 'query', description: 'json 返回结构化数据' }] } },
       '/whois/{domain}': { get: { summary: 'WHOIS 文本查询' } },
     },
   };
   const hits = parseOpenApiWhois(spec);
   check(hits.length === 2 && hits[0].path === '/api/whois' && hits[0].param === 'domain'
-    && hits[1].path === '/whois/{domain}' && hits[1].param === 'domain',
-    'M1 · 从标准 OpenAPI 文档自动识别 whois 端点（含 query 参数与路径占位）');
+    && hits[0].jsonParam === 'format=json'
+    && !hits.some((h) => h.path === '/api/domain'),
+    'M1 · 真实规范里 /api/domain 只因 description 提到 WHOIS 隐私，不被误选；/api/whois 排第一且解析出 format=json');
 
   asUser(1);
   const beforeSync = await loadPartnerConfig(env);
   check(!beforeSync.whoisLookup && beforeSync.openapiSyncedAt === 0,
     'M2 · 同步前公开 WHOIS 端点为空（上一版的代查回退状态）');
   r = await j(await post('/api/admin/partner/openapi', {}));
-  check(r.success === true && r.specVersion === '3.1.0' && r.pathCount === 5
+  check(r.success === true && r.specVersion === '3.0.3' && r.pathCount === 8
     && !JSON.stringify(r).includes(FAKE_TOKEN),
     'M3 · Worker 拉取 /openapi.json 成功，响应不含令牌');
   const cfgSync = await loadPartnerConfig(env);
   check(cfgSync.whoisLookup === '/api/whois' && cfgSync.whoisParam === 'domain'
-    && cfgSync.openapiSyncedAt > 0 && cfgSync.openapiPathCount === 5
+    && cfgSync.whoisJsonParam === 'format=json'
+    && cfgSync.checkPath === '/api/check-subdomain'
+    && cfgSync.openapiSyncedAt > 0 && cfgSync.openapiPathCount === 8
     && cfgSync.openapiWhoisCandidates.length === 1,
-    'M4 · 自动写入公开 WHOIS 端点与参数名，记录同步时间与端点数');
+    'M4 · 自动写入 WHOIS 端点 / format=json / 公开查名端点，记录同步时间与端点数');
 
   /* 关键：任意合作域名都能查，不再受「必须通过本站注册」限制 */
   asUser(null);
@@ -858,9 +906,9 @@ async function run() {
     && pubCall.auth !== `Bearer ${FAKE_TOKEN}`,
     'M6 · 公开端点不带 NOXC_API_TOKEN 调用，参数名取自 OpenAPI');
   check(r.nameservers.join(',') === ZEREXA_NAMESERVERS.join(',')
-    && r.whoisPrivacy === true && /2026-07-20/.test(String(r.createdAt))
-    && r.registry === 'Zerexa Domains',
-    'M7 · 字段映射：NS / 隐私 / 注册时间 / 注册局（按对方真实响应）');
+    && r.whoisPrivacy === true && /2026-11-21/.test(String(r.createdAt))
+    && Array.isArray(r.status) && r.status.includes('active'),
+    'M7 · 字段按真实响应映射：NS / 隐私 / 注册时间 / statuses[] 数组');
   check(r.holder && /\*\*\*/.test(String(r.holder))
     && !String(r.holder).includes('whois+abc123@privacy.example'),
     'M8 · 公开端点返回的 registrant_email 同样脱敏，零明文泄漏');
@@ -919,6 +967,86 @@ async function run() {
   const brokenM = whoSrc.replace('? await partnerPublicWhois(c.env, raw, cfg)', '? { skipped: true }');
   check(/skipped: true \}/.test(brokenM) && /partnerPublicWhois\(c\.env/.test(whoSrc),
     'M18 · 反向对照：去掉公开端点调用，M5 会回退成 NOT_LOCAL_MIRROR');
+
+  /* ── N. 拿到真实 openapi.json 后的逐条校正（2026-12-10） ────────── */
+  const realSpec = JSON.parse(read('/data/inputs/openapi.json'));
+  const realHits = parseOpenApiWhois(realSpec);
+  const realChk = parseOpenApiCheck(realSpec);
+  check(realSpec.openapi === '3.0.3' && Object.keys(realSpec.paths).length === 69,
+    'N1 · 真实规范 69 个端点，OpenAPI 3.0.3');
+  check(realHits[0]?.path === '/api/whois' && realHits[0]?.param === 'domain'
+    && realHits[0]?.jsonParam === 'format=json'
+    && realHits[0]?.audience === 'public'
+    && !realHits.some((h) => h.path === '/api/domain'),
+    'N2 · 真实规范里选中的是 /api/whois（不是 /api/domain），且识别 format=json');
+  check(realChk?.path === '/api/check-subdomain'
+    && realChk?.labelParam === 'subdomain' && realChk?.rootParam === 'domain',
+    'N3 · 识别出公开查名 /api/check-subdomain 及其两个参数');
+
+  /* 同步后核对配置落库 */
+  asUser(1);
+  r = await j(await post('/api/admin/partner/openapi', {}));
+  check(r.success === true && r.check?.path === '/api/check-subdomain'
+    && r.config.whoisLookup === '/api/whois' && r.config.whoisJsonParam === 'format=json',
+    'N4 · 同步真实规范后后台响应与配置都写入正确端点');
+
+  /* format=json 必须真的发出去，且公开端点不带 token */
+  asUser(null);
+  raw.prepare("DELETE FROM whois_cache WHERE domain LIKE 'partner:%'").run();
+  const nBefore = mock.calls.length;
+  r = await j(await get('/api/whois?name=ncase.fj.kg'));
+  const nWho = mock.calls.slice(nBefore).find((x) => x.path === '/api/whois');
+  const nq = new URLSearchParams(nWho?.search || '');
+  check(nq.get('domain') === 'ncase.fj.kg' && nq.get('format') === 'json'
+    && nWho?.auth !== `Bearer ${FAKE_TOKEN}`,
+    'N5 · WHOIS 请求带 domain + format=json，不带 NOXC_API_TOKEN（公开端点）');
+  check(r.success === true && r.registered === true && r.status?.includes('active'),
+    'N6 · statuses[] 数组正确渲染成域名状态，不再按 status 单值丢空');
+
+  /* 404 = 未登记域名，是合法「未注册」应答，不能回退代查 / 不能报错 */
+  raw.prepare("DELETE FROM whois_cache WHERE domain LIKE 'partner:%'").run();
+  mock.whoisFail = '404-json';
+  const n404Before = mock.calls.length;
+  r = await j(await get('/api/whois?name=free.fj.kg'));
+  check(r.success === true && r.registered === false && r.available === true
+    && !r.partnerUnavailable && !r.mirrorOnly
+    && !mock.calls.slice(n404Before).some((x) => x.path === '/api/noxc/domain'),
+    'N7 · 404 + found:false → 判「未注册」且不回退代查（旧版会当故障）');
+  raw.prepare("DELETE FROM whois_cache WHERE domain LIKE 'partner:%'").run();
+  mock.whoisFail = '404-text';
+  r = await j(await get('/api/whois?name=free2.fj.kg'));
+  check(r.success === true && r.registered === false && !r.partnerUnavailable,
+    'N8 · 404 + 文本 No match → 同样判「未注册」，原文本保留');
+  mock.whoisFail = '';
+
+  /* 公开查名：/check 阶段就能知道名字被占用，不用等提交 409 */
+  asUser(null);
+  const nChkBefore = mock.calls.length;
+  r = await j(await get('/api/subdomains/check?label=free3&root=fj.kg'));
+  const nChk = mock.calls.slice(nChkBefore).find((x) => x.path === '/api/check-subdomain');
+  const nChkQ = new URLSearchParams(nChk?.search || '');
+  check(nChkQ.get('subdomain') === 'free3' && nChkQ.get('domain') === 'fj.kg'
+    && nChk?.auth !== `Bearer ${FAKE_TOKEN}`
+    && r.partnerQuota?.nameCheck === 'available',
+    'N9 · /check 未登录也调公开查名（不带 token），参数正确');
+  mock.nameTaken = true;
+  r = await j(await get('/api/subdomains/check?label=taken&root=fj.kg'));
+  check(r.available === false && /Zerexa/.test(String(r.message))
+    && !mock.calls.slice(nChkBefore).some((x) => x.path === '/api/noxc/register'),
+    'N10 · 对方说已被注册 → /check 直接判不可注册，不用等提交时 409 DOMAIN_TAKEN');
+  mock.nameTaken = false;
+
+  /* 反向对照 + 静态防回流 */
+  const libN = read('src/lib/partnerApi.ts');
+  const whoN = read('src/routes/whois.ts');
+  check(/res\.status === 404/.test(libN) && /format/.test(libN)
+    && /statuses/.test(libN) && /check-subdomain/.test(libN),
+    'N11 · 静态防回流：404 语义 / format=json / statuses / 公开查名都在');
+  const brokenN = libN.replace("if (/whois/.test(pl) && !/whois/.test(summary))", "if (false)");
+  check(brokenN !== libN || /score \+= 20/.test(libN),
+    'N12 · 端点打分逻辑仍在（去掉它 /api/domain 会被误选，N2 会失败）');
+  check(whoN.indexOf('partnerPublicWhois(c.env, raw, cfg)') < whoN.indexOf('partnerWhoisLookup(c.env'),
+    'N13 · 公开端点仍优先于代查');
 
   /* ── H. 静态防回流 + 零硬编码令牌 + 反向对照 ───────────────────── */
   const idx = read('src/index.ts');
@@ -979,8 +1107,9 @@ async function run() {
   check(/partnerWhoisLookup/.test(read('src/routes/whois.ts'))
     && /noxc\/domain/.test(lib)
     && /partnerPublicWhois/.test(read('src/routes/whois.ts'))
-    && /Z\.32\.5/.test(readme) && /Z\.32\.6/.test(readme)
-    && /openapi\.json/.test(zh) && /openapi\.json/.test(en),
+    && /Z\.32\.5/.test(readme) && /Z\.32\.6/.test(readme) && /Z\.32\.7/.test(readme)
+    && /openapi\.json/.test(zh) && /openapi\.json/.test(en)
+    && /check-subdomain/.test(zh),
     'H21 · 合作域名 WHOIS 已接入、OpenAPI 真源与中英/README 同步');
 
   /* ★ 零硬编码令牌：所有源文件里不允许出现 Bearer 后跟长字面量、

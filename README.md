@@ -3634,3 +3634,46 @@ token 未写入任何文件、未回显，联调通过后仍建议轮换。
 缓存命中零请求、纯文本兼容、公开端点 502 回退代查、两端失败不编状态、
 同步失败 502 不覆盖配置、改 WHOIS 不收回显示；反向对照去掉公开端点调用
 M5 会真的失败），既有 20 套回归全绿。
+
+
+#### Z.32.7 · 拿到真实 `/openapi.json` 后的逐条校正（2026-12-10 晚）
+
+**触发**：站长把 `openapi.json` 原文上传了。上一版 Z.32.6 我读不到文件，
+只根据 `/api-docs` 的文字与公开帖里的响应样本做了「运行时自动同步」，
+**四处与真契约不符**，这轮全部对齐：
+
+| 上一版（猜的） | 真契约（openapi.json 3.0.3 / 2026-11-21，69 端点） |
+|---|---|
+| 按 description 里的 whois 关键字挑端点 → 会先选中 `/api/domain`（它只因「WHOIS 隐私情况」被提到） | `GET /api/whois`，`x-audience: public`。解析器改为**只认 GET + 路径或 summary 含 whois + 打分排序**，`/api/domain` 被排除 |
+| 靠 `Accept` 头拿 JSON | 规范写明**默认返回纯文本**，需 `format=json` 或 `Accept: application/json`。两者都加，参数名从规范解析而非写死 |
+| 404 一律当接口故障，回退代查 | **404 = 未登记域名**，JSON 模式 `found:false`、文本模式 `No match`。现在判「未注册 / 可注册」，不回退、不报错 |
+| 按公开帖样本映射 `status` 单值 / `display_domain` / `registry` | 真实响应是 **`statuses[]` 数组**、`domain`、`privacy_protected`、`registrant_email`、`nameservers`、`registered_at`。字段映射重写 |
+
+**还挖出一个更大的漏**：我之前在 `partnerQuotaCheck` 注释里写「真实契约没有查名接口，
+名字被抢注要等提交时 409 DOMAIN_TAKEN」——**错的**。规范里
+`GET /api/check-subdomain?subdomain=&domain=` 是 `x-audience: public`
+的公开查名接口，不需要登录、不需要 email。现在 `/api/subdomains/check`
+会先调它判名字是否被占用，再叠加已登录用户的额度预检；**未登录的公开
+首页查询也能查名了**，不再 `needLogin` 就只判本地占用。额度预检仍需登录
+（要带邮箱），两者职责分开，响应多一个 `partnerQuota.nameCheck` 状态。
+
+**同步端点同时写入**：`whoisLookup / whoisParam / whoisJsonParam /
+checkPath / checkLabelParam / checkRootParam`，后台可手填覆盖。
+`x-audience` 也用于排除管理员/账号/server 类端点，不再靠「401 才带 token 重试」猜。
+
+**13 个 `/api/noxc/*` 端点核对无误**：路径、请求体
+（`email / subdomain / domain / nameservers / whoisPrivacy`）与 `NOXC_API.md`
+一致，`/api/noxc/quota` 的 `email`、`domain` 两个 query 都是 required ——
+现有实现本来就这么发，没有改动。DNS 写入、NS 委派、Z.33 待办、schema.sql 未动。
+
+**验证**：专项回归 **162 项**（+N 段 13 项用**真实规范文件** `/data/inputs/openapi.json`
+解析：69 端点、选中 `/api/whois` 而非 `/api/domain`、`format=json`、
+公开查名端点与参数；真跑 `format=json` 请求、`statuses[]` 渲染、
+404 JSON / 404 文本都判「未注册」且不回退代查、未登录 `/check` 调公开查名、
+对方说 taken 直接判不可注册不用等 409；M 段同步改用真实规范片段，
+D3/D4 口径同步更新），既有 20 套回归全绿。
+
+**如实说**：这次是**照着原文对齐**，不再是「让 Worker 去猜」。但对方站点
+对沙盒/文档解析出口仍全 403，所以线上真实请求仍以 Worker 出口为准 ——
+后台点一次「同步 OpenAPI」，状态条会显示读到 69 个端点、选中
+`GET /api/whois（format=json）` 与公开查名 `/api/check-subdomain`。

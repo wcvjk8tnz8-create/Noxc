@@ -129,7 +129,15 @@ echo $res['fqdn'] ?? $res['message'];
 `/openapi.json`，自动识别公开只读 WHOIS 端点并填入配置（路径与参数名都从规范
 里解析，不写死）。同步后**任意** `fj.kg` / `awa.bz` 域名都能查；未同步或公开
 端点不可用时，才回退到 `/api/noxc/domain` 代查（仅限本站注册过的域名）。
-对方文档写明「WHOIS 默认文本」，纯文本响应会原样展示、不猜测注册状态。
+对方文档写明「WHOIS 默认文本」，所以同步时会自动带上 `format=json` 请求
+结构化数据；纯文本响应则原样展示、不猜测注册状态。**404 = 该域名未登记**
+（JSON 为 `found:false`、文本为 `No match`），页面会显示「未注册 / 可注册」，
+不会当成接口故障。
+
+**查名**：同步还会识别公开端点 `GET /api/check-subdomain?subdomain=&domain=`
+（`x-audience: public`，无需登录）。注册页输入名字时就会先问 Zerexa
+是否已被占用，不用等提交后才收到 `409 DOMAIN_TAKEN`。额度预检仍需登录
+（要带账号邮箱），两者分开。
 
 ## 配额与无限配额申请
 

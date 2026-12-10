@@ -94,6 +94,12 @@ export interface PartnerCfg {
   whoisLookup: string;
   whoisParam: string;
   whoisNeedsAuth: boolean;
+  /* 从 OpenAPI 解析：WHOIS 默认文本，需显式加 format=json 才拿结构化数据 */
+  whoisJsonParam: string;
+  /* 公开查名端点 /api/check-subdomain（x-audience: public，无需登录/email） */
+  checkPath: string;
+  checkLabelParam: string;
+  checkRootParam: string;
   openapiSyncedAt: number;
   openapiPathCount: number;
   openapiWhoisCandidates: string[];
@@ -119,6 +125,10 @@ export function defaultPartnerConfig(): PartnerCfg {
     whoisLookup: '',
     whoisParam: 'domain',
     whoisNeedsAuth: false,
+    whoisJsonParam: '',
+    checkPath: '',
+    checkLabelParam: 'subdomain',
+    checkRootParam: 'domain',
     openapiSyncedAt: 0,
     openapiPathCount: 0,
     openapiWhoisCandidates: [],
@@ -193,6 +203,10 @@ export async function loadPartnerConfig(env: any): Promise<PartnerCfg> {
     whoisLookup: String(raw.whoisLookup || '').trim(),
     whoisParam: String(raw.whoisParam || 'domain').trim() || 'domain',
     whoisNeedsAuth: !!raw.whoisNeedsAuth,
+    whoisJsonParam: String(raw.whoisJsonParam || '').trim(),
+    checkPath: String(raw.checkPath || '').trim(),
+    checkLabelParam: String(raw.checkLabelParam || 'subdomain').trim() || 'subdomain',
+    checkRootParam: String(raw.checkRootParam || 'domain').trim() || 'domain',
     openapiSyncedAt: Number(raw.openapiSyncedAt) || 0,
     openapiPathCount: Number(raw.openapiPathCount) || 0,
     openapiWhoisCandidates: Array.isArray(raw.openapiWhoisCandidates)
@@ -276,12 +290,25 @@ export async function isConfiguredPartnerRoot(env: any, root: string): Promise<b
 
 /* ─────────────────────────── HTTP 适配器 ─────────────────────────── */
 
-/** 从标准 OpenAPI 3 文档里挑出 whois 相关操作（不写死任何路径）。 */
+/** 从标准 OpenAPI 3 文档里挑出 whois 相关操作（不写死任何路径）。
+ *
+ * ★ 真实 openapi.json（2026-11-21）里 `/api/domain` 的 description 也提到
+ *   「WHOIS 隐私情况」，但它只是域名配置查询、不是 WHOIS 端点。若只按
+ *   description 关键字匹配，它会排在 /api/whois 前面被误选。所以：
+ *   · 只认 GET
+ *   · 必须路径或 summary 含 whois（description 提到不算）
+ *   · 按「路径含 whois > summary 含 whois > operationId > x-audience:public」打分
+ *
+ * 同时解析 format 参数：`/api/whois` 默认返回纯文本，规范写明加
+ * `format=json` 或 `Accept: application/json` 才返回结构化数据。 */
 export interface OpenApiWhoisHit {
   path: string;
   param: string;
   method: string;
   summary: string;
+  score: number;
+  jsonParam: string;
+  audience: string;
 }
 export function parseOpenApiWhois(spec: any): OpenApiWhoisHit[] {
   const paths = spec && typeof spec.paths === 'object' ? spec.paths : {};
@@ -289,26 +316,68 @@ export function parseOpenApiWhois(spec: any): OpenApiWhoisHit[] {
   const PARAM_RE = /^(domain|fqdn|name|q)$/i;
   for (const [p, item] of Object.entries(paths) as [string, any][]) {
     if (!item || typeof item !== 'object') continue;
-    for (const m of ['get', 'post']) {
-      const op = item[m];
-      if (!op || typeof op !== 'object') continue;
-      const hay = `${p} ${op.operationId || ''} ${op.summary || ''} ${op.description || ''} ${(op.tags || []).join(' ')}`.toLowerCase();
-      if (!/whois/.test(hay)) continue;
-      const params = [...(Array.isArray(item.parameters) ? item.parameters : []),
-        ...(Array.isArray(op.parameters) ? op.parameters : [])];
-      const q = params.find((x: any) => x && x.in === 'query' && PARAM_RE.test(String(x.name || '')));
-      let param = q ? String(q.name) : 'domain';
-      const tpl = /\{([a-z0-9_]+)\}/i.exec(p);
-      if (tpl) param = tpl[1];
-      out.push({
-        path: p,
-        param,
-        method: m.toUpperCase(),
-        summary: String(op.summary || op.operationId || '').slice(0, 120),
-      });
-    }
+    const op = item.get;                       /* ★ 只认 GET 查询端点 */
+    if (!op || typeof op !== 'object') continue;
+    const pl = p.toLowerCase();
+    const summary = String(op.summary || '').toLowerCase();
+    const opid = String(op.operationId || '').toLowerCase();
+    /* description 不算：否则 /api/domain「WHOIS 隐私情况」会混进来 */
+    if (!/whois/.test(pl) && !/whois/.test(summary) && !/whois/.test(opid)) continue;
+
+    let score = 0;
+    if (/\/whois(\/|$)/.test(pl)) score += 20;
+    else if (/whois/.test(pl)) score += 10;
+    if (/whois/.test(summary)) score += 6;
+    if (/whois/.test(opid)) score += 4;
+    if (op['x-audience'] === 'public') score += 3;
+
+    const params = [...(Array.isArray(item.parameters) ? item.parameters : []),
+      ...(Array.isArray(op.parameters) ? op.parameters : [])];
+    const q = params.find((x: any) => x && x.in === 'query' && PARAM_RE.test(String(x.name || '')));
+    let param = q ? String(q.name) : 'domain';
+    const tpl = /\{([a-z0-9_]+)\}/i.exec(p);
+    if (tpl) param = tpl[1];
+    const fmt = params.find((x: any) => x && x.in === 'query'
+      && /^(format|json|type)$/i.test(String(x.name || ''))
+      && /json/i.test(String(x.description || '')));
+    const jsonParam = fmt ? `${String(fmt.name)}=json` : '';
+    out.push({
+      path: p, param, method: 'GET',
+      summary: String(op.summary || op.operationId || '').slice(0, 120),
+      score, jsonParam, audience: String(op['x-audience'] || ''),
+    });
   }
-  return out.slice(0, 10);
+  return out.sort((a, b) => b.score - a.score).slice(0, 10);
+}
+
+/** 从同一份规范里挑「公开查名」端点（x-audience: public + 可用性语义）。
+ *  真实规范：GET /api/check-subdomain?subdomain=&domain= → { available, fqdn }。
+ *  这是公开接口，**不需要登录、不需要 email**，比 /api/noxc/quota 更适合
+ *  在 /check 阶段判断「名字是否已被对方注册」。 */
+export interface OpenApiCheckHit {
+  path: string; labelParam: string; rootParam: string; summary: string;
+}
+export function parseOpenApiCheck(spec: any): OpenApiCheckHit | null {
+  const paths = spec && typeof spec.paths === 'object' ? spec.paths : {};
+  for (const [p, item] of Object.entries(paths) as [string, any][]) {
+    const op = item?.get;
+    if (!op || op['x-audience'] !== 'public') continue;
+    const hay = `${p} ${op.summary || ''} ${op.operationId || ''} ${op.description || ''}`.toLowerCase();
+    if (!/check|availab|可用性/.test(hay)) continue;
+    const params = [...(Array.isArray(item?.parameters) ? item.parameters : []),
+      ...(Array.isArray(op.parameters) ? op.parameters : [])]
+      .filter((x: any) => x && x.in === 'query');
+    const label = params.find((x: any) => /^(subdomain|label|name|q)$/i.test(String(x.name || '')));
+    const root = params.find((x: any) => /^(domain|root|suffix)$/i.test(String(x.name || '')));
+    if (!label) continue;
+    return {
+      path: p,
+      labelParam: String(label.name),
+      rootParam: root ? String(root.name) : 'domain',
+      summary: String(op.summary || ''),
+    };
+  }
+  return null;
 }
 
 /**
@@ -340,24 +409,31 @@ export async function fetchPartnerOpenApi(env: any, cfg: PartnerCfg) {
       continue;
     }
     const hits = parseOpenApiWhois(spec);
+    const chk = parseOpenApiCheck(spec);
     return {
       ok: true as const,
       specVersion: String(spec.openapi || spec.swagger || ''),
       pathCount: Object.keys(spec.paths).length,
       paths: Object.keys(spec.paths).slice(0, 80),
       whois: hits,
+      check: chk,
       authUsed: a.auth,
-      message: `已从 ${url} 读到 ${Object.keys(spec.paths).length} 个端点，识别到 ${hits.length} 个 WHOIS 操作`,
+      message: `已从 ${url} 读到 ${Object.keys(spec.paths).length} 个端点，识别到 ${hits.length} 个 WHOIS 操作${chk ? `、公开查名 ${chk.path}` : ''}`,
     };
   }
-  return { ok: false as const, message: `同步 OpenAPI 失败：${last || '未知原因'}`, pathCount: 0, paths: [], whois: [] as OpenApiWhoisHit[], specVersion: '', authUsed: false };
+  return { ok: false as const, message: `同步 OpenAPI 失败：${last || '未知原因'}`, pathCount: 0, paths: [], whois: [] as OpenApiWhoisHit[], check: null as OpenApiCheckHit | null, specVersion: '', authUsed: false };
 }
 
-/**
- * 公开只读 WHOIS：按 /openapi.json 解析出的端点查询。
- * 不需要 email、不需要 EMAIL_MISMATCH，所以**任意** fj.kg / awa.bz 域名都能查，
- * 不再受「必须通过本站注册」的限制（那是上一版 /api/noxc/domain 代查的局限）。
- * 兼容两种响应：JSON（success/found/...）与纯文本 WHOIS（原样回传，不猜状态）。
+/** 公开只读 WHOIS：按 /openapi.json 解析出的端点查询。
+ *
+ * 真实契约（openapi.json 2026-11-21, GET /api/whois, x-audience: public）：
+ * · `domain` 必填（也接受 fqdn / name）；默认返回**纯文本**，加 `format=json`
+ *   或 `Accept: application/json` 才返回 JSON
+ * · **404 = 未登记域名**，文本模式 `No match`、JSON 模式 `found:false`
+ *   —— 是合法的「未注册」应答，绝不能当成接口故障去回退代查
+ * · JSON 字段：success / found / domain / **statuses[]** / privacy_protected /
+ *   registrant_email / nameservers / registered_at
+ *   （不是 status 字符串，也没有 display_domain / registry）
  */
 export async function partnerPublicWhois(env: any, fqdn: string, cfg: PartnerCfg) {
   const rawPath = String(cfg.whoisLookup || '').trim();
@@ -367,12 +443,18 @@ export async function partnerPublicWhois(env: any, fqdn: string, cfg: PartnerCfg
   const usedTpl = tpl.test(path);
   if (usedTpl) path = path.replace(tpl, encodeURIComponent(fqdn));
   let url = cfg.baseUrl + path;
-  if (!usedTpl) {
-    const sep = url.includes('?') ? '&' : '?';
-    url += sep + encodeURIComponent(cfg.whoisParam || 'domain') + '=' + encodeURIComponent(fqdn);
+  const q = new URLSearchParams();
+  if (!usedTpl) q.set(cfg.whoisParam || 'domain', fqdn);
+  /* 规范明确：默认文本，必须显式要 JSON。参数名与值都从 OpenAPI 解析。 */
+  if (cfg.whoisJsonParam) {
+    const [k, v] = cfg.whoisJsonParam.split('=');
+    if (k && v) q.set(k, v);
   }
+  const qsStr = q.toString();
+  if (qsStr) url += (url.includes('?') ? '&' : '?') + qsStr;
+
   const headers: Record<string, string> = {
-    Accept: 'application/json, text/plain, */*',
+    Accept: 'application/json',       /* 双保险：规范也认这个头 */
     'User-Agent': 'Noxc-WHOIS/1',
   };
   if (cfg.whoisNeedsAuth && cfg.token) headers.Authorization = `Bearer ${cfg.token}`;
@@ -385,16 +467,30 @@ export async function partnerPublicWhois(env: any, fqdn: string, cfg: PartnerCfg
   const text = await res.text();
   let data: any = null;
   try { data = JSON.parse(text); } catch { data = null; }
+
+  /* ★ 404 是「该域名未登记」的合法应答，不是上游故障 */
+  if (res.status === 404) {
+    if (data && (data.found === false || data.success === false)) {
+      return { ok: true as const, authoritative: true, source: 'zerexa-openapi-whois',
+        registered: false, available: true, code: '', message: '' };
+    }
+    if (!data && /no match|not found|未找到/i.test(text)) {
+      return { ok: true as const, authoritative: true, source: 'zerexa-openapi-whois',
+        registered: false, available: true, rawWhois: text.slice(0, 2000) };
+    }
+  }
   if (!res.ok) {
-    return {
-      ok: false as const,
-      code: String(data?.code || `HTTP_${res.status}`),
-      message: String(data?.error || data?.message || `HTTP ${res.status}`).slice(0, 200),
-    };
+    return { ok: false as const, code: String(data?.code || `HTTP_${res.status}`),
+      message: String(data?.error || data?.message || `HTTP ${res.status}`).slice(0, 200) };
   }
   if (!data) {
-    /* 对方文档写明「WHOIS 默认文本」：原样回传，不猜注册状态 */
-    return { ok: true as const, rawWhois: text.slice(0, 8000), registered: null, authoritative: true, source: 'zerexa-openapi-whois' };
+    /* 纯文本 WHOIS：原样回传，不猜注册状态 */
+    return { ok: true as const, rawWhois: text.slice(0, 8000), registered: null,
+      authoritative: true, source: 'zerexa-openapi-whois' };
+  }
+  if (data.success === false && data.found !== false) {
+    return { ok: false as const, code: String(data.code || ''),
+      message: String(data.error || data.message || '查询失败') };
   }
   const found = data.found === undefined ? null : !!data.found;
   return {
@@ -402,16 +498,41 @@ export async function partnerPublicWhois(env: any, fqdn: string, cfg: PartnerCfg
     authoritative: true,
     source: 'zerexa-openapi-whois',
     registered: found,
-    displayDomain: String(data.display_domain || data.domain || fqdn),
+    available: found === false,
+    domain: String(data.domain || fqdn),
     holder: String(data.registrant_email || '').trim() || null,
     nameservers: Array.isArray(data.nameservers) ? data.nameservers.map(String) : [],
-    status: data.status ? [String(data.status)] : [],
+    status: Array.isArray(data.statuses) ? data.statuses.map(String) : [],
     createdAt: data.registered_at ? String(data.registered_at) : null,
     whoisPrivacy: typeof data.privacy_protected === 'boolean' ? data.privacy_protected : null,
-    registry: String(data.registry || ''),
     code: String(data.code || ''),
     message: String(data.error || data.message || ''),
   };
+}
+
+/** 公开查名：GET /api/check-subdomain?subdomain=&domain=（不需要登录 / email）。
+ *  /check 阶段就能知道名字是否被对方占用，不用等提交时 409 DOMAIN_TAKEN。 */
+export async function partnerCheckSubdomain(env: any, label: string, root: string, cfg: PartnerCfg) {
+  const p = String(cfg.checkPath || '').trim();
+  if (!p) return { skipped: true as const };
+  const q = new URLSearchParams();
+  q.set(cfg.checkLabelParam || 'subdomain', label);
+  q.set(cfg.checkRootParam || 'domain', root);
+  const url = cfg.baseUrl + (p.startsWith('/') ? p : '/' + p) + '?' + q.toString();
+  let res: Response;
+  try {
+    res = await fetch(url, { headers: { Accept: 'application/json', 'User-Agent': 'Noxc-Check/1' } });
+  } catch (e: any) {
+    return { ok: false as const, available: true, message: `查名连接失败：${String(e?.message || e).slice(0, 120)}` };
+  }
+  let d: any = null;
+  try { d = await res.json(); } catch { d = null; }
+  if (!res.ok || !d || d.success === false) {
+    return { ok: false as const, available: true,
+      message: String(d?.error || d?.message || `HTTP ${res.status}`) };
+  }
+  return { ok: true as const, available: d.available !== false,
+    fqdn: String(d.fqdn || d.displayFqdn || `${label}.${root}`) };
 }
 
 /** 在已配置的合作后缀里做最长匹配：xxx.fj.kg → fj.kg（不会把 bz 误判成 awa.bz）。 */
@@ -558,8 +679,9 @@ export function partnerErrorMessage(code: string, fallback: string): string {
 
 /**
  * 额度预检（只读，文档明确「预检不会真的创建账号」）。
- * 真实契约里**没有「查名是否可用」接口**，所以 /check 阶段只能判额度 +
- * 本地占用；名字被别人抢注要等提交时 409 DOMAIN_TAKEN 才知道，不编接口。
+ * ★ 2026-12-10 校正：真实 openapi.json 里**有**公开查名接口
+ *   GET /api/check-subdomain（x-audience: public），/check 阶段会先调它
+ *   判断名字是否被占用；本函数只负责「账号额度够不够」，两者职责分开。
  */
 export async function partnerQuotaCheck(env: any, email: string, root: string) {
   const cfg = await loadPartnerConfig(env);

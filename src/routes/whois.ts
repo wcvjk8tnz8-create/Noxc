@@ -197,9 +197,11 @@ async function partnerWhois(c: any, raw: string, proot: string, cfg: any) {
   let data: any;
   if (!pub.skipped && pub.ok) {
     if (pub.rawWhois) {
-      /* 对方文档写明「WHOIS 默认文本」：原样展示，不猜注册状态 */
+      /* 对方文档写明「WHOIS 默认文本」：原样展示，不猜注册状态。
+         ★ 例外：404 + "No match" 是规范明确定义的「未登记」，保留该判定。 */
       data = {
-        registered: null,
+        registered: pub.registered ?? null,
+        available: pub.registered === false,
         authoritative: true,
         mirrorOnly: false,
         rawWhois: String(pub.rawWhois),

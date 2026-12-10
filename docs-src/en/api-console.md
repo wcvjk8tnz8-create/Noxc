@@ -126,8 +126,18 @@ read-only WHOIS operation and fills in its path and query parameter name —
 nothing is hard-coded. Once synced, **any** `fj.kg` / `awa.bz` domain can be
 looked up; if the spec has not been synced or the public endpoint is down,
 the query falls back to `/api/noxc/domain` (only for domains registered
-through Noxc). The partner docs note WHOIS defaults to text; plain-text
-responses are shown verbatim without guessing registration status.
+through Noxc). The partner docs note WHOIS defaults to text, so sync also records
+`format=json` and requests structured data; plain-text responses are shown
+verbatim without guessing registration status. **HTTP 404 means the domain
+is not registered** (`found:false` in JSON, `No match` in text) — it is
+rendered as "available", not treated as an API failure.
+
+**Name check**: sync also detects the public
+`GET /api/check-subdomain?subdomain=&domain=` operation
+(`x-audience: public`, no login required). Typing a name in the registration
+form now asks Zerexa whether it is taken, instead of waiting for
+`409 DOMAIN_TAKEN` at submit time. Quota preflight still needs a logged-in
+account (it requires the user email); the two are independent.
 
 ## Quota and applying for unlimited
 
