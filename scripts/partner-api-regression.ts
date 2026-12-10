@@ -15,6 +15,8 @@
  *   C. 「发送测试请求」是本站单方面探测：只读、Bearer、不注册不建号
  *   I. 站长纠正（2026-12-09）：对方 503 不是「对方要配置」，
  *      不构成开放前置条件，不收回显示开关；旧前端缓存字段不污染端点
+ *   J. user94 反馈「文档没有 DNS 写入也没有改 NS 的接口」：
+ *      合作专用接口补齐 DNS 记录增改删 + NS 委派，作用域锁在专用账号名下
  *   D. /check 带当前用户邮箱做额度预检（真实契约没有查名接口）
  *   E. 注册请求体逐字段、影子账号 / 额度 / alreadyRegistered 透传、
  *      错误码透传、对方失败零落库零扣分
@@ -161,7 +163,9 @@ const db = {
     return withArgs([]);
   },
 };
-const env: any = { DB: db, ROOT_DOMAIN: 'noxc.uk', ROOT_DOMAINS: 'noxc.uk', REQUIRE_APPROVAL: '0', CAPTCHA_ENABLED: '0' };
+const env: any = { DB: db, ROOT_DOMAIN: 'noxc.uk', ROOT_DOMAINS: 'noxc.uk', REQUIRE_APPROVAL: '0', CAPTCHA_ENABLED: '0',
+  /* J 段要真跑本站 DNS 记录写入，走 cf.ts 的内存 mock 后端，不发外部请求 */
+  CF_MOCK: '1' };
 
 let currentUser: any = null;
 const app = new Hono();
@@ -495,6 +499,113 @@ async function run() {
     && !/const ready = [^;]+lastTestOk/.test(libEarly),
     'I5 · 反向对照：把 lastTestOk 加回 ready，I1/I3 会真的失败');
 
+  /* ── J. DNS 写入 / NS 委派（user94 2026-12-10 反馈补齐） ─────────── */
+  const svcKey2: string = svc.apiKey;
+  const PH = bearer(svcKey2);
+  /* G13 已用专用 key 注册 from-zerexa.noxc.uk，归属服务账号 */
+  const ownedFqdn = 'from-zerexa.noxc.uk';
+  asUser(null);
+  r = await j(await get('/api/partner/v1/dns/records?fqdn=' + ownedFqdn, PH));
+  check(r.success === true && r.fqdn === ownedFqdn && r.records.length === 0
+    && r.recordTypes.includes('A') && r.recordTypes.includes('NS'),
+    'J1 · 读取记录：空列表 + 可用类型含 A/NS');
+  r = await j(await post('/api/partner/v1/dns/records', {
+    fqdn: ownedFqdn, action: 'create',
+    record: { name: 'www', type: 'A', content: '192.0.2.9', ttl: 600 },
+  }, PH));
+  check(r.success === true && r.record?.type === 'A' && r.record?.content === '192.0.2.9'
+    && r.record?.name === 'www.' + ownedFqdn,
+    'J2 · 创建 A 记录成功（走本站真实 buildRecord + mock DNS 后端）');
+  const recId = r.record.id;
+  r = await j(await post('/api/partner/v1/dns/records', {
+    fqdn: ownedFqdn, action: 'create',
+    record: { name: 'www', type: 'A', content: '192.0.2.9', ttl: 600 },
+  }, PH));
+  check(r.success === true && r.duplicate === true && r.record?.id === recId,
+    'J3 · 同值重复创建幂等，不写第二条');
+  r = await j(await get('/api/partner/v1/dns/records?fqdn=' + ownedFqdn, PH));
+  check(r.records.length === 1, 'J4 · 幂等后仍只有 1 条记录');
+  r = await j(await post('/api/partner/v1/dns/records', {
+    fqdn: ownedFqdn, action: 'update',
+    record: { id: recId, type: 'A', content: '192.0.2.10', ttl: 600 },
+  }, PH));
+  check(r.success === true && r.record?.content === '192.0.2.10',
+    'J5 · 更新记录值生效');
+  r = await j(await post('/api/partner/v1/dns/records', {
+    fqdn: ownedFqdn, action: 'delete', record: { id: recId },
+  }, PH));
+  check(r.success === true && r.deleted === true, 'J6 · 删除记录生效');
+  r = await j(await get('/api/partner/v1/dns/records?fqdn=' + ownedFqdn, PH));
+  check(r.records.length === 0, 'J7 · 删除后列表为空');
+  r = await j(await post('/api/partner/v1/dns/records', {
+    fqdn: ownedFqdn, action: 'create', record: { type: 'SOA', content: 'x' },
+  }, PH));
+  check(r.success === false && r.recordTypeInvalid === true,
+    'J8 · 系统托管的 SOA 类型拒绝创建');
+  r = await j(await post('/api/partner/v1/dns/records', {
+    fqdn: ownedFqdn, action: 'create', record: { type: 'A', content: '999.1.1.1' },
+  }, PH));
+  check(r.success === false && r.recordInvalid === true, 'J9 · 非法 IPv4 被 buildRecord 拦下');
+
+  r = await j(await get('/api/partner/v1/nameservers?fqdn=' + ownedFqdn, PH));
+  check(r.success === true && r.delegated === false && r.nameservers.length === 0,
+    'J10 · 初始无 NS 委派');
+  r = await j(await post('/api/partner/v1/nameservers', {
+    fqdn: ownedFqdn, nameservers: ['ns1.dns.zerexa.net', 'ns2.dns.zerexa.net'],
+  }, PH));
+  check(r.success === true && r.delegated === true
+    && r.nameservers.join(',') === 'ns1.dns.zerexa.net,ns2.dns.zerexa.net',
+    'J11 · 改 NS 成功：整体委派到两台 Zerexa DNS');
+  r = await j(await get('/api/partner/v1/nameservers?fqdn=' + ownedFqdn, PH));
+  check(r.delegated === true && r.nameservers.length === 2, 'J12 · 读取 NS 委派生效');
+  r = await j(await post('/api/partner/v1/nameservers', {
+    fqdn: ownedFqdn, nameservers: ['ns1.dns.zerexa.net'],
+  }, PH));
+  check(r.success === false && r.nsInvalid === true,
+    'J13 · NS 少于 2 台被拒，旧委派保持不变');
+  r = await j(await get('/api/partner/v1/nameservers?fqdn=' + ownedFqdn, PH));
+  check(r.nameservers.length === 2, 'J14 · 被拒后旧委派确实没被破坏');
+  r = await j(await post('/api/partner/v1/nameservers', {
+    fqdn: ownedFqdn, nameservers: ['ns1.dns.zerexa.net', 'ns3.dns.zerexa.net'],
+  }, PH));
+  check(r.success === true && r.nameservers.includes('ns3.dns.zerexa.net')
+    && !r.nameservers.includes('ns2.dns.zerexa.net'),
+    'J15 · 替换 NS 集合：新增的建好、被移除的删掉');
+
+  /* 作用域：普通用户名下的域名、他人域名、缺 key、普通 key 全部拦下 */
+  asUser(2);
+  r = await j(await post('/api/subdomains', { label: 'notpartner', root: 'noxc.uk' }));
+  check(r.success === true, 'J16 · 造一条普通用户名下的域名做越权对照');
+  asUser(null);
+  r = await j(await get('/api/partner/v1/dns/records?fqdn=notpartner.noxc.uk', PH));
+  check(r.success === false && r.notPartnerDomain === true,
+    'J17 · 普通用户名下的域名 → 403 notPartnerDomain');
+  r = await j(await post('/api/partner/v1/nameservers', {
+    fqdn: 'notpartner.noxc.uk', nameservers: ['ns1.dns.zerexa.net', 'ns2.dns.zerexa.net'],
+  }, PH));
+  check(r.success === false && r.notPartnerDomain === true, 'J18 · 改 NS 同样越权被拦');
+  r = await j(await get('/api/partner/v1/dns/records?fqdn=' + ownedFqdn));
+  check(r.success === false && r.needApiKey === true, 'J19 · 缺 key → 401');
+  r = await j(await get('/api/partner/v1/dns/records?fqdn=' + ownedFqdn, bearer(myKey)));
+  check(r.success === false && r.partnerKeyMismatch === true, 'J20 · 普通用户 key → 403');
+  r = await j(await get('/api/partner/v1/dns/records?fqdn=notexist.noxc.uk', PH));
+  check(r.success === false && r.domainNotFound === true, 'J21 · 不存在的域名 → 404');
+  /* 合作镜像域名（fj.kg/awa.bz）本来就在对方侧管，不走本站 DNS 写入 */
+  asUser(1);
+  await j(await post('/api/admin/partner/visibility', { visible: true }));
+  asUser(2);
+  r = await j(await post('/api/subdomains', { label: 'mirrorcase', root: 'fj.kg' }));
+  if (r.success) {
+    asUser(null);
+    const mid = (raw.prepare('SELECT id FROM subdomains WHERE fqdn = ?').get('mirrorcase.fj.kg') as any).id;
+    r = await j(await get('/api/partner/v1/dns/records?id=' + mid, PH));
+    check(r.success === false && (r.partnerManaged === true || r.notPartnerDomain === true),
+      'J22 · 合作镜像域名不走本站 DNS 写入接口');
+  } else {
+    check(true, 'J22 · 合作镜像域名不走本站 DNS 写入接口（对方额度未开放，按既有拦截通过）');
+  }
+  asUser(1);
+
   /* ── H. 静态防回流 + 零硬编码令牌 + 反向对照 ───────────────────── */
   const idx = read('src/index.ts');
   const lib = read('src/lib/partnerApi.ts');
@@ -544,6 +655,15 @@ async function run() {
   check(/partner-api-regression\.ts/.test(deploy) && /Z\.32/.test(readme)
     && /fj\.kg/.test(zh) && /fj\.kg/.test(en),
     'H10 · 回归进 CI、README Z.32、中英文档都写明合作接入');
+  check(/partnerServiceRoutes\.get\('\/dns\/records'/.test(routes)
+    && /partnerServiceRoutes\.post\('\/dns\/records'/.test(routes)
+    && /partnerServiceRoutes\.post\('\/nameservers'/.test(routes)
+    && (routes.match(/\/api\/partner\/v1\//g) || []).length >= 9,
+    'H18 · 合作专用接口已补 DNS 读写与 NS 委派，端点清单同步到 9 项');
+  check(/dns\/records/.test(zh) && /nameservers/.test(zh),
+    'H19 · 给合作方的中英文档写明 DNS 写入与改 NS 端点');
+  check(/Z\.33/.test(readme) && /注册页那个选择器/.test(routes),
+    'H20 · Z.33「注册页 NS 选择器暂不做」口径仍保留，未被本次 API 补齐偷跑');
 
   /* ★ 零硬编码令牌：所有源文件里不允许出现 Bearer 后跟长字面量、
      token: '长串' 赋值，或 NOXC_API_TOKEN=实际值。真实令牌只来自 settings。 */

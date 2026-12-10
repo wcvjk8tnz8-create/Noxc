@@ -562,6 +562,10 @@ export async function ensurePartnerServiceAccount(env: any) {
       'GET  /api/partner/v1/check?label=&root=',
       'GET  /api/partner/v1/domains',
       'POST /api/partner/v1/domains',
+      'GET  /api/partner/v1/dns/records?fqdn=',
+      'POST /api/partner/v1/dns/records',
+      'GET  /api/partner/v1/nameservers?fqdn=',
+      'POST /api/partner/v1/nameservers',
     ],
   };
 }

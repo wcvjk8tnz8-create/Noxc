@@ -90,8 +90,16 @@ side via their API, then writes a **mirror record** under your account here
 console — writes here are blocked with a link. A failed partner call leaves no
 local record and charges no points.
 
-A separate `/api/partner/v1/*` API is reserved for the partner's own server,
-authenticated with a dedicated service-account key; ordinary user keys are
+A separate `/api/partner/v1/*` API is reserved for the partner's own server.
+Besides listing roots, checking a name, registering and listing domains, it now
+also exposes **DNS record read/write** (`GET/POST /api/partner/v1/dns/records`)
+and **NS delegation** (`GET/POST /api/partner/v1/nameservers`), reusing the same
+validation and DNS backend as the web console. Scope is limited to Noxc-owned
+domains registered under the dedicated service account; mirrored `fj.kg` /
+`awa.bz` domains stay managed on the partner side and are rejected here.
+See the partner integration document for the full contract.
+
+It is authenticated with a dedicated service-account key; ordinary user keys are
 rejected.
 
 ## Quota and applying for unlimited

@@ -103,7 +103,12 @@ echo $res['fqdn'] ?? $res['message'];
 不会落库、不会扣分。
 
 另有一组单独开给合作方服务器的 `/api/partner/v1/*` 接口，使用专用服务账号
-的 Bearer key，普通用户的 key 不能调用。
+的 Bearer key，普通用户的 key 不能调用。除查后缀 / 查名 / 注册 / 列域名外，
+现在也提供 **DNS 记录读取与增删改**（`GET/POST /api/partner/v1/dns/records`）
+以及 **改 NS 委派**（`GET/POST /api/partner/v1/nameservers`）：
+复用网页控制台同一套记录校验与写入后端，作用域只限「专用服务账号名下、
+由这组接口注册」的 Noxc 自有域名；`fj.kg` / `awa.bz` 这类镜像域名仍归对方
+控制台管理，本站接口会拦下。详细契约见给合作方的接入文档。
 
 ## 配额与无限配额申请
 

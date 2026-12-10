@@ -3454,3 +3454,52 @@ I5 反向对照（把 `lastTestOk` 加回 ready，I1/I3 会真的失败）。
 在那之前站长仍可手动打开显示，但用户真正提交注册时对方会 503，
 该错误会原样透传（不伪装成注册成功、也不扣错积分）。
 另外前端 JS 改了，**强清一次缓存**后台才会出现新的三个端点输入框。
+
+#### Z.32.3 · 补齐合作专用接口的 DNS 写入与改 NS（user94 2026-12-10 反馈）
+
+**触发**：站长转发 user94 私信「我这边配置好了 / 你那边给我的文档没有 DNS 写入也没有改 NS 的接口啊」。
+对照双方契约发现确实不对称：对方 `NOXC_API.md` 有 `/api/noxc/dns/records`（读写）与
+`/api/noxc/update`（改 NS），而我给对方的《Noxc 域名注册服务接入文档》v1 只有
+「查后缀 / 查名 / 注册 / 列域名」，2.1 还明写「本组接口不提供 DNS 写入」。
+不是文档漏写，是接口本来就没开。
+
+**补齐（A 组 `/api/partner/v1/*`，专用服务账号 key）**
+
+- `GET  /dns/records?fqdn=` 读记录 + 可用类型（剔除 SOA 等系统托管）+ 50 条上限
+- `POST /dns/records` 用 `action: create|update|delete` 增改删，复用网页控制台同一条链路：
+  `RECORD_TYPES` / `resolveHost` / `buildRecord` / 验证锁 / `dnsPauseBlockMessage` /
+  `dnsUnlimited` / `cfCreate|cfUpdate|cfDelete` / 幂等同值判定 / 审计
+- `GET  /nameservers?fqdn=` 读当前委派
+- `POST /nameservers` 整体替换 NS 集合（2–10 台，**先建后删**，任一台上游失败即整体
+  502 且旧委派原样保留；单条删除失败只回 warnings）
+- 端点清单同步到 9 项（后台 GET `/api/admin/partner` 的 `inboundEndpoints` 与
+  `ensurePartnerServiceAccount` 的 `endpoints` 同源）
+
+**作用域收口**（防止「开接口」变成「开后门」）
+- 只认**专用服务账号名下、由 A 组注册**的 Noxc 自有域名；普通用户名下域名
+  `403 notPartnerDomain`；缺 key `401`；普通用户 key `403 partnerKeyMismatch`
+- `fj.kg` / `awa.bz` 镜像域名仍走 `partnerDnsBlock` → `409 partnerManaged`
+- 审核中 / 停用 / 暂停解析期的域名一律拒绝写
+- 仍不提供：域名转移、域名删除、WHOIS 隐私开关
+
+**两处如实说的限制**
+1. 部分 DNS 后端不允许给「非 apex 的子域名」写 NS 委派。本站不假装成功：
+   上游拒绝时原样透传 `502 nsUpstreamFailed` + 上游错误，旧 NS 保持不变，
+   需要双方按实际根域后端再对一次口径。
+2. 子域委派生效后，本站该子域其它记录不再被递归解析；文档提示解析改由委派
+   目标 DNS 管，本站不自动删记录。
+
+**Z.33 没被偷跑**：注册页「选 Spaceship DNS / 自动托管到 zerexa」的用户侧选择器
+仍按站长交代暂未实现。本次只给合作方**服务端**开 API，v2 文档第 10 节明确写了两者区别。
+
+**联调探测**：用站长给的 `NOXC_API_TOKEN` 对 `nic.fj.kg/api/noxc/quota` 与
+`/domains` 各做一次只读请求，沙盒出口被对方站点 **403（非 JSON）** 拦下，
+不是 token 错误（那会返回 401 JSON `NOXC_UNAUTHORIZED`），所以**没能直连确认
+「我这边配置好了」**。以站长在后台点「发送测试请求」的结果为准；token 未写进
+任何文件、未回显，仍建议联调通过后轮换。
+
+**验证**：专项回归 107 项（+J 段 22 项真跑 CF_MOCK 内存后端：A 记录增改删、
+幂等、非法 IPv4、SOA 拒绝、NS 委派与替换、少于 2 台不动旧委派、越权、
+缺 key、镜像域名拦截；+H18–H20 静态防回流），既有 20 套回归全绿。
+交付给合作方的文档更新为 **v2**（新增第 9、10 节 + 错误表 + 联调步骤 + 方向对照）。
+不改 schema.sql。

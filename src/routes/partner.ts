@@ -10,16 +10,20 @@
  * 要求覆盖，具名导入不进那张表；这里全部用具名导出挂载。
  */
 import { Hono } from 'hono';
-import { ok, fail, audit } from '../lib/util.js';
+import { ok, fail, audit, now } from '../lib/util.js';
 import {
   loadPartnerConfig, writePartnerConfig, publicPartnerConfig, partnerStatus,
   partnerTest, validatePartnerUrl, partnerVisibleRoots, ensurePartnerServiceAccount,
   defaultPartnerConfig, cleanNameservers, PARTNER_ENDPOINTS, partnerManage,
-  partnerErrorMessage,
+  partnerErrorMessage, partnerDnsBlock,
 } from '../lib/partnerApi.js';
-import { listRoots, defaultRoot, normalizeDomain } from '../lib/roots.js';
+import { listRoots, defaultRoot, normalizeDomain, matchRoot } from '../lib/roots.js';
 import { verifyApiKey, extractApiKey, listApiKeys } from '../lib/apiKeys.js';
 import { checkLabelFor, createDomainCore } from './subdomains.js';
+import { RECORD_TYPES, buildRecord, resolveHost } from '../lib/records.js';
+import { cfCreate, cfUpdate, cfDelete, cfErrorMessage } from '../lib/cf.js';
+import { dnsPauseConfig, dnsPauseBlockMessage } from '../lib/dnsPause.js';
+import { dnsUnlimited } from '../lib/aiReview.js';
 
 /* ───────────────── A. 管理端 ─────────────────────────────────────── */
 export const partnerAdminRoutes = new Hono();
@@ -48,6 +52,10 @@ partnerAdminRoutes.get('/partner', async (c) => {
       'GET  /api/partner/v1/check?label=&root=',
       'GET  /api/partner/v1/domains',
       'POST /api/partner/v1/domains',
+      'GET  /api/partner/v1/dns/records?fqdn=',
+      'POST /api/partner/v1/dns/records',
+      'GET  /api/partner/v1/nameservers?fqdn=',
+      'POST /api/partner/v1/nameservers',
     ],
   });
 });
@@ -257,5 +265,257 @@ partnerServiceRoutes.post('/domains', async (c) => {
     source: 'partner-api',
     skipCaptcha: true,
     keyPrefix: a.prefix,
+  });
+});
+
+/* ───────── B2. DNS 记录 / NS 委派（合作方专用，2026-12-10 补） ─────────
+   user94 反馈「你那边给我的文档没有 DNS 写入也没有改 NS 的接口」：
+   把网页控制台的同一套记录链路（buildRecord / cfCreate / 验证锁 /
+   暂停解析 / 记录数上限 / 审计）以服务端接口形式开放给合作专用 key。
+   ★ 作用域严格收在「专用服务账号名下、由 A 组注册」的 Noxc 自有域名；
+     fj.kg / awa.bz 这类合作镜像域名本来就在对方侧管理，一律拦下。
+   ★ 与 Z.33「注册页选 Spaceship / 托管到 zerexa」是两件事：这里只给
+     合作方服务端开 API，注册页那个选择器仍按站长交代的「暂不做」保持关闭。
+   ★ NS 委派能否在根域后端生效取决于上游（部分后端不允许非 apex NS）；
+     写失败会原样透传后端错误，绝不假装已生效。
+*/
+const PARTNER_MAX_RECORDS = 50;
+
+function partnerRecordShape(r: any) {
+  return {
+    id: Number(r.id),
+    name: String(r.name),
+    host: String(r.host),
+    type: String(r.type),
+    content: String(r.content || ''),
+    ttl: Number(r.ttl),
+    priority: r.priority ?? null,
+    proxied: !!r.proxied,
+    verifyLock: !!r.verify_lock,
+  };
+}
+
+async function partnerRootOf(c: any, sub: any): Promise<string> {
+  return String(sub.root_domain || matchRoot(c.env, sub.fqdn)?.domain || c.env.ROOT_DOMAIN || '').trim();
+}
+
+/** 只认「合作专用服务账号名下」的域名；返回 row 或 error + 标志字段。 */
+async function partnerOwned(c: any, ref: any) {
+  const cfg = await loadPartnerConfig(c.env);
+  const k = String(ref ?? '').trim().toLowerCase();
+  if (!k) return { error: '请提供 fqdn 或域名 id' };
+  const row: any = /^\d+$/.test(k)
+    ? await c.env.DB.prepare('SELECT * FROM subdomains WHERE id = ?').bind(Number(k)).first()
+    : await c.env.DB.prepare('SELECT * FROM subdomains WHERE fqdn = ?').bind(k).first();
+  if (!row) return { error: '域名不存在', status: 404, flag: 'domainNotFound' };
+  if (Number(row.user_id) !== Number(cfg.serviceUserId)) {
+    return { error: '该域名不属于合作方专用服务账号，不能通过本接口管理', status: 403, flag: 'notPartnerDomain' };
+  }
+  const pBlock = await partnerDnsBlock(c.env, Number(row.id));
+  if (pBlock) return { error: pBlock, status: 409, flag: 'partnerManaged' };
+  if (row.status === 'pending') return { error: '子域名仍在审核中，审核通过后才能操作 DNS', status: 403, flag: 'domainPending' };
+  if (row.status === 'suspended') return { error: '子域名已被停用', status: 403, flag: 'domainSuspended' };
+  return { row };
+}
+
+const partnerFail = (c: any, o: any) => {
+  const extra: any = {};
+  if (o.flag) extra[o.flag] = true;
+  return fail(c, o.error, o.status || 400, extra);
+};
+
+/** 根域名迁移 / 暂停解析期间禁止写，与网页控制台同一条闸门（服务账号不豁免）。 */
+async function partnerDnsPauseBlock(c: any, sub: any): Promise<string> {
+  try {
+    const cfg = await dnsPauseConfig(c.env);
+    return dnsPauseBlockMessage(await partnerRootOf(c, sub) || sub.fqdn, cfg, false) || '';
+  } catch { return ''; }
+}
+
+/* ---- 读取记录 ---- */
+partnerServiceRoutes.get('/dns/records', async (c) => {
+  const owned = await partnerOwned(c, c.req.query('fqdn') || c.req.query('id'));
+  if (owned.error) return partnerFail(c, owned);
+  const { results } = await c.env.DB.prepare(
+    'SELECT * FROM dns_records WHERE subdomain_id = ? ORDER BY verify_lock DESC, type, host, id'
+  ).bind(owned.row.id).all();
+  return ok(c, {
+    fqdn: String(owned.row.fqdn),
+    records: (results || []).map(partnerRecordShape),
+    maxRecords: PARTNER_MAX_RECORDS,
+    recordTypes: Object.keys(RECORD_TYPES).filter((t) => !(RECORD_TYPES as any)[t].readonly),
+  });
+});
+
+/* ---- 增 / 改 / 删记录 ---- */
+partnerServiceRoutes.post('/dns/records', async (c) => {
+  const u = c.get('user');
+  const b: any = await c.req.json().catch(() => ({}));
+  const owned = await partnerOwned(c, b.fqdn || b.id);
+  if (owned.error) return partnerFail(c, owned);
+  const sub = owned.row;
+  const action = String(b.action || '').toLowerCase();
+  if (!['create', 'update', 'delete'].includes(action)) {
+    return fail(c, 'action 只能是 create / update / delete', 400, { actionInvalid: true });
+  }
+  const pause = await partnerDnsPauseBlock(c, sub);
+  if (pause) return fail(c, pause, 403, { dnsPaused: true });
+  const root = await partnerRootOf(c, sub);
+  const r = b.record && typeof b.record === 'object' ? b.record : {};
+
+  if (action === 'create') {
+    const type = String(r.type || '').toUpperCase();
+    if (!RECORD_TYPES[type] || (RECORD_TYPES as any)[type].readonly) {
+      return fail(c, '不支持的记录类型，或该类型为系统托管', 400, { recordTypeInvalid: true });
+    }
+    let unlimited = false;
+    try { unlimited = await dnsUnlimited(c.env, root); } catch { /* 回落原限制 */ }
+    if (!unlimited) {
+      const cnt: any = await c.env.DB.prepare('SELECT COUNT(*) AS n FROM dns_records WHERE subdomain_id = ?')
+        .bind(sub.id).first();
+      if (Number(cnt?.n || 0) >= PARTNER_MAX_RECORDS) {
+        return fail(c, `单个子域名最多 ${PARTNER_MAX_RECORDS} 条记录`, 409, { recordLimit: true });
+      }
+    }
+    const hostRes = resolveHost(r.name || r.host, sub.fqdn, sub.label);
+    if (!hostRes.ok) return fail(c, hostRes.error, 400, { hostInvalid: true });
+    const built = buildRecord(type, r, sub.fqdn);
+    if (!built.ok) return fail(c, built.error, 400, { recordInvalid: true });
+    const locked = await c.env.DB.prepare(
+      'SELECT id FROM dns_records WHERE name = ? AND type = ? AND verify_lock = 1'
+    ).bind(hostRes.name, type).first();
+    if (locked) return fail(c, '该记录名正在被「根域名验证」占用', 409, { verifyLocked: true });
+    /* 幂等：同名 / 同类型 / 同值直接返回已有记录，不往上游写第二条 */
+    const dup: any = await c.env.DB.prepare(
+      `SELECT * FROM dns_records
+       WHERE subdomain_id = ? AND name = ? AND type = ? AND content = ?
+         AND IFNULL(data, '') = ? LIMIT 1`
+    ).bind(sub.id, hostRes.name, type, built.content || '', built.data ? JSON.stringify(built.data) : '').first();
+    if (dup) return ok(c, { record: partnerRecordShape(dup), duplicate: true });
+    const cf = await cfCreate(c.env, { ...built.payload, name: hostRes.name }, root);
+    if (!cf.ok) return fail(c, `DNS 写入失败：${cfErrorMessage(cf)}`, 502, { cf: cf.errors, dnsUpstreamFailed: true });
+    const ins = await c.env.DB.prepare(
+      `INSERT INTO dns_records
+       (subdomain_id, cf_record_id, type, host, name, content, data, ttl, proxied, priority, comment,
+        verify_lock, verify_preset, locked_at, locked_by, created_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+    ).bind(
+      sub.id, cf.result.id, type, hostRes.host, hostRes.name, built.content || '',
+      built.data ? JSON.stringify(built.data) : null, built.ttl, built.proxied, built.priority,
+      r.comment ? String(r.comment).slice(0, 200) : null, 0, null, null, null, now(), now()
+    ).run();
+    await audit(c, u.id, 'partner.record.create', hostRes.name, `${type} · ${sub.fqdn} · 合作方专用接口`);
+    const fresh = await c.env.DB.prepare('SELECT * FROM dns_records WHERE id = ?').bind(ins.meta?.last_row_id).first();
+    return ok(c, { record: partnerRecordShape(fresh) }, 201);
+  }
+
+  const rid = Number(r.id);
+  if (!rid) return fail(c, 'update / delete 需要带 record.id', 400, { recordIdRequired: true });
+  const rec: any = await c.env.DB.prepare('SELECT * FROM dns_records WHERE id = ?').bind(rid).first();
+  if (!rec || Number(rec.subdomain_id) !== Number(sub.id)) {
+    return fail(c, '记录不存在或不属于该域名', 404, { recordNotFound: true });
+  }
+  if (rec.verify_lock) return fail(c, '该记录已被「根域名验证」锁定', 403, { verifyLocked: true });
+
+  if (action === 'delete') {
+    const cf = await cfDelete(c.env, rec.cf_record_id, root);
+    if (!cf.ok) return fail(c, `DNS 删除失败：${cfErrorMessage(cf)}`, 502, { cf: cf.errors, dnsUpstreamFailed: true });
+    await c.env.DB.prepare('DELETE FROM dns_records WHERE id = ?').bind(rid).run();
+    await audit(c, u.id, 'partner.record.delete', rec.name, `${rec.type} · ${sub.fqdn} · 合作方专用接口`);
+    return ok(c, { deleted: true });
+  }
+
+  const type = String(r.type || rec.type).toUpperCase();
+  if (!RECORD_TYPES[type] || (RECORD_TYPES as any)[type].readonly) {
+    return fail(c, '不支持的记录类型，或该类型为系统托管', 400, { recordTypeInvalid: true });
+  }
+  const hostRes = resolveHost(r.name ?? r.host ?? rec.host, sub.fqdn, sub.label);
+  if (!hostRes.ok) return fail(c, hostRes.error, 400, { hostInvalid: true });
+  const merged = { ...r, content: r.content !== undefined ? r.content : rec.content };
+  const built = buildRecord(type, merged, sub.fqdn);
+  if (!built.ok) return fail(c, built.error, 400, { recordInvalid: true });
+  const cf = await cfUpdate(c.env, rec.cf_record_id, { ...built.payload, name: hostRes.name }, root);
+  if (!cf.ok) return fail(c, `DNS 更新失败：${cfErrorMessage(cf)}`, 502, { cf: cf.errors, dnsUpstreamFailed: true });
+  const newRemoteId = cf.result?.id && cf.result.id !== rec.cf_record_id ? cf.result.id : null;
+  await c.env.DB.prepare(
+    `UPDATE dns_records SET type=?, host=?, name=?, content=?, data=?, ttl=?, proxied=?, priority=?, comment=?, updated_at=?, cf_record_id=? WHERE id=?`
+  ).bind(
+    type, hostRes.host, hostRes.name, built.content || '', built.data ? JSON.stringify(built.data) : null,
+    built.ttl, built.proxied, built.priority,
+    r.comment !== undefined ? String(r.comment).slice(0, 200) : rec.comment,
+    now(), newRemoteId || rec.cf_record_id, rid
+  ).run();
+  await audit(c, u.id, 'partner.record.update', hostRes.name, `${type} · ${sub.fqdn} · 合作方专用接口`);
+  const fresh = await c.env.DB.prepare('SELECT * FROM dns_records WHERE id = ?').bind(rid).first();
+  return ok(c, { record: partnerRecordShape(fresh) });
+});
+
+/* ---- 读取当前 NS 委派 ---- */
+partnerServiceRoutes.get('/nameservers', async (c) => {
+  const owned = await partnerOwned(c, c.req.query('fqdn') || c.req.query('id'));
+  if (owned.error) return partnerFail(c, owned);
+  const { results } = await c.env.DB.prepare(
+    "SELECT * FROM dns_records WHERE subdomain_id = ? AND type = 'NS' ORDER BY content"
+  ).bind(owned.row.id).all();
+  return ok(c, {
+    fqdn: String(owned.row.fqdn),
+    nameservers: (results || []).map((x: any) => String(x.content)),
+    delegated: (results || []).length > 0,
+  });
+});
+
+/* ---- 改 NS：整体替换该子域的 NS 记录集合（先建后删，失败不破坏旧委派） ---- */
+partnerServiceRoutes.post('/nameservers', async (c) => {
+  const u = c.get('user');
+  const b: any = await c.req.json().catch(() => ({}));
+  const owned = await partnerOwned(c, b.fqdn || b.id);
+  if (owned.error) return partnerFail(c, owned);
+  const sub = owned.row;
+  const ns = cleanNameservers(b.nameservers);
+  if (ns.length < 2) return fail(c, 'nameservers 需要 2–10 台合法主机名', 400, { nsInvalid: true });
+  const pause = await partnerDnsPauseBlock(c, sub);
+  if (pause) return fail(c, pause, 403, { dnsPaused: true });
+  const root = await partnerRootOf(c, sub);
+  const old = await c.env.DB.prepare("SELECT * FROM dns_records WHERE subdomain_id = ? AND type = 'NS'")
+    .bind(sub.id).all();
+  const oldRows: any[] = old.results || [];
+  const keep = new Set(ns);
+
+  /* 先补齐新集合里还没有的 NS。任一台写入失败就整体返回，旧委派原样保留。 */
+  for (const n of ns) {
+    if (oldRows.some((x) => String(x.content).toLowerCase() === n)) continue;
+    const built = buildRecord('NS', { content: n, ttl: 1 }, sub.fqdn);
+    if (!built.ok) return fail(c, built.error, 400, { nsInvalid: true });
+    const cf = await cfCreate(c.env, { ...built.payload, name: sub.fqdn }, root);
+    if (!cf.ok) {
+      return fail(c, `NS 写入失败：${cfErrorMessage(cf)}。根域后端可能不允许为非 apex 名称添加 NS 委派，旧委派保持不变`,
+        502, { cf: cf.errors, nsUpstreamFailed: true });
+    }
+    await c.env.DB.prepare(
+      `INSERT INTO dns_records
+       (subdomain_id, cf_record_id, type, host, name, content, data, ttl, proxied, priority, comment,
+        verify_lock, verify_preset, locked_at, locked_by, created_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+    ).bind(
+      sub.id, cf.result.id, 'NS', '@', sub.fqdn, n, null, 1, false, null,
+      'partner NS delegation', 0, null, null, null, now(), now()
+    ).run();
+  }
+  /* 新集合全部落库后，才删掉不在集合里的旧 NS。单条删除失败只记警告，不回滚。 */
+  const warnings: string[] = [];
+  for (const x of oldRows) {
+    if (keep.has(String(x.content).toLowerCase())) continue;
+    const cf = await cfDelete(c.env, x.cf_record_id, root);
+    if (cf.ok) await c.env.DB.prepare('DELETE FROM dns_records WHERE id = ?').bind(x.id).run();
+    else warnings.push(`${x.content}: ${cfErrorMessage(cf)}`);
+  }
+  await audit(c, u.id, 'partner.nameservers', String(sub.fqdn),
+    `委派到 ${ns.join(', ')} · 合作方专用接口${warnings.length ? ' · 警告 ' + warnings.join(' | ') : ''}`);
+  return ok(c, {
+    fqdn: String(sub.fqdn),
+    nameservers: ns,
+    delegated: true,
+    warnings,
+    note: '子域委派后，本站该子域的其它记录将不再被上游递归解析；解析记录请改由委派目标 DNS 管理。',
   });
 });
