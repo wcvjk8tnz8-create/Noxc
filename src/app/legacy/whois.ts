@@ -80,6 +80,7 @@ export async function mountWhois(_root: HTMLElement | null): Promise<void> {
     dnshe: 'DNSHE 公开 WHOIS',
     rdap: 'RDAP（注册局）',
     'zerexa-noxc': 'Zerexa NOXC 接口',
+    'zerexa-openapi-whois': 'Zerexa 公开 WHOIS（OpenAPI）',
   };
   
   function renderExternal(r, box) {
@@ -117,6 +118,7 @@ export async function mountWhois(_root: HTMLElement | null): Promise<void> {
     if (r.partnerName) rows.push(`<div class="k">管理方</div><div>${esc(r.partnerName)}</div>`);
     if (r.partnerRoot) rows.push(`<div class="k">合作后缀</div><div class="mono">${esc(r.partnerRoot)}</div>`);
     if (r.managedBy) rows.push(`<div class="k">注册来源</div><div class="mono">${esc(r.managedBy)}</div>`);
+    if (r.registry) rows.push(`<div class="k">注册局</div><div>${esc(r.registry)}</div>`);
     if (typeof r.whoisPrivacy === 'boolean') {
       rows.push(`<div class="k">WHOIS 隐私</div><div>${r.whoisPrivacy
         ? '<span class="badge ok">已开启</span>' : '<span class="badge warn">已关闭</span>'}</div>`);
@@ -126,7 +128,7 @@ export async function mountWhois(_root: HTMLElement | null): Promise<void> {
     }
     const notice = r.partnerUnavailable
       ? `<div class="alert warn" style="margin:12px 0 0"><b>非权威结果</b><br>${esc(r.error || '')}</div>`
-      : `<div class="hint" style="margin-top:10px">注册详情来自 ${esc(r.partnerName || '合作方')} 的 NOXC 接口；本站只保存一条镜像记录，DNS 与 NS 由对方控制台管理。</div>`;
+      : `<div class="hint" style="margin-top:10px">注册详情来自 ${esc(r.partnerName || '合作方')} 的 OpenAPI 公开 WHOIS 端点；DNS 与 NS 由对方控制台管理。</div>`;
     return `
       <div class="card flat" style="margin-top:13px">
         <div class="row between" style="align-items:flex-start;margin-bottom:10px">
@@ -217,11 +219,15 @@ export async function mountWhois(_root: HTMLElement | null): Promise<void> {
       ? `<div class="k">CNAME 指向</div><div class="mono" style="font-size:11.5px">${esc(r.cname)}</div>`
       : '';
   
+    const rawHtml = r.rawWhois
+      ? `<pre class="mono" style="margin:12px 0 0;padding:12px;background:var(--surface-2,rgba(127,127,127,.08));border-radius:8px;white-space:pre-wrap;word-break:break-all;font-size:11.5px;max-height:340px;overflow:auto">${esc(r.rawWhois)}</pre>`
+      : '';
     return `
       <div class="row between" style="margin-bottom:12px">
         <span class="fqdn">${esc(d)}</span>
         <div><span class="badge inf">${esc(r.externalLabel || '（外部域名）')}</span> ${badge} <span class="badge inf">${esc(srcName)}</span></div>
       </div>
+      ${rawHtml ? '<div class="hint" style="margin-top:8px">对方返回的是原始 WHOIS 文本（未做状态判定）：</div>' + rawHtml : ''}
       <div class="kv">
         <div class="k">查询名称</div><div class="mono">${esc(r.query || d)}</div>
         <div class="k">注册状态</div><div>${reg === null ? '未知' : reg ? '已注册' : '未注册（可能可注册）'}</div>

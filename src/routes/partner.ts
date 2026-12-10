@@ -15,7 +15,7 @@ import {
   loadPartnerConfig, writePartnerConfig, publicPartnerConfig, partnerStatus,
   partnerTest, validatePartnerUrl, partnerVisibleRoots, ensurePartnerServiceAccount,
   defaultPartnerConfig, cleanNameservers, PARTNER_ENDPOINTS, partnerManage,
-  partnerErrorMessage, partnerDnsBlock,
+  partnerErrorMessage, partnerDnsBlock, fetchPartnerOpenApi,
 } from '../lib/partnerApi.js';
 import { listRoots, defaultRoot, normalizeDomain, matchRoot } from '../lib/roots.js';
 import { verifyApiKey, extractApiKey, listApiKeys } from '../lib/apiKeys.js';
@@ -92,6 +92,13 @@ partnerAdminRoutes.post('/partner/config', async (c) => {
   const nextNs = b.nameservers === undefined ? cfg.nameservers : cleanNameservers(b.nameservers);
   if (nextNs.length < 2) return fail(c, 'NS 至少需要 2 台主机名（文档要求 2–10 台且能解析到 A/AAAA）');
   const nextWhois = b.whoisPrivacy === undefined ? cfg.whoisPrivacy : !!b.whoisPrivacy;
+  /* 公开只读 WHOIS 端点（由 /openapi.json 同步，或站长手填）。
+     它与注册链路完全独立，**不算 interfaceChanged**：改 WHOIS 路径不该
+     清空联调结论、更不该把已开放的两个后缀收回去。 */
+  const nextWhoisLookup = b.whoisLookup === undefined ? cfg.whoisLookup : String(b.whoisLookup).trim();
+  const nextWhoisParam = b.whoisParam === undefined ? cfg.whoisParam
+    : (String(b.whoisParam).trim() || 'domain');
+  const nextWhoisNeedsAuth = b.whoisNeedsAuth === undefined ? cfg.whoisNeedsAuth : !!b.whoisNeedsAuth;
 
   /* 任何影响接口的字段变了，探测结论作废、显示开关同步收回 ——
      这是本站自身的一致性保护（避免拿着旧地址/旧令牌开放注册），
@@ -113,6 +120,9 @@ partnerAdminRoutes.post('/partner/config', async (c) => {
     endpoints: nextEndpoints,
     nameservers: nextNs,
     whoisPrivacy: nextWhois,
+    whoisLookup: nextWhoisLookup,
+    whoisParam: nextWhoisParam,
+    whoisNeedsAuth: nextWhoisNeedsAuth,
     partnerName: String(b.partnerName ?? cfg.partnerName).slice(0, 80) || def.partnerName,
     consoleUrl: String(b.consoleUrl ?? cfg.consoleUrl).trim().replace(/\/+$/, '') || def.consoleUrl,
     displayRoots: wantVisible,
@@ -141,6 +151,43 @@ partnerAdminRoutes.post('/partner/config', async (c) => {
       { partnerNotReady: true, missing, config: publicPartnerConfig(next) });
   }
   return ok(c, { config: publicPartnerConfig(next), status: partnerStatus(next) });
+});
+
+/**
+ * 以对方 /openapi.json 为真源做一次同步（站长 2026-12-10 指定）。
+ * 我这边（沙盒 / 文档解析出口）读不到该文件，但 Worker 出口能读；
+ * 解析出 whois 操作后自动写入公开只读端点，路径不写死在代码里。
+ */
+partnerAdminRoutes.post('/partner/openapi', async (c) => {
+  const u = c.get('user');
+  const cfg = await loadPartnerConfig(c.env);
+  const out = await fetchPartnerOpenApi(c.env, cfg);
+  if (!out.ok) return fail(c, out.message, 502, { openapiSyncFailed: true });
+
+  const next = { ...cfg };
+  next.openapiSyncedAt = Date.now();
+  next.openapiPathCount = out.pathCount;
+  next.openapiWhoisCandidates = out.whois.map((h) =>
+    `${h.method} ${h.path} · ${h.param}${h.summary ? ' · ' + h.summary : ''}`);
+  const chosen = out.whois.find((h) => h.method === 'GET') || out.whois[0];
+  if (chosen) {
+    next.whoisLookup = chosen.path;
+    next.whoisParam = chosen.param;
+  }
+  /* 不带 token 读不到、带 token 才读到 → 这个规范文件本身需要鉴权 */
+  if (out.authUsed) next.whoisNeedsAuth = true;
+  await writePartnerConfig(c.env, next);
+  await audit(c, u.id, 'admin.partner.openapi', 'nic.fj.kg',
+    `${out.message} · WHOIS=${chosen ? chosen.method + ' ' + chosen.path : '未识别'}`);
+  return ok(c, {
+    config: publicPartnerConfig(next),
+    specVersion: out.specVersion,
+    pathCount: out.pathCount,
+    whois: out.whois,
+    message: chosen
+      ? `${out.message}；已自动采用 ${chosen.method} ${chosen.path} 作为公开 WHOIS 端点`
+      : `${out.message}；规范里没有识别到 WHOIS 端点，可在下方手动填写`,
+  });
 });
 
 partnerAdminRoutes.post('/partner/test', async (c) => {

@@ -90,6 +90,13 @@ export interface PartnerCfg {
   lastTestOk: boolean;
   lastTestMessage: string;
   serviceUserId: number;
+  /* 以对方 /openapi.json 为真源：公开只读 WHOIS 端点（不需要 email / EMAIL_MISMATCH） */
+  whoisLookup: string;
+  whoisParam: string;
+  whoisNeedsAuth: boolean;
+  openapiSyncedAt: number;
+  openapiPathCount: number;
+  openapiWhoisCandidates: string[];
 }
 
 export function defaultPartnerConfig(): PartnerCfg {
@@ -109,6 +116,12 @@ export function defaultPartnerConfig(): PartnerCfg {
     lastTestOk: false,
     lastTestMessage: '',
     serviceUserId: 0,
+    whoisLookup: '',
+    whoisParam: 'domain',
+    whoisNeedsAuth: false,
+    openapiSyncedAt: 0,
+    openapiPathCount: 0,
+    openapiWhoisCandidates: [],
   };
 }
 
@@ -176,6 +189,14 @@ export async function loadPartnerConfig(env: any): Promise<PartnerCfg> {
     lastTestOk: !!raw.lastTestOk,
     lastTestMessage: String(raw.lastTestMessage || '').slice(0, 300),
     serviceUserId: Number(raw.serviceUserId) || 0,
+    /* 旧库没有这些字段：归一化回填，绝不把 undefined 写回 settings */
+    whoisLookup: String(raw.whoisLookup || '').trim(),
+    whoisParam: String(raw.whoisParam || 'domain').trim() || 'domain',
+    whoisNeedsAuth: !!raw.whoisNeedsAuth,
+    openapiSyncedAt: Number(raw.openapiSyncedAt) || 0,
+    openapiPathCount: Number(raw.openapiPathCount) || 0,
+    openapiWhoisCandidates: Array.isArray(raw.openapiWhoisCandidates)
+      ? raw.openapiWhoisCandidates.map(String).slice(0, 10) : [],
   };
 }
 
@@ -254,6 +275,144 @@ export async function isConfiguredPartnerRoot(env: any, root: string): Promise<b
 }
 
 /* ─────────────────────────── HTTP 适配器 ─────────────────────────── */
+
+/** 从标准 OpenAPI 3 文档里挑出 whois 相关操作（不写死任何路径）。 */
+export interface OpenApiWhoisHit {
+  path: string;
+  param: string;
+  method: string;
+  summary: string;
+}
+export function parseOpenApiWhois(spec: any): OpenApiWhoisHit[] {
+  const paths = spec && typeof spec.paths === 'object' ? spec.paths : {};
+  const out: OpenApiWhoisHit[] = [];
+  const PARAM_RE = /^(domain|fqdn|name|q)$/i;
+  for (const [p, item] of Object.entries(paths) as [string, any][]) {
+    if (!item || typeof item !== 'object') continue;
+    for (const m of ['get', 'post']) {
+      const op = item[m];
+      if (!op || typeof op !== 'object') continue;
+      const hay = `${p} ${op.operationId || ''} ${op.summary || ''} ${op.description || ''} ${(op.tags || []).join(' ')}`.toLowerCase();
+      if (!/whois/.test(hay)) continue;
+      const params = [...(Array.isArray(item.parameters) ? item.parameters : []),
+        ...(Array.isArray(op.parameters) ? op.parameters : [])];
+      const q = params.find((x: any) => x && x.in === 'query' && PARAM_RE.test(String(x.name || '')));
+      let param = q ? String(q.name) : 'domain';
+      const tpl = /\{([a-z0-9_]+)\}/i.exec(p);
+      if (tpl) param = tpl[1];
+      out.push({
+        path: p,
+        param,
+        method: m.toUpperCase(),
+        summary: String(op.summary || op.operationId || '').slice(0, 120),
+      });
+    }
+  }
+  return out.slice(0, 10);
+}
+
+/**
+ * 以对方的 /openapi.json 为真源拉一次规范（站长 2026-12-10：「其实你应该看这个」）。
+ * 沙盒/文档解析出口拿不到该文件，但 **Worker 出口可以** —— 所以做成运行时同步，
+ * 由站长在后台点一下，而不是我在代码里猜端点。
+ * 公开只读端点优先不带 token；401/403 时带 NOXC_API_TOKEN 再试一次。
+ */
+export async function fetchPartnerOpenApi(env: any, cfg: PartnerCfg) {
+  const base = String(cfg.baseUrl || '').replace(/\/+$/, '');
+  const url = `${base}/openapi.json`;
+  const attempts: { headers: Record<string, string>; auth: boolean }[] = [
+    { headers: { Accept: 'application/json, application/yaml, text/plain, */*', 'User-Agent': 'Noxc-OpenAPI-Sync/1' }, auth: false },
+  ];
+  if (cfg.token) attempts.push({
+    headers: { Accept: 'application/json, application/yaml, */*', 'User-Agent': 'Noxc-OpenAPI-Sync/1', Authorization: `Bearer ${cfg.token}` }, auth: true,
+  });
+  let last = '';
+  for (const a of attempts) {
+    let res: Response;
+    try { res = await fetch(url, { headers: a.headers }); }
+    catch (e: any) { last = `连接失败：${String(e?.message || e).slice(0, 120)}`; continue; }
+    const text = await res.text();
+    if (!res.ok) { last = `HTTP ${res.status}${text ? ' · ' + text.slice(0, 120) : ''}`; continue; }
+    let spec: any = null;
+    try { spec = JSON.parse(text); } catch { /* 可能是 YAML，暂不内置解析器 */ }
+    if (!spec || typeof spec !== 'object' || !spec.paths || typeof spec.paths !== 'object') {
+      last = `响应不是可解析的 OpenAPI JSON（前 120 字：${text.slice(0, 120)}）`;
+      continue;
+    }
+    const hits = parseOpenApiWhois(spec);
+    return {
+      ok: true as const,
+      specVersion: String(spec.openapi || spec.swagger || ''),
+      pathCount: Object.keys(spec.paths).length,
+      paths: Object.keys(spec.paths).slice(0, 80),
+      whois: hits,
+      authUsed: a.auth,
+      message: `已从 ${url} 读到 ${Object.keys(spec.paths).length} 个端点，识别到 ${hits.length} 个 WHOIS 操作`,
+    };
+  }
+  return { ok: false as const, message: `同步 OpenAPI 失败：${last || '未知原因'}`, pathCount: 0, paths: [], whois: [] as OpenApiWhoisHit[], specVersion: '', authUsed: false };
+}
+
+/**
+ * 公开只读 WHOIS：按 /openapi.json 解析出的端点查询。
+ * 不需要 email、不需要 EMAIL_MISMATCH，所以**任意** fj.kg / awa.bz 域名都能查，
+ * 不再受「必须通过本站注册」的限制（那是上一版 /api/noxc/domain 代查的局限）。
+ * 兼容两种响应：JSON（success/found/...）与纯文本 WHOIS（原样回传，不猜状态）。
+ */
+export async function partnerPublicWhois(env: any, fqdn: string, cfg: PartnerCfg) {
+  const rawPath = String(cfg.whoisLookup || '').trim();
+  if (!rawPath) return { skipped: true as const };
+  let path = rawPath.startsWith('/') ? rawPath : '/' + rawPath;
+  const tpl = /\{([a-z0-9_]+)\}/i;
+  const usedTpl = tpl.test(path);
+  if (usedTpl) path = path.replace(tpl, encodeURIComponent(fqdn));
+  let url = cfg.baseUrl + path;
+  if (!usedTpl) {
+    const sep = url.includes('?') ? '&' : '?';
+    url += sep + encodeURIComponent(cfg.whoisParam || 'domain') + '=' + encodeURIComponent(fqdn);
+  }
+  const headers: Record<string, string> = {
+    Accept: 'application/json, text/plain, */*',
+    'User-Agent': 'Noxc-WHOIS/1',
+  };
+  if (cfg.whoisNeedsAuth && cfg.token) headers.Authorization = `Bearer ${cfg.token}`;
+
+  let res: Response;
+  try { res = await fetch(url, { headers }); }
+  catch (e: any) {
+    return { ok: false as const, code: 'PARTNER_UNREACHABLE', message: `合作方 WHOIS 连接失败：${String(e?.message || e).slice(0, 120)}` };
+  }
+  const text = await res.text();
+  let data: any = null;
+  try { data = JSON.parse(text); } catch { data = null; }
+  if (!res.ok) {
+    return {
+      ok: false as const,
+      code: String(data?.code || `HTTP_${res.status}`),
+      message: String(data?.error || data?.message || `HTTP ${res.status}`).slice(0, 200),
+    };
+  }
+  if (!data) {
+    /* 对方文档写明「WHOIS 默认文本」：原样回传，不猜注册状态 */
+    return { ok: true as const, rawWhois: text.slice(0, 8000), registered: null, authoritative: true, source: 'zerexa-openapi-whois' };
+  }
+  const found = data.found === undefined ? null : !!data.found;
+  return {
+    ok: true as const,
+    authoritative: true,
+    source: 'zerexa-openapi-whois',
+    registered: found,
+    displayDomain: String(data.display_domain || data.domain || fqdn),
+    holder: String(data.registrant_email || '').trim() || null,
+    nameservers: Array.isArray(data.nameservers) ? data.nameservers.map(String) : [],
+    status: data.status ? [String(data.status)] : [],
+    createdAt: data.registered_at ? String(data.registered_at) : null,
+    whoisPrivacy: typeof data.privacy_protected === 'boolean' ? data.privacy_protected : null,
+    registry: String(data.registry || ''),
+    code: String(data.code || ''),
+    message: String(data.error || data.message || ''),
+  };
+}
 
 /** 在已配置的合作后缀里做最长匹配：xxx.fj.kg → fj.kg（不会把 bz 误判成 awa.bz）。 */
 export function partnerRootFor(roots: string[], fqdn: string): string {

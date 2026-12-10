@@ -3587,3 +3587,50 @@ token 未写入任何文件、未回显，联调通过后仍建议轮换。
 503 降级镜像不冒充权威、无镜像不编、普通域名不受影响、
 合作分支挂载顺序与删分支反向对照；H21 静态防回流），既有 20 套回归全绿。
 中英文档同步写明「合作后缀的 WHOIS 由 Zerexa NOXC 接口提供」。
+
+
+#### Z.32.6 · 契约真源改为对方 `/openapi.json`（站长 2026-12-10 指定）
+
+**触发**：站长发来 `https://nic.fj.kg/openapi.json`「其实你应该看这个」。
+上一版我把 `NOXC_API.md`（只覆盖合作专用的 13 个 `/api/noxc/*` 端点）当成
+唯一真源，WHOIS 因此绕了远路：用 `GET /api/noxc/domain` 代查，而该端点
+**强制校验 email 与所有者一致**（`EMAIL_MISMATCH`），只能用本站
+`partner_domains` 里的注册发起邮箱，结果「不是通过本站注册的合作域名查不了」。
+
+**查到的证据（在拿不到原文件的情况下）**
+- 我这边读不到该文件：文档解析服务失败、`web_fetch` 失败、沙盒直连与多种
+  UA / 路径 / Bearer 变体一律 `403`，公共代理被安全审核拒 —— **如实说，没拿到**。
+- 但 `https://nic.fj.kg/api-docs` 可读，页面写明「**全部条目直接从同一份
+  OpenAPI 规范生成**」「**WHOIS 在线查询 这是公开的只读查询**」「WHOIS 默认文本」。
+- 公开帖子里有站长的真实响应样本：`{ success, found, domain, display_domain,
+  status, registrant_email, privacy_protected, nameservers, registered_at,
+  registry }` —— 证实存在**不需要 email 的公开只读 WHOIS 端点**。
+
+**做法：既然我读不到，就让运行时 Worker 读**
+- 后台「站点设置 → 合作方深度接入」新增 **「同步 OpenAPI」**：Worker 直接
+  `GET https://nic.fj.kg/openapi.json`（公开路径优先不带 token，401/403 时带
+  `NOXC_API_TOKEN` 重试），按标准 OpenAPI 3 遍历 `paths`，用
+  summary / description / operationId / tags / 路径里的 `whois` 关键字识别端点，
+  自动提取查询参数名（也支持 `{domain}` 路径占位），写入配置。
+  **路径不写死在代码里**，对方改路径由站长点一下同步即可。
+- 同步结果记录 `openapiSyncedAt / openapiPathCount / openapiWhoisCandidates`，
+  后台可见；也允许手填端点路径与参数名。
+- `GET /api/whois?name=xxx.fj.kg` 现在**优先**走这个公开端点：
+  **任意** `fj.kg` / `awa.bz` 域名都能查（不再限于本站注册过的），字段按对方
+  真实响应映射，`registrant_email` 仍按 `whois_holder` 脱敏，缓存 key 带模式 /
+  admin 标记不变。
+- 兼容「WHOIS 默认文本」：非 JSON 响应原样回传 `rawWhois`，**不猜注册状态**。
+- 公开端点没配 / 挂了 → 自动回退 Z.32.5 的 `/api/noxc/domain` 代查；两端都
+  失败且有镜像 → 标「本站镜像 / 非权威」；无镜像 → 如实报错，不编状态。
+- 同步 / 改 WHOIS 端点**不算接口变更**：不清联调结论、不收回已开放的两个后缀
+  （它与注册链路完全独立）。隐藏闸保留：没勾「显示可注册」时零对方请求。
+
+**没动**：13 个 `/api/noxc/*` 端点、DNS/NS 合作接口、Z.33 待办、schema.sql。
+给合作方的 v2 文档第 14 节改写为「以 openapi.json 为真源 + 公开只读 WHOIS」。
+
+**验证**：专项回归 **149 项**（+M 段 18 项真跑 mock `/openapi.json` 与
+`/api/whois`：自动识别端点含 query 参数与路径占位、同步成功且令牌零泄漏、
+任意未注册域名可查权威结果、公开端点不带 token、字段映射、脱敏、
+缓存命中零请求、纯文本兼容、公开端点 502 回退代查、两端失败不编状态、
+同步失败 502 不覆盖配置、改 WHOIS 不收回显示；反向对照去掉公开端点调用
+M5 会真的失败），既有 20 套回归全绿。

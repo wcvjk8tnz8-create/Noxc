@@ -19,6 +19,8 @@
  *      合作专用接口补齐 DNS 记录增改删 + NS 委派，作用域锁在专用账号名下
  *   L. 加入 Zerexa 域名 WHOIS：走 /api/noxc/domain 查权威详情，
  *      隐藏闸 / 邮箱脱敏 / 缓存隔离 / 上游失败降级镜像 / 无镜像不编
+ *   M. 站长指定「其实你应该看 /openapi.json」：Worker 运行时同步规范，
+ *      自动提取公开只读 WHOIS 端点；任意合作域名可查、代查降级为回退
  *   D. /check 带当前用户邮箱做额度预检（真实契约没有查名接口）
  *   E. 注册请求体逐字段、影子账号 / 额度 / alreadyRegistered 透传、
  *      错误码透传、对方失败零落库零扣分
@@ -41,7 +43,7 @@ import whoisRoutes from '../src/routes/whois.js';
 import {
   loadPartnerConfig, partnerVisibleRoots, partnerStatus, ensurePartnerTables,
   partnerDomainInfo, PARTNER_ENDPOINTS, ZEREXA_NAMESERVERS, partnerManage,
-  partnerRootFor,
+  partnerRootFor, parseOpenApiWhois,
 } from '../src/lib/partnerApi.js';
 import { invalidateSettings } from '../src/lib/settingsCache.js';
 
@@ -62,7 +64,9 @@ const mock = {
   notConfigured: false,
   deleteOk: true,
   deleteGone: false,
-  whoisFail: '' as '' | '503' | '404',
+  whoisFail: '' as '' | '503' | '404' | 'public-down',
+  whoisText: false,
+  openapiFail: '',
   calls: [] as { method: string; path: string; search: string; auth: string; body: any }[],
 };
 const realFetch = globalThis.fetch;
@@ -76,6 +80,51 @@ const realFetch = globalThis.fetch;
       { status: 404, headers: { 'Content-Type': 'application/json' } });
   }
   mock.calls.push({ method, path: u.pathname, search: u.search, auth, body });
+
+  /* 公开只读路径：不需要 NOXC_API_TOKEN（对方 /api-docs 明确说明） */
+  if (u.pathname === '/openapi.json' && method === 'GET') {
+    if (mock.openapiFail === '403') {
+      return new Response(JSON.stringify({ success: false, code: 'NOXC_UNAUTHORIZED', error: 'token 缺失或错误' }),
+        { status: 403, headers: { 'Content-Type': 'application/json' } });
+    }
+    return new Response(JSON.stringify({
+      openapi: '3.1.0',
+      info: { title: 'Zerexa Domains API', version: '1.0.0' },
+      paths: {
+        '/api/whois': {
+          get: {
+            operationId: 'publicWhoisLookup', summary: 'WHOIS 在线查询',
+            description: '公开只读查询，默认文本', tags: ['WHOIS'],
+            parameters: [{ name: 'domain', in: 'query', required: true, schema: { type: 'string' } }],
+            responses: { '200': { description: 'OK' } },
+          },
+        },
+        '/api/noxc/quota': { get: { summary: '额度预检', parameters: [{ name: 'email', in: 'query' }] } },
+        '/api/noxc/register': { post: { summary: '注册域名' } },
+        '/api/noxc/domain': { get: { summary: '单个域名详情' } },
+        '/api/noxc/dns/records': { get: { summary: '读取 DNS 记录' } },
+      },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }
+  if (u.pathname === '/api/whois' && method === 'GET') {
+    if (mock.whoisFail === 'public-down') {
+      return new Response(JSON.stringify({ success: false, code: 'WHOIS_UNAVAILABLE', error: 'WHOIS service down' }),
+        { status: 502, headers: { 'Content-Type': 'application/json' } });
+    }
+    const d = u.searchParams.get('domain') || '';
+    if (mock.whoisText) {
+      return new Response('Domain Name: ' + d + '\nRegistrar: Zerexa Domains\nStatus: active\n',
+        { status: 200, headers: { 'Content-Type': 'text/plain' } });
+    }
+    return new Response(JSON.stringify({
+      success: true, found: true, domain: d, display_domain: d, status: 'active',
+      registrant_email: 'whois+abc123@privacy.example',
+      privacy_protected: true,
+      nameservers: ZEREXA_NAMESERVERS,
+      registered_at: '2026-07-20T13:01:43.416Z',
+      registry: 'Zerexa Domains',
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }
 
   if (auth !== `Bearer ${FAKE_TOKEN}`) {
     return new Response(JSON.stringify({ success: false, code: 'NOXC_UNAUTHORIZED', error: 'token 缺失或错误' }),
@@ -747,7 +796,7 @@ async function run() {
   r = await j(await get('/api/whois?name=stranger.fj.kg'));
   check(r.success === true && r.registered === null && r.partnerCode === 'NOT_LOCAL_MIRROR'
     && r.externalLinks.some((x: any) => /Zerexa/.test(x.name)),
-    'L14 · 非本站注册的合作域名不猜测，给出去对方控制台的入口');
+    'L14 · 回退状态下（未同步 OpenAPI）非本站注册的合作域名不猜测，给出去对方控制台的入口');
 
   /* 普通域名仍走原本的本地查询，不误入合作分支 */
   r = await j(await get('/api/whois?name=hello'));
@@ -766,6 +815,110 @@ async function run() {
   check(!/if \(proot\) return partnerWhois/.test(brokenWho)
     && /if \(proot\) return partnerWhois/.test(who),
     'L19 · 反向对照：删掉合作分支，L4 会真的失败（落到 externalWhois）');
+
+  /* ── M. 以 /openapi.json 为真源（站长 2026-12-10 指定） ───────────── */
+  const spec = {
+    openapi: '3.1.0',
+    paths: {
+      '/api/whois': { get: { summary: 'WHOIS 在线查询',
+        parameters: [{ name: 'domain', in: 'query' }] } },
+      '/api/noxc/quota': { get: { summary: '额度预检' } },
+      '/whois/{domain}': { get: { summary: 'WHOIS 文本查询' } },
+    },
+  };
+  const hits = parseOpenApiWhois(spec);
+  check(hits.length === 2 && hits[0].path === '/api/whois' && hits[0].param === 'domain'
+    && hits[1].path === '/whois/{domain}' && hits[1].param === 'domain',
+    'M1 · 从标准 OpenAPI 文档自动识别 whois 端点（含 query 参数与路径占位）');
+
+  asUser(1);
+  const beforeSync = await loadPartnerConfig(env);
+  check(!beforeSync.whoisLookup && beforeSync.openapiSyncedAt === 0,
+    'M2 · 同步前公开 WHOIS 端点为空（上一版的代查回退状态）');
+  r = await j(await post('/api/admin/partner/openapi', {}));
+  check(r.success === true && r.specVersion === '3.1.0' && r.pathCount === 5
+    && !JSON.stringify(r).includes(FAKE_TOKEN),
+    'M3 · Worker 拉取 /openapi.json 成功，响应不含令牌');
+  const cfgSync = await loadPartnerConfig(env);
+  check(cfgSync.whoisLookup === '/api/whois' && cfgSync.whoisParam === 'domain'
+    && cfgSync.openapiSyncedAt > 0 && cfgSync.openapiPathCount === 5
+    && cfgSync.openapiWhoisCandidates.length === 1,
+    'M4 · 自动写入公开 WHOIS 端点与参数名，记录同步时间与端点数');
+
+  /* 关键：任意合作域名都能查，不再受「必须通过本站注册」限制 */
+  asUser(null);
+  raw.prepare("DELETE FROM whois_cache WHERE domain LIKE 'partner:%'").run();
+  const callsBeforePub = mock.calls.length;
+  r = await j(await get('/api/whois?name=anyone.fj.kg'));
+  check(r.success === true && r.registered === true && r.authoritative === true
+    && r.source === 'zerexa-openapi-whois' && !r.mirrorOnly,
+    'M5 · 未在本站注册过的任意 fj.kg 域名也能查到权威结果（旧版会 NOT_LOCAL_MIRROR）');
+  const pubCall = mock.calls.slice(callsBeforePub).find((x) => x.path === '/api/whois');
+  check(!!pubCall && new URLSearchParams(pubCall.search).get('domain') === 'anyone.fj.kg'
+    && pubCall.auth !== `Bearer ${FAKE_TOKEN}`,
+    'M6 · 公开端点不带 NOXC_API_TOKEN 调用，参数名取自 OpenAPI');
+  check(r.nameservers.join(',') === ZEREXA_NAMESERVERS.join(',')
+    && r.whoisPrivacy === true && /2026-07-20/.test(String(r.createdAt))
+    && r.registry === 'Zerexa Domains',
+    'M7 · 字段映射：NS / 隐私 / 注册时间 / 注册局（按对方真实响应）');
+  check(r.holder && /\*\*\*/.test(String(r.holder))
+    && !String(r.holder).includes('whois+abc123@privacy.example'),
+    'M8 · 公开端点返回的 registrant_email 同样脱敏，零明文泄漏');
+  const callsAfterPub = mock.calls.length;
+  r = await j(await get('/api/whois?name=anyone.fj.kg'));
+  check(r.cached === true && mock.calls.length === callsAfterPub,
+    'M9 · 公开 WHOIS 结果同样走 6 小时缓存，第二次零请求');
+
+  /* 对方文档「WHOIS 默认文本」：原样回传，不猜状态 */
+  raw.prepare("DELETE FROM whois_cache WHERE domain LIKE 'partner:%'").run();
+  mock.whoisText = true;
+  r = await j(await get('/api/whois?name=textcase.fj.kg'));
+  check(r.success === true && r.registered === null && /Domain Name: textcase\.fj\.kg/.test(String(r.rawWhois)),
+    'M10 · 纯文本 WHOIS 原样展示，不猜注册状态');
+  mock.whoisText = false;
+
+  /* 公开端点挂了 → 回退 /api/noxc/domain 代查（仅本站注册过的域名有镜像） */
+  raw.prepare("DELETE FROM whois_cache WHERE domain LIKE 'partner:%'").run();
+  mock.whoisFail = 'public-down';
+  r = await j(await get('/api/whois?name=whois-case.fj.kg'));
+  check(r.success === true && r.registered === true && r.authoritative === true
+    && r.source === 'zerexa-noxc',
+    'M11 · 公开端点 502 → 自动回退代查，本站注册过的域名仍可查');
+  r = await j(await get('/api/whois?name=anyone2.fj.kg'));
+  check(r.success === true && r.registered === null && /公开 WHOIS 暂不可用/.test(String(r.error)),
+    'M12 · 两端都不可用且无镜像时如实报错，不编造注册状态');
+  mock.whoisFail = '';
+
+  /* 同步失败：502，不破坏既有配置 */
+  asUser(1);
+  mock.openapiFail = '403';
+  const cfgBeforeFail = await loadPartnerConfig(env);
+  r = await j(await post('/api/admin/partner/openapi', {}));
+  check(r.success === false && r.openapiSyncFailed === true
+    && (await loadPartnerConfig(env)).whoisLookup === cfgBeforeFail.whoisLookup,
+    'M13 · /openapi.json 读不到时明确 502，不覆盖已保存的端点');
+  mock.openapiFail = '';
+
+  /* 改 WHOIS 端点不该清联调结论 / 收回显示（与注册链路独立） */
+  r = await j(await post('/api/admin/partner/config', {
+    whoisLookup: '/api/whois', whoisParam: 'domain',
+  }));
+  check(r.success === true && r.config.displayRoots === true && r.config.lastTestOk === true,
+    'M14 · 改公开 WHOIS 端点不算接口变更，不收回显示、不清联调结论');
+
+  /* 静态防回流 */
+  const whoSrc = read('src/routes/whois.ts');
+  const adminSrc = read('src/app/legacy/admin.ts');
+  check(whoSrc.indexOf('partnerPublicWhois(c.env, raw, cfg)') < whoSrc.indexOf('partnerWhoisLookup(c.env'),
+    'M15 · 公开端点优先于代查，删掉优先顺序 M5 会真的失败');
+  check(/fetchPartnerOpenApi/.test(read('src/routes/partner.ts'))
+    && /pOpenapi/.test(adminSrc) && /pWhoisLookup/.test(adminSrc),
+    'M16 · 后台「同步 OpenAPI」按钮与端点输入框都在');
+  check(/openapi\.json/.test(read('src/lib/partnerApi.ts')) && /Z\.32\.6/.test(read('README.md')),
+    'M17 · 真源指向 /openapi.json，README Z.32.6 复盘');
+  const brokenM = whoSrc.replace('? await partnerPublicWhois(c.env, raw, cfg)', '? { skipped: true }');
+  check(/skipped: true \}/.test(brokenM) && /partnerPublicWhois\(c\.env/.test(whoSrc),
+    'M18 · 反向对照：去掉公开端点调用，M5 会回退成 NOT_LOCAL_MIRROR');
 
   /* ── H. 静态防回流 + 零硬编码令牌 + 反向对照 ───────────────────── */
   const idx = read('src/index.ts');
@@ -825,9 +978,10 @@ async function run() {
     'H20 · Z.33「注册页 NS 选择器暂不做」口径仍保留，未被本次 API 补齐偷跑');
   check(/partnerWhoisLookup/.test(read('src/routes/whois.ts'))
     && /noxc\/domain/.test(lib)
-    && /Z\.32\.5/.test(readme)
-    && /Zerexa/.test(zh) && /Zerexa/.test(en),
-    'H21 · 合作域名 WHOIS 已接入、README Z.32.5 与中英文档同步');
+    && /partnerPublicWhois/.test(read('src/routes/whois.ts'))
+    && /Z\.32\.5/.test(readme) && /Z\.32\.6/.test(readme)
+    && /openapi\.json/.test(zh) && /openapi\.json/.test(en),
+    'H21 · 合作域名 WHOIS 已接入、OpenAPI 真源与中英/README 同步');
 
   /* ★ 零硬编码令牌：所有源文件里不允许出现 Bearer 后跟长字面量、
      token: '长串' 赋值，或 NOXC_API_TOKEN=实际值。真实令牌只来自 settings。 */

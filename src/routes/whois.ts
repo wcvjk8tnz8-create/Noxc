@@ -10,7 +10,7 @@ import { lookupExternal, isValidDomain, isDnsheDomain, getCached, getCachedAny, 
 import { detectHosting, customPanel } from '../lib/hosting.js';
 import {
   loadPartnerConfig, partnerStatus, partnerRootFor, partnerWhoisLookup,
-  partnerErrorMessage,
+  partnerPublicWhois, partnerErrorMessage,
 } from '../lib/partnerApi.js';
 
 const app = new Hono();
@@ -147,7 +147,7 @@ async function partnerWhois(c: any, raw: string, proot: string, cfg: any) {
     partnerManaged: true,
     partnerName: cfg.partnerName,
     partnerRoot: proot,
-    source: 'zerexa-noxc',
+    source: 'zerexa-openapi-whois',
     query: raw,
     domain: raw,
     fqdn: raw,
@@ -171,16 +171,22 @@ async function partnerWhois(c: any, raw: string, proot: string, cfg: any) {
 
   const mode = await holderMode(c.env);
   const label = raw.endsWith('.' + proot) ? raw.slice(0, -(proot.length + 1)) : '';
-  /* 缓存 key 带脱敏模式 + 是否本人/管理员，避免越权邮箱串缓存 */
+  /* 缓存 key 带脱敏模式 + admin 标记，避免越权邮箱串缓存 */
   const cacheKey = `partner:${raw}:${mode}${isAdmin ? ':admin' : ''}`;
   const hit = await getCached(c.env.DB, cacheKey);
   if (hit) return ok(c, { ...base, ...hit, cached: true, cachedAt: hit.cachedAt });
 
-  const lk: any = await partnerWhoisLookup(c.env, raw, cfg);
+  /* ① 以对方 /openapi.json 为真源：公开只读 WHOIS 端点，不需要 email，
+        所以任意 fj.kg / awa.bz 域名都能查（不再限于本站注册过的）。 */
+  const pub: any = cfg.whoisLookup
+    ? await partnerPublicWhois(c.env, raw, cfg) : { skipped: true };
+  /* ② 公开端点没配 / 挂了 → 才回退 /api/noxc/domain 代查（依赖镜像里的 owner_email） */
+  const lk: any = (pub.skipped || !pub.ok)
+    ? await partnerWhoisLookup(c.env, raw, cfg) : null;
+
   const maskHolder = (email: any) => {
     const e = String(email || '').trim();
     if (!e) return null;
-    /* 本人判定：镜像记录归属当前登录用户 */
     const mine = !!(u && lk?.mirror && Number(lk.mirror.user_id) === Number(u.id));
     if (isAdmin || mine) return e;
     if (mode === 'none') return null;
@@ -189,13 +195,44 @@ async function partnerWhois(c: any, raw: string, proot: string, cfg: any) {
   };
 
   let data: any;
-  if (lk.ok && lk.domain) {
+  if (!pub.skipped && pub.ok) {
+    if (pub.rawWhois) {
+      /* 对方文档写明「WHOIS 默认文本」：原样展示，不猜注册状态 */
+      data = {
+        registered: null,
+        authoritative: true,
+        mirrorOnly: false,
+        rawWhois: String(pub.rawWhois),
+        source: 'zerexa-openapi-whois',
+      };
+      await setCached(c.env.DB, cacheKey, data);
+    } else {
+      data = {
+        registered: pub.registered,
+        available: pub.registered === false,
+        authoritative: true,
+        mirrorOnly: false,
+        source: 'zerexa-openapi-whois',
+        label,
+        domainRoot: proot,
+        nameservers: pub.nameservers || [],
+        status: pub.status || [],
+        createdAt: pub.createdAt || null,
+        whoisPrivacy: pub.whoisPrivacy ?? null,
+        holder: maskHolder(pub.holder),
+        registry: pub.registry || '',
+        consoleUrl: String(cfg.consoleUrl || ''),
+      };
+      await setCached(c.env.DB, cacheKey, data);
+    }
+  } else if (lk?.ok && lk.domain) {
     const d = lk.domain;
     const ts = Number(d.created_at || d.noxc_created_at || 0);
     data = {
       registered: true,
       authoritative: true,
       mirrorOnly: false,
+      source: 'zerexa-noxc',
       label: String(d.subdomain || label),
       domainRoot: String(d.domain || proot),
       nameservers: Array.isArray(d.nameservers) ? d.nameservers.map(String) : [],
@@ -208,8 +245,8 @@ async function partnerWhois(c: any, raw: string, proot: string, cfg: any) {
       consoleUrl: String(cfg.consoleUrl || ''),
     };
     await setCached(c.env.DB, cacheKey, data);
-  } else if (lk.mirror) {
-    /* 对方暂不可用 / 镜像不一致：只展示本站镜像，明确标注不是权威数据 */
+  } else if (lk?.mirror) {
+    /* 公开端点不可用、代查也失败但本地有镜像 → 明确标非权威，不冒充成功 */
     const ts = Number(lk.mirror.local_created_at || lk.mirror.mirror_at || 0);
     const stale = await getCachedAny(c.env.DB, cacheKey);
     data = {
@@ -218,6 +255,7 @@ async function partnerWhois(c: any, raw: string, proot: string, cfg: any) {
       mirrorOnly: true,
       partnerUnavailable: true,
       partnerCode: String(lk.code || ''),
+      source: 'zerexa-noxc',
       label,
       domainRoot: proot,
       nameservers: stale?.nameservers || [],
@@ -232,11 +270,14 @@ async function partnerWhois(c: any, raw: string, proot: string, cfg: any) {
     /* 降级结果不写新鲜缓存，免得对方恢复后还一直显示旧镜像 */
   } else {
     const stale = await getCachedAny(c.env.DB, cacheKey);
+    const why = pub.skipped
+      ? String(lk?.message || '暂无法查询该合作域名的注册信息')
+      : `公开 WHOIS 暂不可用（${pub.message || pub.code || '未知原因'}）${lk?.message ? '；' + lk.message : ''}`;
     data = {
       registered: null,
       authoritative: false,
-      partnerCode: String(lk.code || ''),
-      error: String(lk.message || '暂无法查询该合作域名的注册信息'),
+      partnerCode: String(lk?.code || pub.code || ''),
+      error: why,
       stale: stale || null,
     };
   }

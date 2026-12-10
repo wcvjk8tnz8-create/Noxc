@@ -19,7 +19,9 @@ function settingsFeedback(msg: string, type: 'ok' | 'err' = 'ok') {
 /* ── 合作方深度接入（nic.fj.kg / zerexa）· 独立卡片，不塞进大设置 payload ──
    两道闸：本站配置齐 + **联调测试真的通过** → 才能显示可注册；
    联调通过的前提是对方已在 Zerexa Worker 配好 NOXC_API_TOKEN。
-   站长 2026-12-10 确认「zerexa 配置了」，故恢复这道硬闸门。 */
+   站长 2026-12-10 确认「zerexa 配置了」，故恢复这道硬闸门。
+   契约真源改为对方站点的 openapi.json 规范：后台「同步 OpenAPI」由 Worker 拉取并
+   自动提取公开只读 WHOIS 端点（不需要 email / EMAIL_MISMATCH）。 */
 async function mountPartnerCard(): Promise<void> {
   const box = document.getElementById('partnerCard');
   if (!box) return;
@@ -44,6 +46,12 @@ async function mountPartnerCard(): Promise<void> {
     (document.getElementById('pEpQuota') as HTMLInputElement).value = c.endpoints?.quota || '';
     (document.getElementById('pEpRegister') as HTMLInputElement).value = c.endpoints?.register || '';
     (document.getElementById('pEpDelete') as HTMLInputElement).value = c.endpoints?.deleteDomain || '';
+    (document.getElementById('pWhoisLookup') as HTMLInputElement).value = c.whoisLookup || '';
+    (document.getElementById('pWhoisParam') as HTMLInputElement).value = c.whoisParam || 'domain';
+    const wh = document.getElementById('pWhoisApiHint');
+    if (wh) wh.textContent = c.openapiSyncedAt
+      ? `已同步 OpenAPI（${new Date(c.openapiSyncedAt).toLocaleString()}）· ${c.openapiPathCount || 0} 个端点 · WHOIS：${c.whoisLookup || '未识别'}`
+      : '尚未同步 OpenAPI：公开 WHOIS 端点为空时，查询会回退到 /api/noxc/domain 代查（仅限本站注册过的域名）';
     (document.getElementById('pNs') as HTMLInputElement).value = (c.nameservers || []).join(', ');
     (document.getElementById('pWhois') as HTMLInputElement).checked = c.whoisPrivacy !== false;
     (document.getElementById('pEnabled') as HTMLInputElement).checked = !!c.enabled;
@@ -95,12 +103,24 @@ async function mountPartnerCard(): Promise<void> {
         endpoints: {
           quota: val('pEpQuota'), register: val('pEpRegister'), deleteDomain: val('pEpDelete'),
         },
+        whoisLookup: val('pWhoisLookup'), whoisParam: val('pWhoisParam'),
         displayRoots: chk('pDisplay'),
       });
       settingsFeedback('已保存。接口字段变更会清空联调结论，请重新点「联调测试」。');
       paint({ config: r.config, serviceAccount: null });
       await refresh();
     } catch (e: any) { settingsFeedback(e?.message || '保存失败', 'err'); }
+  };
+
+  const openapiBtn = document.getElementById('pOpenapi');
+  if (openapiBtn) openapiBtn.onclick = async () => {
+    setHint('正在从对方 /openapi.json 同步规范…（Worker 直接读取，不需要我这边能访问）');
+    try {
+      const r = await api.post('/api/admin/partner/openapi', {});
+      settingsFeedback(r.message || 'OpenAPI 同步完成');
+      paint({ config: r.config, serviceAccount: null });
+    } catch (e: any) { settingsFeedback(e?.message || '同步失败', 'err'); }
+    await refresh();
   };
 
   const testBtn = document.getElementById('pTest');
@@ -1309,9 +1329,11 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
             <div class="field" id="partnerCard">
               <label>合作方深度接入 · nic.fj.kg / zerexa（fj.kg · awa.bz）</label>
               <div class="hint" style="margin-bottom:10px">
-                <b>已按 NOXC_API.md 真实契约对齐</b>：<span class="mono">Authorization: Bearer &lt;NOXC_API_TOKEN&gt;</span>
-                调用 <span class="mono">/api/noxc/*</span> 13 个端点（额度预检 / 注册 / 改 NS / WHOIS /
-                DNS 记录 / 转移 / 删除 / 托管区）。令牌只存服务端、只回掩码，<b>绝不下发浏览器</b>。
+                <b>契约真源 = 对方 <span class="mono">/openapi.json</span></b>：点「同步 OpenAPI」由 Worker
+                直接读取规范、自动识别公开只读 WHOIS 端点（可查<b>任意</b> fj.kg / awa.bz 域名，
+                不需要所有者邮箱）。注册链路仍按 <span class="mono">Bearer &lt;NOXC_API_TOKEN&gt;</span>
+                调 <span class="mono">/api/noxc/*</span> 13 个端点。令牌只存服务端、只回掩码，
+                <b>绝不下发浏览器</b>。
                 <br><b>默认完全隐藏</b>：凭据没填、联调没通过时 <span class="mono">fj.kg</span> /
                 <span class="mono">awa.bz</span> 不出现在注册页、首页、/check 与开放 API /roots。
                 <b>顺序</b>：① 粘令牌 → ② 点「联调测试」（只读额度预检，不建号不注册）→ ③ 点「显示可注册」。
@@ -1335,6 +1357,12 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
                 <div><span class="dim">注册域名</span><input id="pEpRegister" type="text" autocomplete="off" placeholder="/api/noxc/register"></div>
                 <div><span class="dim">删除域名</span><input id="pEpDelete" type="text" autocomplete="off" placeholder="/api/noxc/delete"></div>
               </div>
+              <div class="hint" style="margin:8px 0 4px"><b>公开 WHOIS 端点</b> · 由「同步 OpenAPI」自动填入，也可手填；留空则回退代查</div>
+              <div class="grid2" style="margin-bottom:8px">
+                <div><span class="dim">端点路径（支持 {domain} 占位）</span><input id="pWhoisLookup" type="text" autocomplete="off" placeholder="/api/whois"></div>
+                <div><span class="dim">查询参数名</span><input id="pWhoisParam" type="text" autocomplete="off" placeholder="domain"></div>
+              </div>
+              <div class="hint" id="pWhoisApiHint" style="margin:0 0 8px"></div>
               <div class="grid2" style="margin-bottom:8px">
                 <div><span class="dim">NS 主机名（2–10 台，逗号分隔）</span><input id="pNs" type="text" autocomplete="off" placeholder="ns1.dns.zerexa.net, ns2.dns.zerexa.net"></div>
                 <div><label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;margin-top:20px"><input id="pWhois" type="checkbox" checked> 开启 WHOIS 隐私</label></div>
@@ -1350,6 +1378,7 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
               <div class="hint" id="pStatus" style="margin:8px 0">读取中…</div>
               <div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:10px">
                 <button class="btn sm primary" id="pSave" type="button">保存接口配置</button>
+                <button class="btn sm" id="pOpenapi" type="button">同步 OpenAPI</button>
                 <button class="btn sm" id="pTest" type="button">联调测试</button>
                 <button class="btn sm" id="pVisible" type="button">应用显示开关</button>
                 <button class="btn sm" id="pSvc" type="button">创建 / 查看专用服务账号</button>

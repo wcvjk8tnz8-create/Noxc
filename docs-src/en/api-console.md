@@ -120,6 +120,15 @@ console are shown.
 - While "show as registrable" is off, this query sends **zero** requests to the
   partner.
 
+**Contract source of truth**: admin → Partner integration → "Sync OpenAPI"
+fetches the partner's `/openapi.json` from the Worker, detects the public
+read-only WHOIS operation and fills in its path and query parameter name —
+nothing is hard-coded. Once synced, **any** `fj.kg` / `awa.bz` domain can be
+looked up; if the spec has not been synced or the public endpoint is down,
+the query falls back to `/api/noxc/domain` (only for domains registered
+through Noxc). The partner docs note WHOIS defaults to text; plain-text
+responses are shown verbatim without guessing registration status.
+
 ## Quota and applying for unlimited
 
 Domains registered through your API key **belong to your account**: they are
