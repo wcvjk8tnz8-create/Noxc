@@ -3962,6 +3962,49 @@ body .site-foot, body:has(.main) .site-foot {
   opacity: 1;
   visibility: visible;
   transform: none;}
+
+/* 合作方后缀分组：展开后每组每行 5 个域名，单独一行「其他域名」 */
+.root-picker-menu {
+  min-width: min(560px, calc(100vw - 24px)) !important;
+  width: min(560px, calc(100vw - 24px));
+}
+.root-group-label {
+  padding: 8px 8px 5px;
+  font-size: 11px;
+  letter-spacing: .04em;
+  color: hsl(var(--muted-foreground));
+  border-top: 1px dashed hsl(var(--border));
+  margin-top: 6px;
+}
+.root-group-label:first-child { border-top: none; margin-top: 0; }
+.root-opt-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  padding: 2px 2px 8px;
+}
+.root-opt-grid .root-opt {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 9px 4px !important;
+  text-align: center;
+  font-size: 11.5px !important;
+  min-width: 0;
+}
+.root-opt-grid .root-opt-name {
+  white-space: normal;
+  word-break: break-all;
+  line-height: 1.25;
+}
+.root-opt-grid .root-opt-free { font-size: 10px; opacity: .82; }
+@media (max-width: 640px) {
+  .root-opt-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 380px) {
+  .root-opt-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .root-opt {
   display: flex;
   align-items: center;

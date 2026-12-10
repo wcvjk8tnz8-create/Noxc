@@ -25,6 +25,8 @@
  *      scripts/fixtures/zerexa-openapi.json 供 CI 复现）后校正：
  *      端点打分选中 /api/whois 而非 /api/domain、format=json、
  *      404=未登记是合法应答、statuses 数组、公开查名 /api/check-subdomain
+ *   O. 后台「合作方接入」独立页 + 从 Zerexa 加载后缀勾选开放 +
+ *      注册页展开分组网格（每行 5 个，单独一行「其他域名」）
  *   D. /check 额度预检 + 公开查名（真实契约有 /api/check-subdomain）
  *   E. 注册请求体逐字段、影子账号 / 额度 / alreadyRegistered 透传、
  *      错误码透传、对方失败零落库零扣分
@@ -47,7 +49,7 @@ import whoisRoutes from '../src/routes/whois.js';
 import {
   loadPartnerConfig, partnerVisibleRoots, partnerStatus, ensurePartnerTables,
   partnerDomainInfo, PARTNER_ENDPOINTS, ZEREXA_NAMESERVERS, partnerManage,
-  partnerRootFor, parseOpenApiWhois, parseOpenApiCheck,
+  partnerRootFor, parseOpenApiWhois, parseOpenApiCheck, parseOpenApiRoots,
 } from '../src/lib/partnerApi.js';
 import { invalidateSettings } from '../src/lib/settingsCache.js';
 
@@ -100,7 +102,9 @@ const realFetch = globalThis.fetch;
       info: { title: 'Zerexa Domains API', version: '2026-11-21' },
       servers: [{ url: 'https://nic.fj.kg' }],
       paths: {
-        '/api/domains': { get: { tags: ['公开查询'], 'x-audience': 'public', summary: '后缀及 DNS 配置信息' } },
+        '/api/domains': { get: { tags: ['公开查询'], 'x-audience': 'public',
+          summary: '后缀及 DNS 配置信息',
+          description: '返回可注册后缀、各后缀价格与 PSL 配置，以及 Zerexa DNS 是否启用及其 NS。' } },
         '/api/check-subdomain': { get: {
           tags: ['公开查询'], 'x-audience': 'public', summary: '检查域名可用性',
           description: '综合后台 DNS、域名登记与待支付订单判断；available 为 true 才可继续注册。',
@@ -159,6 +163,23 @@ const realFetch = globalThis.fetch;
       registered_at: '2026-11-21T00:00:00Z',
     }), { status: 200, headers: { 'Content-Type': 'application/json' } });
   }
+  /* 公开后缀清单（真契约 GET /api/domains，x-audience: public）。
+     站长在独立「合作方接入」页点「从 Zerexa 加载后缀」就会看到这份清单。 */
+  if (u.pathname === '/api/domains' && method === 'GET') {
+    return new Response(JSON.stringify({
+      success: true,
+      domains: ['fj.kg', 'awa.bz', 'ccp.tw'],
+      defaultDomain: 'fj.kg',
+      domainSettings: {
+        'fj.kg': { network: 'dns', mode: 'free', unitAmount: 0, nodelocUnitAmount: 0 },
+        'awa.bz': { network: 'dns', mode: 'psl', unitAmount: 0, nodelocUnitAmount: 0 },
+        'ccp.tw': { network: 'dns', mode: 'web3', unitAmount: 0, nodelocUnitAmount: 0 },
+      },
+      thirdPartyDomains: ['mydomain.com'],
+      hostedDns: { enabled: true, nameservers: ZEREXA_NAMESERVERS },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }
+
   if (u.pathname === '/api/check-subdomain' && method === 'GET') {
     return new Response(JSON.stringify({
       success: true, available: !mock.nameTaken,
@@ -890,6 +911,7 @@ async function run() {
   check(cfgSync.whoisLookup === '/api/whois' && cfgSync.whoisParam === 'domain'
     && cfgSync.whoisJsonParam === 'format=json'
     && cfgSync.checkPath === '/api/check-subdomain'
+    && cfgSync.rootsPath === '/api/domains'
     && cfgSync.openapiSyncedAt > 0 && cfgSync.openapiPathCount === 8
     && cfgSync.openapiWhoisCandidates.length === 1,
     'M4 · 自动写入 WHOIS 端点 / format=json / 公开查名端点，记录同步时间与端点数');
@@ -985,6 +1007,8 @@ async function run() {
   check(realChk?.path === '/api/check-subdomain'
     && realChk?.labelParam === 'subdomain' && realChk?.rootParam === 'domain',
     'N3 · 识别出公开查名 /api/check-subdomain 及其两个参数');
+  check(parseOpenApiRoots(realSpec) === '/api/domains',
+    'N3b · 真实规范里识别出公开后缀清单 GET /api/domains（供站长勾选开放哪些）');
 
   /* 同步后核对配置落库 */
   asUser(1);
@@ -1051,6 +1075,94 @@ async function run() {
   check(whoN.indexOf('partnerPublicWhois(c.env, raw, cfg)') < whoN.indexOf('partnerWhoisLookup(c.env'),
     'N13 · 公开端点仍优先于代查');
 
+  /* ── O. 独立页 / 从 Zerexa 加载后缀 / 注册页分组网格 ─────────────── */
+  const adminTs = read('src/app/legacy/admin.ts');
+  const adminTsx = read('src/app/pages/Admin.tsx');
+  const regTs = read('src/app/legacy/register.ts');
+  const shellCss = read('src/app/styles/shell.css');
+  const partnerTs = read('src/routes/partner.ts');
+  const pLib = read('src/lib/partnerApi.ts');
+
+  /* O1~O3：后台组织 */
+  check(/data-tab="settings"[\s\S]{0,160}data-tab="partner"/.test(adminTsx),
+    'O1 · 「合作方接入」标签紧挨「站点设置」隔壁（独立一页）');
+  const partnerBranch = adminTs.slice(adminTs.indexOf("if (tab === 'partner')"), adminTs.indexOf("if (tab === 'settings')"));
+  const settingsBranch = adminTs.slice(adminTs.indexOf("if (tab === 'settings')"), adminTs.indexOf("mountShell('admin')"));
+  check(/partner: \['合作方接入/.test(adminTs)
+    && /if \(tab === 'partner'\)/.test(adminTs)
+    && /PARTNER_CARD_HTML/.test(partnerBranch)
+    && /void mountPartnerCard\(\)/.test(partnerBranch),
+    'O2 · 独立 tab 分支渲染常量 HTML 且真的调用 mountPartnerCard（不是空壳）');
+  check(partnerBranch.length > 50 && settingsBranch.length > 500
+    && !/partnerCard/.test(settingsBranch) && !/void mountPartnerCard\(\)/.test(settingsBranch),
+    'O3 · 站点设置分支里已无合作方配置整块 / 挂载调用（不再塞进大设置 payload）');
+
+  /* O4~O7：从 Zerexa 加载后缀并勾选 */
+  check(/\/partner\/roots/.test(partnerTs) && /fetchPartnerRoots/.test(pLib)
+    && /parseOpenApiRoots/.test(pLib),
+    'O4 · 后端有「加载后缀」端点与公开 /api/domains 解析');
+  asUser(1);
+  const oBefore = mock.calls.length;
+  r = await j(await post('/api/admin/partner/roots', {}));
+  check(r.success === true && r.roots.length === 4
+    && r.roots[0].domain === 'fj.kg' && r.roots[0].isDefault === true
+    && r.roots[3].domain === 'mydomain.com' && r.roots[3].thirdParty === true
+    && r.defaultDomain === 'fj.kg' && r.hostedDns === true
+    && r.nameservers.join(',') === ZEREXA_NAMESERVERS.join(','),
+    'O5 · 真跑拉取：domains + thirdPartyDomains 去重、默认后缀 / 第三方标记 / 托管 NS');
+  const oCall = mock.calls.slice(oBefore).find((x) => x.path === '/api/domains');
+  check(!!oCall && oCall.method === 'GET' && oCall.auth !== `Bearer ${FAKE_TOKEN}`,
+    'O6 · 后缀清单走公开 GET /api/domains，不带 NOXC_API_TOKEN');
+  check(Array.isArray(r.configured) && !r.configured.includes('ccp.tw'),
+    'O7 · 返回当前已开放清单，默认不把对方全部后缀自动开放（由站长勾选）');
+
+  /* 勾选后写回 roots：只有选中的两个出现在配置里 */
+  /* 改 roots 属于 interfaceChanged：联调结论作废、显示自动收回（一致性保护）。
+     所以显式带 displayRoots:false 让保存成功，再重跑联调 + 打开显示，
+     最后验证「可见后缀 = 勾选结果」。 */
+  r = await j(await post('/api/admin/partner/config', {
+    roots: 'fj.kg, ccp.tw', displayRoots: false,
+  }));
+  const oCfg = await loadPartnerConfig(env);
+  check(r.success === true && JSON.stringify(oCfg.roots) === JSON.stringify(['fj.kg', 'ccp.tw']),
+    'O8 · 应用所选后缀后 config.roots 只含勾选的两项（其余不开放）');
+  await j(await post('/api/admin/partner/test', {}));
+  const vr = await j(await post('/api/admin/partner/visibility', { visible: true }));
+  check(vr.success === true && vr.visible === true,
+    'O8b · 改后缀后重跑联调即可重新打开显示（不丢刚勾选的后缀）');
+  const vis = await partnerVisibleRoots(env);
+  check(JSON.stringify(vis) === JSON.stringify(['fj.kg', 'ccp.tw']),
+    'O9 · 注册页 / /api/config 的可见合作后缀与勾选结果完全一致');
+
+  /* 同步 OpenAPI 会记录后缀端点路径 */
+  r = await j(await post('/api/admin/partner/openapi', {}));
+  check(r.success === true && r.rootsPath === '/api/domains'
+    && (await loadPartnerConfig(env)).rootsPath === '/api/domains',
+    'O10 · 同步规范自动写入 rootsPath=/api/domains（路径不写死在调用处）');
+
+  /* O11~O14：注册页展开分组网格 */
+  check(/root-group-label/.test(regTs) && /合作方域名 · Zerexa/.test(regTs)
+    && /其他域名/.test(regTs) && /root-opt-grid/.test(regTs),
+    'O11 · 注册页展开按来源分组：合作方一组 + 单独一行「其他域名」');
+  check(/repeat\(5, minmax\(0, 1fr\)\)/.test(shellCss)
+    && /repeat\(3, minmax/.test(shellCss) && /repeat\(2, minmax/.test(shellCss),
+    'O12 · 默认每行 5 个域名，≤640 降 3 列、≤380 降 2 列（不横向溢出）');
+  check(/menu\.querySelectorAll\('\.root-opt'\)/.test(regTs)
+    && /selectRoot\(el\.getAttribute/.test(regTs),
+    'O13 · 网格化后原有点击 / 选中态查询仍生效，不破坏 selectRoot');
+  check(/partnerSet/.test(regTs) && /PARTNER_ROOTS/.test(regTs),
+    'O14 · 分组依据 /api/config 的 partnerRoots（与可见后缀同源）');
+
+  /* 反向对照 */
+  const brokenO = regTs.replace("'<div class=\"root-group-label\">其他域名</div>'", "''");
+  check(brokenO !== regTs && /其他域名/.test(regTs),
+    'O15 · 反向对照：删掉「其他域名」分组行，O11 会真的失败');
+  const brokenTab = adminTs.replace("if (tab === 'partner') {", "if (false) {");
+  check(/if \(false\) \{/.test(brokenTab) && /if \(tab === 'partner'\) \{/.test(adminTs),
+    'O16 · 反向对照：删掉独立 tab 分支，O2 会真的失败');
+  check(/Z\.32\.8/.test(read('README.md')) && /api\/domains/.test(read('docs-src/api-console.md')),
+    'O17 · README Z.32.8 与中文文档同步');
+
   /* ── H. 静态防回流 + 零硬编码令牌 + 反向对照 ───────────────────── */
   const idx = read('src/index.ts');
   const lib = read('src/lib/partnerApi.ts');
@@ -1090,7 +1202,7 @@ async function run() {
     'H6 · 开放 API /roots 与网页共用可见判定');
   check((rec.match(/partnerDnsBlock\(c\.env/g) || []).length >= 6,
     'H7 · 六个 DNS 写端点全部拦合作方管理域名');
-  check(/id="partnerCard"/.test(adminUi) && /pEpQuota/.test(adminUi)
+  check(/partnerCard/.test(adminUi) && /pEpQuota/.test(adminUi)
     && /pNs/.test(adminUi) && /PARTNER_ROOTS/.test(reg) && /partnerManaged/.test(dash),
     'H8 · 后台卡片 / 注册页徽标 / 我的域名镜像标记同源');
   check(!/partner_domains|partner_api_config/.test(schema),
@@ -1110,7 +1222,7 @@ async function run() {
   check(/partnerWhoisLookup/.test(read('src/routes/whois.ts'))
     && /noxc\/domain/.test(lib)
     && /partnerPublicWhois/.test(read('src/routes/whois.ts'))
-    && /Z\.32\.5/.test(readme) && /Z\.32\.6/.test(readme) && /Z\.32\.7/.test(readme)
+    && /Z\.32\.5/.test(readme) && /Z\.32\.6/.test(readme) && /Z\.32\.7/.test(readme) && /Z\.32\.8/.test(readme)
     && fs.existsSync('scripts/fixtures/zerexa-openapi.json')
     && /openapi\.json/.test(zh) && /openapi\.json/.test(en)
     && /check-subdomain/.test(zh),

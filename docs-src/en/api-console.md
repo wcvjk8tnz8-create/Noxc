@@ -132,6 +132,15 @@ verbatim without guessing registration status. **HTTP 404 means the domain
 is not registered** (`found:false` in JSON, `No match` in text) — it is
 rendered as "available", not treated as an API failure.
 
+**Which suffixes are open**: the "Partner integration" tab next to Site
+Settings has a "Load suffixes from Zerexa" button that calls the partner's
+public `GET /api/domains`, returns the actual registrable suffixes, the
+default suffix, pricing mode and third-party suffixes. Check the ones you
+want and click "Apply selected suffixes" — unchecked suffixes never appear
+on the registration page. In the expanded root picker, partner suffixes are
+laid out five per row and Noxc's own suffixes sit in a separate
+"Other domains" row.
+
 **Name check**: sync also detects the public
 `GET /api/check-subdomain?subdomain=&domain=` operation
 (`x-audience: public`, no login required). Typing a name in the registration

@@ -3684,3 +3684,45 @@ D3/D4 口径同步更新），既有 20 套回归全绿。
 > 公开 fixture 落进 `scripts/fixtures/zerexa-openapi.json`（69 端点、
 > 零凭据、232KB），回归改读仓库内路径并加了 `existsSync` 断言。
 > 静态健康巡检复跑通过（仓库基线只限制 `.html` / `.js`，不限制 `.json`）。
+
+
+#### Z.32.8 · 合作方独立页 + 从 Zerexa 勾选开放后缀 + 注册页分组网格（2026-12-10）
+
+**触发**：站长「zerexa 那些东西放在站点设置的隔壁 单独一页，然后可以选择让用户
+注册哪几个域名（从 zerexa load）；另外 注册域名那里 展开 每行五个域名，
+另外那行是其他域名」。
+
+**① 后台独立页**
+原先整块 `partnerCard`（Base URL / 令牌 / 13 端点 / WHOIS / NS / 联调 / 显示开关 /
+专用服务账号）塞在「站点设置」标签里，settings payload 越来越杂。现在抽成模块级
+常量 `PARTNER_CARD_HTML`（用 JSON 字符串而非模板字面量，避免 HTML 里的 `{domain}`
+或反引号被 Vite 误解析），「站点设置」隔壁新增 **「合作方接入」** 标签，点进去才
+渲染 + 挂载。站点设置只留一行跳转提示。`HEADS.partner` 与 tab 切换逻辑同步。
+
+**② 从 Zerexa 加载后缀、由站长勾选开放哪些**
+真实 openapi.json 里 `GET /api/domains` 是 `x-audience: public`，返回
+`domains[] / defaultDomain / domainSettings / thirdPartyDomains / hostedDns`。
+- 同步 OpenAPI 时按 `parseOpenApiRoots()` 从规范里识别这个端点，写进 `rootsPath`
+  （路径不写死；未同步时默认 `/api/domains` 也能用）
+- 后台新增「**从 Zerexa 加载后缀**」→ `POST /api/admin/partner/roots` 只拉取、
+  **不自动开放**，返回后缀 + 默认标记 / 定价模式 / 是否第三方 / 托管 NS，
+  并按 `cfg.roots` 预勾选当前已开放的项
+- 勾选后点「**应用所选后缀**」→ 写回 `pRoots` 并复用原保存逻辑，
+  `config.roots` 与 `/api/config` 的 `partnerRoots` 完全一致。
+  **没勾的后缀不会出现在注册页、首页、/check、开放 API /roots**
+- 该请求是公开只读，**不带 NOXC_API_TOKEN**
+
+**③ 注册页展开布局**
+根域名选择器原来是竖排一列（每项占满 210px 宽）。现在按来源分两组：
+- 「**合作方域名 · Zerexa**」：从 `/api/config` 的 `partnerRoots` 判定，
+  `repeat(5, minmax(0,1fr))` 网格，**每行五个**
+- 单独一行分组标题「**其他域名**」：本站自有后缀，同样 5 列网格
+- ≤640px 降 3 列、≤380px 降 2 列，菜单宽度 `min(560px, 100vw-24px)` 防溢出
+- 保留 `.root-opt` class 与 `menu.querySelectorAll('.root-opt')`，`selectRoot`
+  / 暂停灰显 / URL `?root=` 回填 / i18n 全部不受影响
+
+**验证**：专项回归 **181 项**（+O 段 18 项：独立 tab 位置与 HEADS、常量抽取、
+settings 分支无残留、真跑 `/api/domains` 拉取去重与第三方标记、公开端点不带 token、
+默认不自动全量开放、勾选写回 roots 与可见后缀一致、同步写入 rootsPath、
+分组网格与 5/3/2 列断点、点击逻辑未破坏、README/文档同步、两条反向对照），
+既有 20 套回归全绿。schema.sql 未改，13 个 `/api/noxc/*` 端点与 WHOIS 契约未动。

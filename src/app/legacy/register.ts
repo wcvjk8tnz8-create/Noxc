@@ -333,19 +333,36 @@ export async function mountRegister(_root: HTMLElement | null): Promise<void> {
         return;   // 只有一个后缀：整块就是静态文字，不展开
       }
 
-      menu.innerHTML = list.map(function(d){
+      /* 展开后按来源分组，每组每行 5 个域名：
+         合作方后缀（从 Zerexa 加载并勾选开放的）一组，
+         本站自有后缀单独一行「其他域名」。窄屏自动降为 3 / 2 列。 */
+      var partnerSet: { [k: string]: boolean } = {};
+      PARTNER_ROOTS.forEach(function(d){ partnerSet[String(d).toLowerCase()] = true; });
+      var partnerList = list.filter(function(d){ return !!partnerSet[d]; });
+      var otherList = list.filter(function(d){ return !partnerSet[d]; });
+      function optHtml(d: string){
         var paused = isApplyPausedFor(d);
         return '<button type="button" class="root-opt' + (d === first ? ' on' : '') + '" role="option"'
           + ' data-root="' + esc(d) + '" data-paused="' + (paused ? '1' : '0') + '"'
           + (paused ? ' disabled aria-disabled="true" title="该后缀已暂停新申请"' : '')
           + ' aria-selected="' + (d === first ? 'true' : 'false') + '">'
           + '<span class="root-opt-name">.' + esc(d.toUpperCase())
-          + (PARTNER_ROOTS.indexOf(d) >= 0 ? '<span class="badge inf" style="margin-left:6px;font-size:10px">合作方</span>' : '') + '</span>'
+          + (partnerSet[d] ? '<span class="badge inf" style="margin-left:4px;font-size:9px">Z</span>' : '') + '</span>'
           + (paused
               ? '<span class="root-opt-free" data-en="PAUSED" style="opacity:.75">暂停</span>'
               : '<span class="root-opt-free">' + esc(costLabel(d)) + '</span>')
           + '</button>';
-      }).join('');
+      }
+      var menuHtml = '';
+      if (partnerList.length) {
+        menuHtml += '<div class="root-group-label">合作方域名 · Zerexa</div>'
+          + '<div class="root-opt-grid">' + partnerList.map(optHtml).join('') + '</div>';
+      }
+      if (otherList.length) {
+        menuHtml += '<div class="root-group-label">其他域名</div>'
+          + '<div class="root-opt-grid">' + otherList.map(optHtml).join('') + '</div>';
+      }
+      menu.innerHTML = menuHtml;
       menu.querySelectorAll('.root-opt').forEach(function(el){
         (el as HTMLButtonElement).onclick = function(){ selectRoot(el.getAttribute('data-root')); };
       });

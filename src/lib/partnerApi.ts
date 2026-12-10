@@ -100,6 +100,8 @@ export interface PartnerCfg {
   checkPath: string;
   checkLabelParam: string;
   checkRootParam: string;
+  /* 公开「后缀列表」端点 GET /api/domains：站长据此勾选开放哪几个合作后缀 */
+  rootsPath: string;
   openapiSyncedAt: number;
   openapiPathCount: number;
   openapiWhoisCandidates: string[];
@@ -129,6 +131,7 @@ export function defaultPartnerConfig(): PartnerCfg {
     checkPath: '',
     checkLabelParam: 'subdomain',
     checkRootParam: 'domain',
+    rootsPath: '',
     openapiSyncedAt: 0,
     openapiPathCount: 0,
     openapiWhoisCandidates: [],
@@ -207,6 +210,7 @@ export async function loadPartnerConfig(env: any): Promise<PartnerCfg> {
     checkPath: String(raw.checkPath || '').trim(),
     checkLabelParam: String(raw.checkLabelParam || 'subdomain').trim() || 'subdomain',
     checkRootParam: String(raw.checkRootParam || 'domain').trim() || 'domain',
+    rootsPath: String(raw.rootsPath || '').trim(),
     openapiSyncedAt: Number(raw.openapiSyncedAt) || 0,
     openapiPathCount: Number(raw.openapiPathCount) || 0,
     openapiWhoisCandidates: Array.isArray(raw.openapiWhoisCandidates)
@@ -354,6 +358,22 @@ export function parseOpenApiWhois(spec: any): OpenApiWhoisHit[] {
  *  真实规范：GET /api/check-subdomain?subdomain=&domain= → { available, fqdn }。
  *  这是公开接口，**不需要登录、不需要 email**，比 /api/noxc/quota 更适合
  *  在 /check 阶段判断「名字是否已被对方注册」。 */
+/** 从规范里挑「公开后缀列表」端点（真实契约：GET /api/domains，
+ *  x-audience: public，响应含 domains[] / defaultDomain / domainSettings /
+ *  thirdPartyDomains / hostedDns）。用来让站长勾选本站开放哪几个合作后缀，
+ *  不再靠手填字符串猜。 */
+export function parseOpenApiRoots(spec: any): string {
+  const paths = spec && typeof spec.paths === 'object' ? spec.paths : {};
+  for (const [p, item] of Object.entries(paths) as [string, any][]) {
+    const op = item?.get;
+    if (!op || op['x-audience'] !== 'public') continue;
+    const hay = `${p} ${op.summary || ''} ${op.description || ''}`.toLowerCase();
+    if (!/domains|suffix|后缀/.test(hay)) continue;
+    return p;
+  }
+  return '';
+}
+
 export interface OpenApiCheckHit {
   path: string; labelParam: string; rootParam: string; summary: string;
 }
@@ -410,6 +430,7 @@ export async function fetchPartnerOpenApi(env: any, cfg: PartnerCfg) {
     }
     const hits = parseOpenApiWhois(spec);
     const chk = parseOpenApiCheck(spec);
+    const rootsPath = parseOpenApiRoots(spec);
     return {
       ok: true as const,
       specVersion: String(spec.openapi || spec.swagger || ''),
@@ -417,11 +438,12 @@ export async function fetchPartnerOpenApi(env: any, cfg: PartnerCfg) {
       paths: Object.keys(spec.paths).slice(0, 80),
       whois: hits,
       check: chk,
+      rootsPath,
       authUsed: a.auth,
       message: `已从 ${url} 读到 ${Object.keys(spec.paths).length} 个端点，识别到 ${hits.length} 个 WHOIS 操作${chk ? `、公开查名 ${chk.path}` : ''}`,
     };
   }
-  return { ok: false as const, message: `同步 OpenAPI 失败：${last || '未知原因'}`, pathCount: 0, paths: [], whois: [] as OpenApiWhoisHit[], check: null as OpenApiCheckHit | null, specVersion: '', authUsed: false };
+  return { ok: false as const, message: `同步 OpenAPI 失败：${last || '未知原因'}`, pathCount: 0, paths: [], whois: [] as OpenApiWhoisHit[], check: null as OpenApiCheckHit | null, rootsPath: '' as string, specVersion: '', authUsed: false };
 }
 
 /** 公开只读 WHOIS：按 /openapi.json 解析出的端点查询。
@@ -533,6 +555,54 @@ export async function partnerCheckSubdomain(env: any, label: string, root: strin
   }
   return { ok: true as const, available: d.available !== false,
     fqdn: String(d.fqdn || d.displayFqdn || `${label}.${root}`) };
+}
+
+/** 从 Zerexa 公开接口拉取「实际可注册的后缀清单」。
+ *  GET /api/domains 是 x-audience: public，不需要 token。
+ *  返回全部后缀 + 元信息（默认后缀 / 定价 / 是否第三方），供后台勾选；
+ *  **只拉取、不自动开放** —— 是否让用户注册由站长勾选后写进 cfg.roots。 */
+export async function fetchPartnerRoots(env: any, cfg: PartnerCfg) {
+  const p = String(cfg.rootsPath || '/api/domains').trim();
+  const url = cfg.baseUrl + (p.startsWith('/') ? p : '/' + p);
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      headers: { Accept: 'application/json', 'User-Agent': 'Noxc-Roots/1' },
+    });
+  } catch (e: any) {
+    return { ok: false as const, message: `拉取后缀失败：${String(e?.message || e).slice(0, 120)}`, roots: [] as any[] };
+  }
+  let d: any = null;
+  try { d = await res.json(); } catch { d = null; }
+  if (!res.ok || !d || d.success === false) {
+    return { ok: false as const,
+      message: String(d?.error || d?.message || `HTTP ${res.status}`).slice(0, 200), roots: [] as any[] };
+  }
+  const all = [
+    ...(Array.isArray(d.domains) ? d.domains : []),
+    ...(Array.isArray(d.thirdPartyDomains) ? d.thirdPartyDomains : []),
+  ].map(String).map((x) => normalizeDomain(x)).filter(Boolean);
+  const seen = new Set<string>();
+  const roots = all.filter((x) => { if (seen.has(x)) return false; seen.add(x); return true; }).slice(0, 40);
+  const settings = d.domainSettings && typeof d.domainSettings === 'object' ? d.domainSettings : {};
+  return {
+    ok: true as const,
+    roots: roots.map((domain) => {
+      const st = settings[domain] || {};
+      return {
+        domain,
+        isDefault: String(d.defaultDomain || '') === domain,
+        mode: String(st.mode || ''),
+        unitAmount: Number(st.unitAmount ?? 0),
+        nodelocUnitAmount: Number(st.nodelocUnitAmount ?? 0),
+        thirdParty: (Array.isArray(d.thirdPartyDomains) ? d.thirdPartyDomains : []).map(String).includes(domain),
+      };
+    }),
+    defaultDomain: String(d.defaultDomain || ''),
+    hostedDns: !!d.hostedDns?.enabled,
+    nameservers: Array.isArray(d.hostedDns?.nameservers) ? d.hostedDns.nameservers.map(String) : [],
+    message: `已从 Zerexa 读到 ${roots.length} 个可注册后缀`,
+  };
 }
 
 /** 在已配置的合作后缀里做最长匹配：xxx.fj.kg → fj.kg（不会把 bz 误判成 awa.bz）。 */

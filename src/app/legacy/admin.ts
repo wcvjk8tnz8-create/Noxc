@@ -22,6 +22,10 @@ function settingsFeedback(msg: string, type: 'ok' | 'err' = 'ok') {
    站长 2026-12-10 确认「zerexa 配置了」，故恢复这道硬闸门。
    契约真源改为对方站点的 openapi.json 规范：后台「同步 OpenAPI」由 Worker 拉取并
    自动提取公开只读 WHOIS 端点（不需要 email / EMAIL_MISMATCH）。 */
+/** 合作方深度接入 · 独立页 HTML（原先塞在「站点设置」里，现移到隔壁单独一页）。
+    用 JSON 字符串而非模板字面量：内容里任何 ${} / 反引号都不会被 Vite 误解析。 */
+const PARTNER_CARD_HTML: string = "            <div class=\"field\" id=\"partnerCard\">\n              <label>合作方深度接入 · nic.fj.kg / zerexa（fj.kg · awa.bz）</label>\n              <div class=\"hint\" style=\"margin-bottom:10px\">\n                <b>契约真源 = 对方 <span class=\"mono\">/openapi.json</span></b>：点「同步 OpenAPI」由 Worker\n                直接读取规范、自动识别公开只读 WHOIS 端点（可查<b>任意</b> fj.kg / awa.bz 域名，\n                不需要所有者邮箱）。注册链路仍按 <span class=\"mono\">Bearer &lt;NOXC_API_TOKEN&gt;</span>\n                调 <span class=\"mono\">/api/noxc/*</span> 13 个端点。令牌只存服务端、只回掩码，\n                <b>绝不下发浏览器</b>。\n                <br><b>默认完全隐藏</b>：凭据没填、联调没通过时 <span class=\"mono\">fj.kg</span> /\n                <span class=\"mono\">awa.bz</span> 不出现在注册页、首页、/check 与开放 API /roots。\n                <b>顺序</b>：① 粘令牌 → ② 点「联调测试」（只读额度预检，不建号不注册）→ ③ 点「显示可注册」。\n                <br><b>要对面先配置</b>：联调要通，前提是 zerexa 站长已在自己 Worker 设置\n                <span class=\"mono\">NOXC_API_TOKEN</span>。对方尚未配置时返回\n                <span class=\"mono\">503 NOXC_NOT_CONFIGURED</span>，联调不通过、显示开关自动收回；\n                等对方配置好，同一串令牌重跑联调即可通过，本站不用改任何设置。\n                <br>改地址 / 令牌 / 端点 / NS 会清空联调结论并自动收回显示。\n              </div>\n              <div class=\"grid2\" style=\"margin-bottom:8px\">\n                <div><span class=\"dim\">① 对方接口 Base URL</span><input id=\"pBase\" type=\"text\" autocomplete=\"off\" placeholder=\"https://nic.fj.kg\"></div>\n                <div><span class=\"dim\">② NOXC_API_TOKEN（Bearer，只存服务端）</span><input id=\"pToken\" type=\"password\" autocomplete=\"new-password\" placeholder=\"留空 = 不修改已保存的令牌\"><div class=\"hint\" id=\"pTokenHint\"></div></div>\n                <div><span class=\"dim\">③ 合作根域名（逗号分隔）</span><input id=\"pRoots\" type=\"text\" autocomplete=\"off\" placeholder=\"fj.kg, awa.bz\"></div>\n                <div><span class=\"dim\">④ 协议预设</span><select id=\"pProtocol\"><option value=\"zerexa-noxc-v1\">Zerexa /api/noxc/*（文档契约，推荐）</option><option value=\"generic\">通用 JSON 接口</option></select></div>\n                <div><span class=\"dim\">合作方名称</span><input id=\"pName\" type=\"text\" autocomplete=\"off\" placeholder=\"zerexa / nic.fj.kg\"></div>\n                <div><span class=\"dim\">对方控制台地址（DNS 管理外链）</span><input id=\"pConsole\" type=\"text\" autocomplete=\"off\" placeholder=\"https://nic.fj.kg\"></div>\n              </div>\n              <div class=\"field\" style=\"margin:10px 0;padding:10px;border:1px dashed var(--zx-hair);border-radius:8px\"><label>从 Zerexa 选择开放哪些后缀</label><div class=\"hint\" style=\"margin-bottom:8px\">点「从 Zerexa 加载后缀」拉取对方 <span class=\"mono\">/api/domains</span> 的实际可注册清单，勾选后点「应用所选后缀」保存。<b>未勾选的后缀不会出现在注册页</b>。</div><div class=\"row\" style=\"gap:8px;flex-wrap:wrap;margin-bottom:8px\"><button class=\"btn sm\" id=\"pRootsFetch\" type=\"button\">从 Zerexa 加载后缀</button><button class=\"btn sm primary\" id=\"pRootsApply\" type=\"button\">应用所选后缀</button></div><div id=\"pRootsList\" class=\"hint\">尚未加载。拉取后可逐个勾选。</div></div><div class=\"hint\" style=\"margin:8px 0 4px\"><b>端点路径（高级，一般不用改）</b> · 其余 10 个管理端点按文档内置，可通过后台管理代理调用</div>\n              <div class=\"grid2\" style=\"margin-bottom:8px\">\n                <div><span class=\"dim\">额度预检（只读）</span><input id=\"pEpQuota\" type=\"text\" autocomplete=\"off\" placeholder=\"/api/noxc/quota\"></div>\n                <div><span class=\"dim\">注册域名</span><input id=\"pEpRegister\" type=\"text\" autocomplete=\"off\" placeholder=\"/api/noxc/register\"></div>\n                <div><span class=\"dim\">删除域名</span><input id=\"pEpDelete\" type=\"text\" autocomplete=\"off\" placeholder=\"/api/noxc/delete\"></div>\n              </div>\n              <div class=\"hint\" style=\"margin:8px 0 4px\"><b>公开 WHOIS 端点</b> · 由「同步 OpenAPI」自动填入，也可手填；留空则回退代查</div>\n              <div class=\"grid2\" style=\"margin-bottom:8px\">\n                <div><span class=\"dim\">端点路径（支持 {domain} 占位）</span><input id=\"pWhoisLookup\" type=\"text\" autocomplete=\"off\" placeholder=\"/api/whois\"></div>\n                <div><span class=\"dim\">查询参数名</span><input id=\"pWhoisParam\" type=\"text\" autocomplete=\"off\" placeholder=\"domain\"></div>\n              </div>\n              <div class=\"hint\" id=\"pWhoisApiHint\" style=\"margin:0 0 8px\"></div>\n              <div class=\"grid2\" style=\"margin-bottom:8px\">\n                <div><span class=\"dim\">NS 主机名（2–10 台，逗号分隔）</span><input id=\"pNs\" type=\"text\" autocomplete=\"off\" placeholder=\"ns1.dns.zerexa.net, ns2.dns.zerexa.net\"></div>\n                <div><label style=\"display:inline-flex;align-items:center;gap:6px;font-size:12.5px;margin-top:20px\"><input id=\"pWhois\" type=\"checkbox\" checked> 开启 WHOIS 隐私</label></div>\n              </div>\n              <div class=\"hint\" style=\"margin:0 0 8px\">\n                注册请求按文档带 <span class=\"mono\">email / subdomain / domain / nameservers / whoisPrivacy</span>。\n                <b>邮箱没在对方注册过会自动建「待激活影子账号」</b>，消耗对方账号额度\n                （普通免费 5 个、新账号 PSL 额度 0、Web3 上限 10）；额度错误会原样透传给用户，\n                不包装成「注册失败」。填 Zerexa 两台 NS 即由对方托管 DNS，本站 DNS 写入会被拦下并给出跳转。\n              </div>\n              <label style=\"display:inline-flex;align-items:center;gap:6px;font-size:12.5px\"><input id=\"pEnabled\" type=\"checkbox\"> 启用合作方接入</label>\n              <label style=\"display:inline-flex;align-items:center;gap:6px;font-size:12.5px;margin-left:14px\"><input id=\"pDisplay\" type=\"checkbox\"> 显示可注册（需先联调通过）</label>\n              <div class=\"hint\" id=\"pStatus\" style=\"margin:8px 0\">读取中…</div>\n              <div class=\"row\" style=\"gap:8px;flex-wrap:wrap;margin-bottom:10px\">\n                <button class=\"btn sm primary\" id=\"pSave\" type=\"button\">保存接口配置</button>\n                <button class=\"btn sm\" id=\"pOpenapi\" type=\"button\">同步 OpenAPI</button>\n                <button class=\"btn sm\" id=\"pTest\" type=\"button\">联调测试</button>\n                <button class=\"btn sm\" id=\"pVisible\" type=\"button\">应用显示开关</button>\n                <button class=\"btn sm\" id=\"pSvc\" type=\"button\">创建 / 查看专用服务账号</button>\n              </div>\n              <div id=\"pSvcBox\" class=\"hint\" style=\"padding:8px 10px;border:1px dashed var(--zx-hair);border-radius:8px\"></div>\n              <div class=\"hint\" style=\"margin-top:8px\">\n                注册成功后本站只留一条<b>镜像域名</b>挂到下单账号名下（配额 / 积分 / 审计与网页一致），\n                DNS 记录由合作方控制台管理，本站 DNS 写入会被明确拦下并给出跳转地址。\n                「单独开接口」是给对方服务器用的 <span class=\"mono\">/api/partner/v1/*</span>，\n                需专用服务账号的 Bearer key，普通用户 key 一律 403。\n              </div>\n            </div>";
+
 async function mountPartnerCard(): Promise<void> {
   const box = document.getElementById('partnerCard');
   if (!box) return;
@@ -152,6 +156,49 @@ async function mountPartnerCard(): Promise<void> {
     await refresh();
   };
 
+  /* ── 从 Zerexa 加载可注册后缀 → 勾选 → 写回 roots 并保存 ──
+     GET /api/domains 是对方公开端点，不需要 token；只拉取不自动开放，
+     是否让用户注册完全由站长勾选决定。 */
+  let loadedRoots: any[] = [];
+  const rootsList = document.getElementById('pRootsList') as HTMLElement | null;
+  const rootsFetchBtn = document.getElementById('pRootsFetch');
+  if (rootsFetchBtn) rootsFetchBtn.onclick = async () => {
+    setHint('正在从 Zerexa 拉取可注册后缀清单…');
+    try {
+      const r: any = await api.post('/api/admin/partner/roots', {});
+      loadedRoots = Array.isArray(r.roots) ? r.roots : [];
+      const configured: string[] = (Array.isArray(r.configured) ? r.configured : []).map(String);
+      if (rootsList) {
+        rootsList.innerHTML = loadedRoots.length
+          ? '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:6px;margin-top:4px">'
+            + loadedRoots.map((x: any) => {
+              const d = String(x.domain || '');
+              const on = configured.indexOf(d) >= 0;
+              const meta = [x.isDefault ? '默认' : '', x.thirdParty ? '第三方' : '',
+                x.mode ? String(x.mode) : ''].filter(Boolean).join(' · ');
+              return '<label style="display:flex;align-items:flex-start;gap:6px;padding:7px 8px;'
+                + 'border:1px solid var(--line);border-radius:8px;cursor:pointer;font-size:12px">'
+                + '<input type="checkbox" class="p-root-pick" value="' + esc(d) + '"' + (on ? ' checked' : '') + '>'
+                + '<span><span class="mono">' + esc(d) + '</span>'
+                + (meta ? '<br><span class="dim" style="font-size:10.5px">' + esc(meta) + '</span>' : '')
+                + '</span></label>';
+            }).join('') + '</div>'
+          : '<div class="dim">对方没有返回可注册后缀。</div>';
+      }
+      setHint(r.message || '后缀清单已加载');
+    } catch (e: any) { setHint(e?.message || '加载后缀失败', true); }
+  };
+
+  const rootsApplyBtn = document.getElementById('pRootsApply');
+  if (rootsApplyBtn) rootsApplyBtn.onclick = () => {
+    const picked = Array.from(document.querySelectorAll('#pRootsList .p-root-pick'))
+      .filter((x: any) => x.checked).map((x: any) => String(x.value));
+    if (!picked.length) return settingsFeedback('至少勾选一个合作后缀', 'err');
+    const input = document.getElementById('pRoots') as HTMLInputElement | null;
+    if (input) input.value = picked.join(', ');
+    if (saveBtn) (saveBtn as HTMLElement).click();
+  };
+
   await refresh();
 }
 
@@ -220,6 +267,7 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
     users: ['邮箱', '角色', '状态', '配额', '域名数', '普通积分', '单字积分', '操作'],
     locks: ['记录名', '类型', '发起人', '锁定时间', '操作'],
     settings: ['站点品牌', '值'],
+    partner: ['合作方接入 · Zerexa', '配置'],
     backup: ['数据备份', '导出 / 重新汇入'],
     ips: ['IP', '账号数', '邮箱', '最近注册', '状态', '操作'],
     emailreq: ['邮箱', '理由 / 联系方式', '状态', '时间', '操作'],
@@ -738,6 +786,14 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
           settingsFeedback('汇入完成');
         } catch (e) { b.disabled = false; settingsFeedback((e as Error).message, 'err'); result.textContent = ''; }
       };
+      return;
+    }
+
+    /* 合作方深度接入：站点设置隔壁的独立页，不再塞进大设置 payload。
+       常量渲染保证 mountPartnerCard() 里所有 getElementById 都能命中。 */
+    if (tab === 'partner') {
+      tb.innerHTML = '<tr><td colspan="2" style="padding:0">' + PARTNER_CARD_HTML + '</td></tr>';
+      void mountPartnerCard();
       return;
     }
 
@@ -1326,70 +1382,8 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
               </div>
               <div class="hint">「移除」后该后缀立即从注册页、WHOIS 与 DNS 中消失，<b>无需重新部署</b>：后台导入的直接删除，环境变量配置的写入屏蔽名单，可随时点「恢复」。已注册在该根域名下的子域名不会被删除。至少要保留一个根域名。每行右侧下拉可把该后缀的 DNS 写入后端切到 <b>AnyNS / Cloudflare / Spaceship</b>。</div>
             </div>
-            <div class="field" id="partnerCard">
-              <label>合作方深度接入 · nic.fj.kg / zerexa（fj.kg · awa.bz）</label>
-              <div class="hint" style="margin-bottom:10px">
-                <b>契约真源 = 对方 <span class="mono">/openapi.json</span></b>：点「同步 OpenAPI」由 Worker
-                直接读取规范、自动识别公开只读 WHOIS 端点（可查<b>任意</b> fj.kg / awa.bz 域名，
-                不需要所有者邮箱）。注册链路仍按 <span class="mono">Bearer &lt;NOXC_API_TOKEN&gt;</span>
-                调 <span class="mono">/api/noxc/*</span> 13 个端点。令牌只存服务端、只回掩码，
-                <b>绝不下发浏览器</b>。
-                <br><b>默认完全隐藏</b>：凭据没填、联调没通过时 <span class="mono">fj.kg</span> /
-                <span class="mono">awa.bz</span> 不出现在注册页、首页、/check 与开放 API /roots。
-                <b>顺序</b>：① 粘令牌 → ② 点「联调测试」（只读额度预检，不建号不注册）→ ③ 点「显示可注册」。
-                <br><b>要对面先配置</b>：联调要通，前提是 zerexa 站长已在自己 Worker 设置
-                <span class="mono">NOXC_API_TOKEN</span>。对方尚未配置时返回
-                <span class="mono">503 NOXC_NOT_CONFIGURED</span>，联调不通过、显示开关自动收回；
-                等对方配置好，同一串令牌重跑联调即可通过，本站不用改任何设置。
-                <br>改地址 / 令牌 / 端点 / NS 会清空联调结论并自动收回显示。
-              </div>
-              <div class="grid2" style="margin-bottom:8px">
-                <div><span class="dim">① 对方接口 Base URL</span><input id="pBase" type="text" autocomplete="off" placeholder="https://nic.fj.kg"></div>
-                <div><span class="dim">② NOXC_API_TOKEN（Bearer，只存服务端）</span><input id="pToken" type="password" autocomplete="new-password" placeholder="留空 = 不修改已保存的令牌"><div class="hint" id="pTokenHint"></div></div>
-                <div><span class="dim">③ 合作根域名（逗号分隔）</span><input id="pRoots" type="text" autocomplete="off" placeholder="fj.kg, awa.bz"></div>
-                <div><span class="dim">④ 协议预设</span><select id="pProtocol"><option value="zerexa-noxc-v1">Zerexa /api/noxc/*（文档契约，推荐）</option><option value="generic">通用 JSON 接口</option></select></div>
-                <div><span class="dim">合作方名称</span><input id="pName" type="text" autocomplete="off" placeholder="zerexa / nic.fj.kg"></div>
-                <div><span class="dim">对方控制台地址（DNS 管理外链）</span><input id="pConsole" type="text" autocomplete="off" placeholder="https://nic.fj.kg"></div>
-              </div>
-              <div class="hint" style="margin:8px 0 4px"><b>端点路径（高级，一般不用改）</b> · 其余 10 个管理端点按文档内置，可通过后台管理代理调用</div>
-              <div class="grid2" style="margin-bottom:8px">
-                <div><span class="dim">额度预检（只读）</span><input id="pEpQuota" type="text" autocomplete="off" placeholder="/api/noxc/quota"></div>
-                <div><span class="dim">注册域名</span><input id="pEpRegister" type="text" autocomplete="off" placeholder="/api/noxc/register"></div>
-                <div><span class="dim">删除域名</span><input id="pEpDelete" type="text" autocomplete="off" placeholder="/api/noxc/delete"></div>
-              </div>
-              <div class="hint" style="margin:8px 0 4px"><b>公开 WHOIS 端点</b> · 由「同步 OpenAPI」自动填入，也可手填；留空则回退代查</div>
-              <div class="grid2" style="margin-bottom:8px">
-                <div><span class="dim">端点路径（支持 {domain} 占位）</span><input id="pWhoisLookup" type="text" autocomplete="off" placeholder="/api/whois"></div>
-                <div><span class="dim">查询参数名</span><input id="pWhoisParam" type="text" autocomplete="off" placeholder="domain"></div>
-              </div>
-              <div class="hint" id="pWhoisApiHint" style="margin:0 0 8px"></div>
-              <div class="grid2" style="margin-bottom:8px">
-                <div><span class="dim">NS 主机名（2–10 台，逗号分隔）</span><input id="pNs" type="text" autocomplete="off" placeholder="ns1.dns.zerexa.net, ns2.dns.zerexa.net"></div>
-                <div><label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;margin-top:20px"><input id="pWhois" type="checkbox" checked> 开启 WHOIS 隐私</label></div>
-              </div>
-              <div class="hint" style="margin:0 0 8px">
-                注册请求按文档带 <span class="mono">email / subdomain / domain / nameservers / whoisPrivacy</span>。
-                <b>邮箱没在对方注册过会自动建「待激活影子账号」</b>，消耗对方账号额度
-                （普通免费 5 个、新账号 PSL 额度 0、Web3 上限 10）；额度错误会原样透传给用户，
-                不包装成「注册失败」。填 Zerexa 两台 NS 即由对方托管 DNS，本站 DNS 写入会被拦下并给出跳转。
-              </div>
-              <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px"><input id="pEnabled" type="checkbox"> 启用合作方接入</label>
-              <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;margin-left:14px"><input id="pDisplay" type="checkbox"> 显示可注册（需先联调通过）</label>
-              <div class="hint" id="pStatus" style="margin:8px 0">读取中…</div>
-              <div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:10px">
-                <button class="btn sm primary" id="pSave" type="button">保存接口配置</button>
-                <button class="btn sm" id="pOpenapi" type="button">同步 OpenAPI</button>
-                <button class="btn sm" id="pTest" type="button">联调测试</button>
-                <button class="btn sm" id="pVisible" type="button">应用显示开关</button>
-                <button class="btn sm" id="pSvc" type="button">创建 / 查看专用服务账号</button>
-              </div>
-              <div id="pSvcBox" class="hint" style="padding:8px 10px;border:1px dashed var(--zx-hair);border-radius:8px"></div>
-              <div class="hint" style="margin-top:8px">
-                注册成功后本站只留一条<b>镜像域名</b>挂到下单账号名下（配额 / 积分 / 审计与网页一致），
-                DNS 记录由合作方控制台管理，本站 DNS 写入会被明确拦下并给出跳转地址。
-                「单独开接口」是给对方服务器用的 <span class="mono">/api/partner/v1/*</span>，
-                需专用服务账号的 Bearer key，普通用户 key 一律 403。
-              </div>
+            <div class="alert info" style="margin-bottom:10px">
+              <b>合作方深度接入已移到独立页</b>：点上方「合作方接入」标签（就在「站点设置」隔壁）配置 nic.fj.kg / Zerexa、同步 OpenAPI、从对方加载可注册后缀并勾选开放哪些。
             </div>
 
             <div class="alert info" style="margin-bottom:12px">
@@ -1405,7 +1399,6 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
             </div>
           </td>
         </tr>`;
-      void mountPartnerCard();
       /* AI 模型探测：填好地址 / Key → 拉 /models → 自动选定一个 → 下拉改选。
          useTyped=true 时把「还没保存」的 Key 临时带上去探测，但不写进数据库。 */
       const aiModelHint = document.getElementById('aiModelHint');

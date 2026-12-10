@@ -15,7 +15,7 @@ import {
   loadPartnerConfig, writePartnerConfig, publicPartnerConfig, partnerStatus,
   partnerTest, validatePartnerUrl, partnerVisibleRoots, ensurePartnerServiceAccount,
   defaultPartnerConfig, cleanNameservers, PARTNER_ENDPOINTS, partnerManage,
-  partnerErrorMessage, partnerDnsBlock, fetchPartnerOpenApi,
+  partnerErrorMessage, partnerDnsBlock, fetchPartnerOpenApi, fetchPartnerRoots,
 } from '../lib/partnerApi.js';
 import { listRoots, defaultRoot, normalizeDomain, matchRoot } from '../lib/roots.js';
 import { verifyApiKey, extractApiKey, listApiKeys } from '../lib/apiKeys.js';
@@ -101,6 +101,7 @@ partnerAdminRoutes.post('/partner/config', async (c) => {
   const nextWhoisNeedsAuth = b.whoisNeedsAuth === undefined ? cfg.whoisNeedsAuth : !!b.whoisNeedsAuth;
   const nextWhoisJsonParam = b.whoisJsonParam === undefined ? cfg.whoisJsonParam : String(b.whoisJsonParam).trim();
   const nextCheckPath = b.checkPath === undefined ? cfg.checkPath : String(b.checkPath).trim();
+  const nextRootsPath = b.rootsPath === undefined ? cfg.rootsPath : String(b.rootsPath).trim();
 
   /* 任何影响接口的字段变了，探测结论作废、显示开关同步收回 ——
      这是本站自身的一致性保护（避免拿着旧地址/旧令牌开放注册），
@@ -127,6 +128,7 @@ partnerAdminRoutes.post('/partner/config', async (c) => {
     whoisNeedsAuth: nextWhoisNeedsAuth,
     whoisJsonParam: nextWhoisJsonParam,
     checkPath: nextCheckPath,
+    rootsPath: nextRootsPath,
     partnerName: String(b.partnerName ?? cfg.partnerName).slice(0, 80) || def.partnerName,
     consoleUrl: String(b.consoleUrl ?? cfg.consoleUrl).trim().replace(/\/+$/, '') || def.consoleUrl,
     displayRoots: wantVisible,
@@ -162,6 +164,24 @@ partnerAdminRoutes.post('/partner/config', async (c) => {
  * 我这边（沙盒 / 文档解析出口）读不到该文件，但 Worker 出口能读；
  * 解析出 whois 操作后自动写入公开只读端点，路径不写死在代码里。
  */
+/** 从 Zerexa 公开接口拉取可注册后缀清单（只拉取，不改变任何开关）。
+ *  站长在独立「合作方接入」页勾选后，再走 /partner/config 保存 roots。 */
+partnerAdminRoutes.post('/partner/roots', async (c) => {
+  const u = c.get('user');
+  const cfg = await loadPartnerConfig(c.env);
+  const out = await fetchPartnerRoots(c.env, cfg);
+  if (!out.ok) return fail(c, out.message, 502, { partnerRootsFailed: true });
+  await audit(c, u.id, 'admin.partner.roots', 'nic.fj.kg', out.message);
+  return ok(c, {
+    roots: out.roots,
+    defaultDomain: out.defaultDomain,
+    hostedDns: out.hostedDns,
+    nameservers: out.nameservers,
+    configured: cfg.roots,
+    message: out.message,
+  });
+});
+
 partnerAdminRoutes.post('/partner/openapi', async (c) => {
   const u = c.get('user');
   const cfg = await loadPartnerConfig(c.env);
@@ -187,6 +207,7 @@ partnerAdminRoutes.post('/partner/openapi', async (c) => {
     next.checkLabelParam = out.check.labelParam;
     next.checkRootParam = out.check.rootParam;
   }
+  if (out.rootsPath) next.rootsPath = out.rootsPath;
   /* 不带 token 读不到、带 token 才读到 → 这个规范文件本身需要鉴权 */
   if (out.authUsed) next.whoisNeedsAuth = true;
   await writePartnerConfig(c.env, next);
@@ -198,6 +219,7 @@ partnerAdminRoutes.post('/partner/openapi', async (c) => {
     pathCount: out.pathCount,
     whois: out.whois,
     check: out.check,
+    rootsPath: out.rootsPath,
     message: chosen
       ? `${out.message}；已自动采用 GET ${chosen.path}${chosen.jsonParam ? '（' + chosen.jsonParam + '）' : ''} 作为公开 WHOIS 端点${out.check ? '，公开查名 ' + out.check.path : ''}`
       : `${out.message}；规范里没有识别到 WHOIS 端点，可在下方手动填写`,
