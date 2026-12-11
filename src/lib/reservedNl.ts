@@ -26,6 +26,15 @@
  * 其它后缀仍走积分。价格优先级：逐名定价 > 后缀价 > 保留名默认价。
  * NL ↔ 积分比例与能量充值同真源（默认 1 NL = 3 积分），于是
  * 20 NL ≈ 60 积分 —— 正好「用 20 NL 买一个子域名」。
+ *
+ * 2026-12-11 追加「合作后缀限时统一价」：站长要求 fj.kg 与**所有**
+ * Zerexa 后缀（含 3fmc / mikufans 等 web3 单标签）统一 50 NL / 个，
+ * 限时到 2026-12-31（含当天，北京时间），2027-01-01 00:00 起自动变
+ * 150 NL / 个。服务端按 Date.now() 判定，**不依赖后台手动改价**；
+ * /check、下单、查单确认、/api/config 全部走同一个
+ * partnerScheduledPrice()，切换瞬间不会出现「页面 50、下单 150」。
+ * 下单时把当时的价锁进 nodeloc_energy_orders.amount，确认阶段只读
+ * 订单金额、不重算报价，所以跨零点付款仍按锁定的 50 NL 发货。
  */
 import { readSetting } from './settingsCache.js';
 import { NL_PAY_DEFAULTS } from './nodelocPay.js';
@@ -60,8 +69,88 @@ export const RESERVED_NL_DEFAULT_PRICE = 20;
 export const RESERVED_NL_ROOT_DEFAULT_PRICE = 20;
 /** 其它 Zerexa 后缀默认 100 NL / 个（站长与 user94 约定） */
 export const PARTNER_NL_DEFAULT_PRICE = 100;
-/** fj.kg 单独 500 NL / 个；老库没写过定价表时的内置默认值 */
+/** fj.kg 单独 500 NL / 个；老库没写过定价表时的内置默认值。
+ *  ★ 2026-12-11 起这张表只用于「0 = 关闭该后缀」，实际价格一律由
+ *    partnerScheduledPrice() 的限时统一价覆盖（见下方常量）。 */
 export const PARTNER_NL_DEFAULT_PRICES: Record<string, number> = { 'fj.kg': 500 };
+
+/* ── 合作后缀限时统一价 ───────────────────────────────────────────────
+   站长 2026-12-11：「fj.kg 和所有的改成 50nl 限时到 12/31，12/31 过后
+   价格改成 150nl/个」。按北京时间（UTC+8）判定：
+     促销 = now < 2027-01-01 00:00:00 +08:00 = 2026-12-31T16:00:00Z
+   到点自动切，不需要任何人来改后台、不需要定时任务、不写库。
+   三个数都允许用 settings 覆盖（同一份 settingsCache，0 次额外 D1），
+   但默认值就是站长要的 50 / 150 / 12-31。                              */
+export const PARTNER_PROMO_PRICE = 50;
+export const PARTNER_REGULAR_PRICE = 150;
+/** 促销截止（不含）：北京时间 2027-01-01 00:00:00 */
+export const PARTNER_PROMO_END_ISO = '2026-12-31T16:00:00Z';
+export const PARTNER_PROMO_END_MS = Date.parse(PARTNER_PROMO_END_ISO);
+
+export const PARTNER_PRICE_KEYS = {
+  promo: 'nl_partner_promo_price',
+  regular: 'nl_partner_regular_price',
+  end: 'nl_partner_promo_end',
+} as const;
+
+export type PartnerPriceSchedule = {
+  promoPrice: number;
+  regularPrice: number;
+  /** 促销截止时间戳（毫秒，不含） */
+  endsAt: number;
+  endsAtIso: string;
+};
+
+export const DEFAULT_PARTNER_PRICE_SCHEDULE: PartnerPriceSchedule = {
+  promoPrice: PARTNER_PROMO_PRICE,
+  regularPrice: PARTNER_REGULAR_PRICE,
+  endsAt: PARTNER_PROMO_END_MS,
+  endsAtIso: PARTNER_PROMO_END_ISO,
+};
+
+/** settings 里的截止时间：毫秒数或 ISO 字符串都接受，非法值回落内置默认。 */
+export function parsePartnerPromoEnd(v: unknown): number {
+  const raw = String(v ?? '').trim();
+  if (!raw) return PARTNER_PROMO_END_MS;
+  const n = Number(raw);
+  if (Number.isFinite(n) && n > 0) return Math.floor(n);
+  const t = Date.parse(raw);
+  return Number.isFinite(t) ? t : PARTNER_PROMO_END_MS;
+}
+
+export type PartnerEffectivePrice = {
+  price: number;
+  phase: 'promo' | 'regular';
+  promoPrice: number;
+  regularPrice: number;
+  endsAt: number;
+  endsAtIso: string;
+  /** 当前阶段结束后/开始前对应的另一档价格，给前端做「限时」提示 */
+  nextPrice: number;
+};
+
+/** 纯函数：给定配置与时刻，算出此刻合作后缀该收多少 NL。
+ *  /check、下单、查单、/api/config、后台共用这一处，绝不各算各的。 */
+export function partnerScheduledPrice(
+  schedule?: Partial<PartnerPriceSchedule> | null,
+  now: number = Date.now(),
+): PartnerEffectivePrice {
+  const positive = (v: unknown, fallback: number) => {
+    const n = Number(v);
+    return Number.isInteger(n) && n > 0 && n <= MAX_PRICE ? n : fallback;
+  };
+  const promoPrice = positive(schedule?.promoPrice, PARTNER_PROMO_PRICE);
+  const regularPrice = positive(schedule?.regularPrice, PARTNER_REGULAR_PRICE);
+  const endsAt = Number.isFinite(Number(schedule?.endsAt)) && Number(schedule?.endsAt) > 0
+    ? Number(schedule?.endsAt) : PARTNER_PROMO_END_MS;
+  const phase: 'promo' | 'regular' = now < endsAt ? 'promo' : 'regular';
+  return {
+    price: phase === 'promo' ? promoPrice : regularPrice,
+    phase, promoPrice, regularPrice, endsAt,
+    endsAtIso: new Date(endsAt).toISOString(),
+    nextPrice: phase === 'promo' ? regularPrice : promoPrice,
+  };
+}
 /** 100 NL 兑换多少积分的默认比例（1:3 → 300）；管理员可在能量后台改 */
 export const NL_POINTS_PER_100_KEY = 'nl_pay_points_per_100';
 const MAX_PRICE = 1_000_000;
@@ -161,6 +250,16 @@ export async function reservedNlConfig(env: any) {
   const partnerDefaultPrice = clampPrice(
     await readSetting(env, RESERVED_NL_KEYS.partnerDefaultPrice), PARTNER_NL_DEFAULT_PRICE,
   );
+  /* 限时统一价配置：三个 key 都从同一份 settingsCache 读，稳态 0 次额外 D1。
+     这里只返回「配置」不算「此刻价格」——各调用点用各自的 Date.now() 调
+     partnerScheduledPrice()，避免配置层把时间冻结在缓存里。 */
+  const endsAt = parsePartnerPromoEnd(await readSetting(env, PARTNER_PRICE_KEYS.end));
+  const partnerSchedule: PartnerPriceSchedule = {
+    promoPrice: clampPrice(await readSetting(env, PARTNER_PRICE_KEYS.promo), PARTNER_PROMO_PRICE) || PARTNER_PROMO_PRICE,
+    regularPrice: clampPrice(await readSetting(env, PARTNER_PRICE_KEYS.regular), PARTNER_REGULAR_PRICE) || PARTNER_REGULAR_PRICE,
+    endsAt,
+    endsAtIso: new Date(endsAt).toISOString(),
+  };
   /* ★ channelEnabled 必须保持原义：只代表「指定域名 / 指定根域名」两种模式。
      把它跟合作通道合并会让「关掉指定根域名模式 = NL 通道整体关闭」这条既有
      契约失效，也会让 /reserved/config 在所有站点上永远显示已启用。
@@ -176,7 +275,7 @@ export async function reservedNlConfig(env: any) {
   return {
     enabled, defaultPrice, prices, allNames, exclusive,
     rootEnabled, rootDomain, rootPrice,
-    partnerEnabled, partnerPrices, partnerDefaultPrice,
+    partnerEnabled, partnerPrices, partnerDefaultPrice, partnerSchedule,
     partnerRoots, partnerChannelEnabled,
     /** 指定域名 / 指定根域名 两模式的开关（保持原义，回归 P13 依赖） */
     channelEnabled,
@@ -193,8 +292,9 @@ export type NlOffer = {
   configEnabled: boolean;
   price: number;
   defaultPrice: number;
-  /** custom = 逐名指定；root = 指定后缀统一价；default = 保留名默认价 */
-  source: 'custom' | 'root' | 'default';
+  /** custom = 逐名指定；partner = 合作后缀限时统一价；
+      root = 指定后缀统一价；default = 保留名默认价 */
+  source: 'custom' | 'partner' | 'root' | 'default';
   /** 当前名称是否命中「指定根域名用 NL 注册」 */
   rootMode: boolean;
   /** 生效的指定后缀（后台展示用） */
@@ -207,6 +307,14 @@ export type NlOffer = {
   exclusive: boolean;
   /** 当前后缀是否为「合作方 NL 专售」 */
   partnerMode: boolean;
+  /** 此刻合作后缀统一价（未启用/非合作后缀为 0），用于前端限时提示与兜底文案 */
+  partnerPrice: number;
+  /** promo = 限时 50 NL 阶段；regular = 12/31 之后 150 NL；'' = 非合作后缀 */
+  partnerPhase: 'promo' | 'regular' | '';
+  /** 限时截止时间戳（毫秒），前端可自己算倒计时 */
+  partnerPromoEndAt: number;
+  /** 另一档价格（限时阶段给 150，常规阶段回显 50） */
+  partnerNextPrice: number;
   /** 1 NL 折多少积分 */
   pointsPerEnergy: number;
   /** 等值积分 = price × pointsPerEnergy（向下取整，仅展示/审计） */
@@ -223,7 +331,7 @@ export async function nlOfferOf(
 ): Promise<NlOffer> {
   const cfg = await reservedNlConfig(env);
   const l = String(label || '').trim().toLowerCase();
-  /* ★ 合作方后缀：整条后缀强制 NL 收银台。价格表优先，其次默认价 100。
+  /* ★ 合作方后缀：整条后缀强制 NL 收银台。价格一律由限时统一价决定。
      白名单以 partner_api_config 里实际开放的 roots 为准（settingsCache，
      稳态 0 次额外 D1）—— 即使站长用旧后台保存 roots、定价表还没同步，
      也不会出现「能用积分免费注册合作域名」的漏洞。
@@ -235,8 +343,12 @@ export async function nlOfferOf(
   const partnerRoots: string[] = cfg.partnerRoots || [];
   const isPartnerRoot = !!(partnerRootNorm && partnerRoots.includes(partnerRootNorm));
   const tableHit = Object.prototype.hasOwnProperty.call(cfg.partnerPrices, partnerRootNorm);
-  const partnerPrice = tableHit ? cfg.partnerPrices[partnerRootNorm] : cfg.partnerDefaultPrice;
-  /* 表里显式写 0 = 关闭该后缀 NL 通道（此时退回普通积分链路，由站点自己负责） */
+  const tablePrice = tableHit ? cfg.partnerPrices[partnerRootNorm] : cfg.partnerDefaultPrice;
+  /* ★ 限时统一价（2026-12-11 站长口径）：所有合作后缀一律按当前阶段价，
+     fj.kg 与 web3 单标签后缀同价，覆盖老库里残留的 fj.kg=500 / 其它=100。
+     表里显式写 0 仍然有效 = 关闭该后缀 NL 通道，其余值一律不参与定价。 */
+  const scheduled = partnerScheduledPrice(cfg.partnerSchedule, Date.now());
+  const partnerPrice = tablePrice === 0 ? 0 : scheduled.price;
   const partnerMode = !!(partnerRootNorm && cfg.partnerEnabled && isPartnerRoot
     && partnerPrice !== undefined && partnerPrice > 0);
   /* ★ 指定根域名：当前查询/申请的后缀命中 → 该后缀下所有可用名称按 rootPrice 走 NL。
@@ -272,6 +384,10 @@ export async function nlOfferOf(
       : rootMatch ? 'root' : 'default',
     rootMode: rootMatch,
     partnerMode,
+    partnerPrice: isPartnerRoot ? scheduled.price : 0,
+    partnerPhase: isPartnerRoot ? scheduled.phase : '',
+    partnerPromoEndAt: isPartnerRoot ? scheduled.endsAt : 0,
+    partnerNextPrice: isPartnerRoot ? scheduled.nextPrice : 0,
     rootDomain: cfg.rootDomain,
     listed,
     isReserved: !!isReserved,

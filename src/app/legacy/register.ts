@@ -19,7 +19,11 @@ export async function mountRegister(_root: HTMLElement | null): Promise<void> {
   var PARTNER_ROOTS = [];
   var PARTNER_ROOT_KINDS: any = {};
   var PARTNER_NL_PRICES: any = {};
-  var PARTNER_NL_DEFAULT_PRICE_FALLBACK = 100;
+  var PARTNER_NL_DEFAULT_PRICE_FALLBACK = 50;
+  /* 服务端算好的限时统一价元信息：用于「限时」提示，前端不自己判日期 */
+  var PARTNER_NL_PHASE = '';
+  var PARTNER_NL_NEXT_PRICE = 0;
+  var PARTNER_NL_PROMO_END_AT = 0;
   var AI_ROOTS = [];
   var DNS_UNLIMITED = [];
   var ROOT_COSTS = {};
@@ -271,8 +275,13 @@ export async function mountRegister(_root: HTMLElement | null): Promise<void> {
       PARTNER_ROOTS = Array.isArray(cfg.partnerRoots) ? cfg.partnerRoots : [];
       PARTNER_ROOT_KINDS = (cfg.partnerRootKinds && typeof cfg.partnerRootKinds === 'object') ? cfg.partnerRootKinds : {};
       PARTNER_NL_PRICES = (cfg.partnerNlPrices && typeof cfg.partnerNlPrices === 'object') ? cfg.partnerNlPrices : {};
-      PARTNER_NL_DEFAULT_PRICE_FALLBACK = Number(cfg.partnerNlDefaultPrice) > 0
-        ? Number(cfg.partnerNlDefaultPrice) : 100;
+      /* 服务端已按当前时刻算好统一价，前端直接显示，不自己判 12/31 */
+      PARTNER_NL_DEFAULT_PRICE_FALLBACK = Number(cfg.partnerNlPrice) > 0
+        ? Number(cfg.partnerNlPrice)
+        : (Number(cfg.partnerNlDefaultPrice) > 0 ? Number(cfg.partnerNlDefaultPrice) : 50);
+      PARTNER_NL_PHASE = String(cfg.partnerNlPhase || '');
+      PARTNER_NL_NEXT_PRICE = Number(cfg.partnerNlNextPrice) || 0;
+      PARTNER_NL_PROMO_END_AT = Number(cfg.partnerNlPromoEndAt) || 0;
       DNS_UNLIMITED = Array.isArray(cfg.dnsUnlimitedRoots) ? cfg.dnsUnlimitedRoots : [];
       ROOT_COSTS = (cfg.rootPointCosts && typeof cfg.rootPointCosts === 'object') ? cfg.rootPointCosts : {};
       if (cfg.pointRules) POINT_RULES = Object.assign({}, POINT_RULES, cfg.pointRules);
@@ -360,7 +369,11 @@ export async function mountRegister(_root: HTMLElement | null): Promise<void> {
                 + esc(String(PARTNER_ROOT_KINDS[d]).toUpperCase()) + '</span>' : '')
           + '</span>'
           + (partnerSet[d]
-              ? '<span class="root-opt-free root-nl-price">' + esc(String(PARTNER_NL_PRICES[d] ?? PARTNER_NL_DEFAULT_PRICE_FALLBACK)) + ' NL</span>'
+              ? '<span class="root-opt-free root-nl-price"' + (PARTNER_NL_PHASE === 'promo'
+                  ? ' title="限时 ' + PARTNER_NL_DEFAULT_PRICE_FALLBACK + ' NL，12/31 后 ' + PARTNER_NL_NEXT_PRICE + ' NL / 个"'
+                  : '') + '>' + esc(String(PARTNER_NL_PRICES[d] ?? PARTNER_NL_DEFAULT_PRICE_FALLBACK)) + ' NL'
+                + (PARTNER_NL_PHASE === 'promo' ? '<span class="dim" style="font-size:9px;margin-left:3px">限时</span>' : '')
+                + '</span>'
               : (paused
                   ? '<span class="root-opt-free" data-en="PAUSED" style="opacity:.75">暂停</span>'
                   : '<span class="root-opt-free">' + esc(costLabel(d)) + '</span>'))

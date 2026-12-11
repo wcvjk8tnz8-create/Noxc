@@ -134,12 +134,24 @@ rendered as "available", not treated as an API failure.
 
 **Pricing**: partner domains always go through the NodeLoc energy
 checkout (**NL payment required** — points, free registration and discount
-codes cannot bypass it). `fj.kg` costs **500 NL per domain**; every other
-Zerexa suffix (including web3 / handshake TLDs such as `3fmc` and
-`mikufans`) defaults to **100 NL**, adjustable per suffix in the Partner
-integration tab. Once payment is confirmed Noxc calls the partner's
-`/api/noxc/register` to create the domain for real, not just a local record.
-The expanded root picker shows each suffix's type badge and NL price.
+codes cannot bypass it). **Every partner suffix costs the same** (`fj.kg`,
+`awa.bz`, and web3 / handshake single-label TLDs such as `3fmc` and
+`mikufans`):
+
+- **50 NL per domain, limited-time**, through **2026-12-31 inclusive
+  (Asia/Shanghai, UTC+8)**
+- **150 NL per domain automatically from 2027-01-01 00:00 (UTC+8)**
+
+The switch is evaluated server-side per request — no manual price edit,
+no cron job. `/check`, order creation, payment confirmation and
+`/api/config` all call the same `partnerScheduledPrice()`. The price at
+order time is locked into the order, so an order created at 50 NL still
+settles at 50 NL even if payment confirms after midnight. Once payment is
+confirmed Noxc calls the partner's `/api/noxc/register` to create the
+domain for real, not just a local record. The expanded root picker shows
+each suffix's type badge, current NL price and a "limited-time" tag.
+In the admin tab a price of `0` disables that suffix; any other value is
+overridden by the scheduled uniform price.
 
 **DNS records**: partner domains are hosted on Zerexa DNS, but you do
 **not** need to visit the partner console. Create / edit / delete in Noxc's

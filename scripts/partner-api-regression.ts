@@ -27,10 +27,13 @@
  *      404=未登记是合法应答、statuses 数组、公开查名 /api/check-subdomain
  *   O. 后台「合作方接入」独立页 + 从 Zerexa 加载后缀勾选开放 +
  *      注册页展开分组网格（每行 5 个，单独一行「其他域名」）
- *   P. 与 zerexa 站长定价约定：fj.kg = 500 NL、其它 Zerexa 后缀
- *      （含 web3 / handshake 单标签 3fmc / mikufans）= 100 NL，
- *      **必须 NL 收银台**、积分/免费/优惠码不可绕过；付款后真正
- *      调 /api/noxc/register 在对方注册（不是只插本地空记录）
+ *   P. 早期定价（500 / 100 NL）与「必须 NL 收银台」硬闸门、
+ *      付款后真正调 /api/noxc/register 在对方注册（不是只插本地空记录）；
+ *      价格本身已由 T 段的限时统一价取代
+ *   T. 2026-12-11 站长：「fj.kg 和所有的改成 50nl 限时到 12/31，
+ *      12/31 过后价格改成 150nl/个」。真跑时间边界、老库定价表覆盖、
+ *      单标签后缀同价、表价 0 关闭、settings 覆盖、/check 与后台同源、
+ *      下单锁价跨零点
  *   D. /check 额度预检 + 公开查名（真实契约有 /api/check-subdomain）
  *   E. 注册请求体逐字段、影子账号 / 额度 / alreadyRegistered 透传、
  *      错误码透传、对方失败零落库零扣分
@@ -40,6 +43,7 @@
  *      代理 create/update/delete，GET 同步对方权威列表，失败零落库
  *   S. 合作域名 NS 委派改走 /api/noxc/update（不再往本站 Cloudflare
  *      Zone 写 NS 记录 → 修掉「根域名未配置可用的 DNS 后端」）
+ *   T. 合作后缀限时统一价（50 → 12/31 后 150，北京时间自动切换）
  *   H. 静态防回流 + 源码零硬编码长令牌 + 反向对照
  *
  * 运行：npx tsx scripts/partner-api-regression.ts
@@ -61,9 +65,12 @@ import {
   partnerRootFor, parseOpenApiWhois, parseOpenApiCheck, parseOpenApiRoots,
 } from '../src/lib/partnerApi.js';
 import { invalidateSettings } from '../src/lib/settingsCache.js';
+import { getConfigCache, setConfigCache, configCacheControl, invalidatePublicConfig } from '../src/lib/configCache.js';
 import {
   nlOfferOf, parsePartnerNlPrices, serializePartnerNlPrices, reservedNlConfig,
   PARTNER_NL_DEFAULT_PRICE, PARTNER_NL_DEFAULT_PRICES,
+  partnerScheduledPrice, PARTNER_PROMO_PRICE, PARTNER_REGULAR_PRICE,
+  PARTNER_PROMO_END_MS, PARTNER_PRICE_KEYS,
 } from '../src/lib/reservedNl.js';
 import { partnerRootKind, cleanPartnerRoots, PARTNER_CONFIG_KEY } from '../src/lib/partnerApi.js';
 
@@ -546,8 +553,8 @@ async function run() {
   const beforePts = Number((raw.prepare('SELECT points FROM user_points WHERE user_id = 2').get() as any).points);
   /* ★ 定价约定后：合作域名一律必须走 NL 收银台，普通积分申请直接 409 */
   r = await j(await post('/api/subdomains', { label: 'mysite', root: 'fj.kg', note: 'from noxc' }));
-  check(r.success === false && r.nlRequired === true && Number(r.nlPrice) === 500,
-    'E0 · 合作域名禁止积分申请：409 nlRequired，报价 500 NL（fj.kg）');
+  check(r.success === false && r.nlRequired === true && Number(r.nlPrice) === PARTNER_PROMO_PRICE,
+    'E0 · 合作域名禁止积分申请：409 nlRequired，报价为当前限时统一价 50 NL');
   /* NL 已付款 → 走 createDomainCore 的 paidNl 旁路，真正注册到 Zerexa */
   r = await j(await post('/__test/paidnl', { label: 'mysite', root: 'fj.kg', note: 'from noxc', __nl: 500 }));
   check(r.success === true && r.fqdn === 'mysite.fj.kg' && r.partnerManaged === true,
@@ -1252,7 +1259,9 @@ async function run() {
   check(/Z\.32\.8/.test(read('README.md')) && /api\/domains/.test(read('docs-src/api-console.md')),
     'O17 · README Z.32.8 与中文文档同步');
 
-  /* ── P. Zerexa 定价约定：500 / 100 NL、必须 NL、单标签后缀、真正注册 ── */
+  /* ── P. 早期定价 + 必须 NL + 单标签后缀 + 真正注册 ──
+     价格数字已由 T 段限时统一价覆盖；这里仍提交旧值 500/100，
+     正好验证「老库残留定价表不会让页面显示错价」。 */
   /* P 段开头把 roots 恢复到 fj.kg + awa.bz（O 段曾改成 fj.kg + ccp.tw） */
   asUser(1);
   /* G 段为测「改端点清空联调」把 register 改成了 /v2 且没恢复。
@@ -1273,19 +1282,20 @@ async function run() {
   /* P1~P4：价格真源 */
   check(PARTNER_NL_DEFAULT_PRICE === 100
     && PARTNER_NL_DEFAULT_PRICES['fj.kg'] === 500
-    && PARTNER_CONFIG_KEY === 'partner_api_config',
-    'P1 · 默认价 100 NL / fj.kg 500 NL；settings key 与 partnerApi 未漂移');
+    && PARTNER_CONFIG_KEY === 'partner_api_config'
+    && PARTNER_PROMO_PRICE === 50 && PARTNER_REGULAR_PRICE === 150,
+    'P1 · 旧内置表 100/500 仅作历史兼容；现行限时价 50 → 150 NL');
   const pEndpoints = (await loadPartnerConfig(env)).endpoints;
   check(pEndpoints.register === '/api/noxc/register' && pEndpoints.quota === '/api/noxc/quota',
     'P1b · P 段真跑基于真实契约端点（G 段的 /v2 污染已恢复）');
   const ofFj = await nlOfferOf(env, 'pcase', false, true, 'fj.kg');
   const ofAwa = await nlOfferOf(env, 'pcase', false, true, 'awa.bz');
   const ofNoxc = await nlOfferOf(env, 'pcase', false, true, 'noxc.uk');
-  check(ofFj.enabled && ofFj.price === 500 && ofFj.partnerMode && ofFj.exclusive
-    && ofFj.configEnabled,
-    'P2 · fj.kg → 500 NL，强制专售；NL 通道独立放行（下单不会被「站点未启用」拒）');
-  check(ofAwa.enabled && ofAwa.price === 100 && ofAwa.partnerMode && ofAwa.exclusive,
-    'P3 · 其它 Zerexa 后缀 → 100 NL，同样强制专售');
+  check(ofFj.enabled && ofFj.price === PARTNER_PROMO_PRICE && ofFj.partnerMode
+    && ofFj.exclusive && ofFj.configEnabled && ofFj.partnerPhase === 'promo',
+    'P2 · fj.kg → 限时统一 50 NL，强制专售；NL 通道独立放行');
+  check(ofAwa.enabled && ofAwa.price === PARTNER_PROMO_PRICE && ofAwa.partnerMode && ofAwa.exclusive,
+    'P3 · 其它 Zerexa 后缀与 fj.kg 同价 50 NL，同样强制专售');
   check(!ofNoxc.partnerMode && !ofNoxc.enabled,
     'P4 · 本站自有后缀不受合作定价影响（仍走积分）');
   check(serializePartnerNlPrices({ 'fj.kg': 500, '3fmc': 100 }) === 'fj.kg=500,3fmc=100'
@@ -1295,8 +1305,9 @@ async function run() {
   /* P6~P8：/check 与后台保存 */
   asUser(2);
   r = await j(await get('/api/subdomains/check?label=pcheck&root=fj.kg'));
-  check(r.nlReserve && r.nlReserve.price === 500 && r.nlReserve.exclusive === true,
-    'P6 · /check 对合作后缀返回 500 NL 报价（注册页据此显示「用 NL 兑换」）');
+  check(r.nlReserve && r.nlReserve.price === PARTNER_PROMO_PRICE
+    && r.nlReserve.exclusive === true && r.nlReserve.partnerPrice === PARTNER_PROMO_PRICE,
+    'P6 · /check 对合作后缀返回当前限时统一价 50 NL（注册页据此显示「用 NL 兑换」）');
   asUser(1);
   r = await j(await post('/api/admin/partner/config', {
     roots: 'fj.kg, awa.bz, 3fmc, mikufans',
@@ -1311,8 +1322,8 @@ async function run() {
   await j(await post('/api/admin/partner/test', {}));
   await j(await post('/api/admin/partner/visibility', { visible: true }));
   const of3f = await nlOfferOf(env, 'pcase', false, true, '3fmc');
-  check(of3f.enabled && of3f.price === 100 && of3f.exclusive,
-    'P8 · 单标签后缀同样 100 NL 且强制 NL（不会漏成免费积分注册）');
+  check(of3f.enabled && of3f.price === PARTNER_PROMO_PRICE && of3f.exclusive,
+    'P8 · 单标签 web3/handshake 后缀同样 50 NL 且强制 NL（不会漏成免费积分注册）');
 
   /* P9~P11：类型识别 */
   check(partnerRootKind('3fmc', {}, false) === 'handshake'
@@ -1328,7 +1339,8 @@ async function run() {
     'P11 · /api/config 下发类型与价格，注册页网格标注不靠猜');
   /* ★ 防回流：/api/config 必须走 reservedNlConfig 单真源。
      旧写法读 s.nl_partner_nl_prices，但 CONFIG_KEYS 没这个 key，
-     导致后台改价后注册页仍显示内置 500/100，与下单实际扣款不一致。 */
+     导致后台改价后注册页仍显示内置值，与下单实际扣款不一致。
+     现在 /api/config 还会按当前时刻把整张表规范化成统一价。 */
   check(/reservedNl\.partnerPrices/.test(pIndex)
     && !/s\.nl_partner_nl_prices/.test(pIndex)
     && /partnerNlDefaultPrice/.test(pIndex),
@@ -1338,8 +1350,8 @@ async function run() {
     && typeof pCfgNl.channelEnabled === 'boolean',
     'P11b2 · 合作通道独立计数，不污染「指定域名/指定根域名」的 channelEnabled 语义');
   check(JSON.stringify(pCfgNl.partnerPrices)
-    === JSON.stringify({ 'fj.kg': 500, 'awa.bz': 100, '3fmc': 100, mikufans: 100 }),
-    'P11c · 后台逐后缀定价真跑落库，与 /check / 下单 /config 是同一份');
+    === JSON.stringify({ 'fj.kg': 50, 'awa.bz': 50, '3fmc': 50, mikufans: 50 }),
+    'P11c · 后台提交的旧 500/100 被规范化成当前统一价 50，与 /check / 下单 /config 同源');
   check(/cleanPartnerRoots\(raw, 40\)/.test(pLib),
     'P11d · 加载 roots 上限与保存一致（40），不会悄悄截断第 9 个之后的 handshake 后缀');
 
@@ -1617,6 +1629,189 @@ async function run() {
   const brokenDel = sDel.replace("  if (pInfo) {\n    /* 撤销 =", "  if (false) {\n    /* 撤销 =");
   check(/if \(false\) \{/.test(brokenDel),
     'S16 · 反向对照：关掉撤销分支，S7 会真的失败');
+
+  /* ── T. 合作后缀限时统一价：50 NL → 12/31 后 150 NL ─────────────────── */
+  const tLib = read('src/lib/reservedNl.ts');
+  const tIndex = read('src/index.ts');
+  const tEnergy = read('src/routes/energy.ts');
+  const tPartner = read('src/routes/partner.ts');
+  const tReg = read('src/app/legacy/register.ts');
+  const tAdmin = read('src/app/legacy/admin.ts');
+  const tDocs = read('docs-src/api-console.md');
+  const tDocsEn = read('docs-src/en/api-console.md');
+
+  const setSetting = (k: string, v: string) => {
+    raw.prepare('INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
+      .run(k, v);
+    invalidateSettings();
+  };
+  const realNow = Date.now;
+  const atTime = (t: number) => { (Date as any).now = () => t; invalidateSettings(); };
+
+  /* T1~T3：纯函数边界（北京时间 2027-01-01 00:00 = UTC 12-31 16:00） */
+  const beforeEnd = partnerScheduledPrice(null, PARTNER_PROMO_END_MS - 1);
+  const atEnd = partnerScheduledPrice(null, PARTNER_PROMO_END_MS);
+  const afterEnd = partnerScheduledPrice(null, PARTNER_PROMO_END_MS + 86400000);
+  check(beforeEnd.price === 50 && beforeEnd.phase === 'promo' && beforeEnd.nextPrice === 150,
+    'T1 · 12/31 23:59:59（北京）仍是 50 NL / promo，下一档 150');
+  check(atEnd.price === 150 && atEnd.phase === 'regular'
+    && afterEnd.price === 150 && afterEnd.phase === 'regular',
+    'T2 · 2027-01-01 00:00（北京）整点起自动 150 NL / regular，次日仍是 150');
+  check(new Date(PARTNER_PROMO_END_MS).toISOString() === '2026-12-31T16:00:00.000Z'
+    && beforeEnd.endsAt === PARTNER_PROMO_END_MS,
+    'T3 · 截止点是 UTC 12-31 16:00，正好北京 1/1 00:00，没按 UTC 日界切错');
+
+  /* T4~T6：nlOfferOf 真跑两个时刻（所有合作后缀同价，本站后缀不受影响） */
+  atTime(PARTNER_PROMO_END_MS - 1000);
+  const tFj = await nlOfferOf(env, 'tcase', false, true, 'fj.kg');
+  const tAwa = await nlOfferOf(env, 'tcase', false, true, 'awa.bz');
+  const t3f = await nlOfferOf(env, 'tcase', false, true, '3fmc');
+  const tOwn = await nlOfferOf(env, 'tcase', false, true, 'noxc.uk');
+  check(tFj.price === 50 && tAwa.price === 50 && t3f.price === 50
+    && tFj.partnerMode && tAwa.partnerMode && t3f.partnerMode
+    && tFj.partnerPhase === 'promo' && tFj.partnerNextPrice === 150,
+    'T4 · 真跑：fj.kg / awa.bz / 3fmc 全部 50 NL，含 web3 单标签，附限时元信息');
+  check(!tOwn.partnerMode && tOwn.partnerPrice === 0,
+    'T5 · 本站自有后缀不受限时价影响，仍走积分');
+  atTime(PARTNER_PROMO_END_MS + 1000);
+  const tFj2 = await nlOfferOf(env, 'tcase', false, true, 'fj.kg');
+  const tAwa2 = await nlOfferOf(env, 'tcase', false, true, 'awa.bz');
+  check(tFj2.price === 150 && tAwa2.price === 150
+    && tFj2.partnerPhase === 'regular' && tFj2.partnerNextPrice === 50,
+    'T6 · 真跑：零点后全部 150 NL，fj.kg 不再享受特殊价');
+
+  /* T7：老库残留 500/100 定价表必须被覆盖（线上正是这种情况） */
+  atTime(PARTNER_PROMO_END_MS - 1000);
+  setSetting('nl_partner_nl_prices', 'fj.kg=500,awa.bz=100,3fmc=100,mikufans=100');
+  const tOldFj = await nlOfferOf(env, 'tcase', false, true, 'fj.kg');
+  const tOldAwa = await nlOfferOf(env, 'tcase', false, true, 'awa.bz');
+  check(tOldFj.price === 50 && tOldAwa.price === 50,
+    'T7 · 老库里写死的 fj.kg=500 / 其它=100 被统一价覆盖，不会显示错价');
+
+  /* T8：表价 0 仍然是「关闭该后缀」，不被统一价强行打开 */
+  setSetting('nl_partner_nl_prices', 'fj.kg=50,awa.bz=50,3fmc=0,mikufans=50');
+  const tClosed = await nlOfferOf(env, 'tcase', false, true, '3fmc');
+  const tOpen = await nlOfferOf(env, 'tcase', false, true, 'mikufans');
+  check(!tClosed.partnerMode && tClosed.price !== 50 && tOpen.price === 50,
+    'T8 · 定价表 0 = 关闭该后缀仍有效，其它后缀照常 50 NL');
+
+  /* T9：settings 可覆盖三档配置（默认就是站长口径，这里只证明链路通） */
+  setSetting('nl_partner_promo_price', '30');
+  const tOverride = await nlOfferOf(env, 'tcase', false, true, 'fj.kg');
+  check(tOverride.price === 30 && tOverride.partnerPhase === 'promo',
+    'T9 · settings 覆盖促销价后 nlOfferOf 立即跟随（同一份 settingsCache）');
+  raw.prepare('DELETE FROM settings WHERE key = ?').run(PARTNER_PRICE_KEYS.promo);
+  invalidateSettings();
+
+  /* T10~T11：/check 与「积分申请拦截」两个时刻都跟报价同源 */
+  setSetting('nl_partner_nl_prices', 'fj.kg=50,awa.bz=50,3fmc=50,mikufans=50');
+  asUser(2);
+  atTime(PARTNER_PROMO_END_MS - 1000);
+  r = await j(await get('/api/subdomains/check?label=tcheck&root=fj.kg'));
+  const tCheckPromo = r.nlReserve?.price;
+  r = await j(await post('/api/subdomains', { label: 'tblock', root: 'fj.kg' }));
+  const tBlockPromo = Number(r.nlPrice);
+  atTime(PARTNER_PROMO_END_MS + 1000);
+  r = await j(await get('/api/subdomains/check?label=tcheck2&root=fj.kg'));
+  const tCheckRegular = r.nlReserve?.price;
+  r = await j(await post('/api/subdomains', { label: 'tblock2', root: 'fj.kg' }));
+  const tBlockRegular = Number(r.nlPrice);
+  check(tCheckPromo === 50 && tBlockPromo === 50,
+    'T10 · 促销期 /check 与积分申请拦截都回 50 NL（不会出现页面 50、拦截 500）');
+  check(tCheckRegular === 150 && tBlockRegular === 150,
+    'T11 · 常规期 /check 与积分申请拦截都回 150 NL');
+
+  /* T12：后台「从 Zerexa 加载后缀」返回统一价与限时元信息 */
+  asUser(1);
+  atTime(PARTNER_PROMO_END_MS - 1000);
+  r = await j(await post('/api/admin/partner/roots', {}));
+  const tRootsPrices = r.prices || {};
+  check(r.success === true && Number(r.defaultPrice) === 50
+    && r.scheduled?.price === 50 && r.scheduled?.phase === 'promo'
+    && r.scheduled?.regularPrice === 150
+    && Object.keys(tRootsPrices).length >= 2
+    && Object.values(tRootsPrices).every((x: any) => Number(x) === 50 || Number(x) === 0),
+    'T12 · 后台拉取后缀返回当前统一价 50 + 12/31 后 150 的元信息，无残留 500/100');
+  atTime(PARTNER_PROMO_END_MS + 1000);
+  r = await j(await post('/api/admin/partner/roots', {}));
+  check(r.success === true && Number(r.defaultPrice) === 150
+    && r.scheduled?.phase === 'regular',
+    'T12b · 零点后再拉一次后台，统一价自动变 150，无需改后台');
+
+  /* T13：后台保存把旧价规范化（P 段已提交过旧值，这里显式再验一次） */
+  atTime(PARTNER_PROMO_END_MS - 1000);
+  await j(await post('/api/admin/partner/config', {
+    roots: 'fj.kg, awa.bz, 3fmc, mikufans',
+    partnerNlPrices: 'fj.kg=500,awa.bz=100,3fmc=100,mikufans=100',
+    displayRoots: false,
+  }));
+  const tCfgNl = await reservedNlConfig(env);
+  check(Object.values(tCfgNl.partnerPrices).every((x) => x === 50),
+    'T13 · 后台保存旧 500/100 会规范化成 50，settings 里不再留错价');
+
+  /* T14~T16：/api/config 下发 + 前端 + 下单锁价（静态防回流） */
+  check(/partnerScheduledPrice\(reservedNl\.partnerSchedule, Date\.now\(\)\)/.test(tIndex)
+    && /partnerNlPrice: partnerNow\.price/.test(tIndex)
+    && /partnerNlPhase: partnerNow\.phase/.test(tIndex)
+    && /partnerNlPromoEndAt: partnerNow\.endsAt/.test(tIndex)
+    && /partnerEffectivePrices\[d\] = tablePrice === 0 \? 0 : partnerNow\.price/.test(tIndex),
+    'T14 · /api/config 一次算好当前价并规范化整张价格表，注册页与下单同源');
+  check(/cfg\.partnerNlPrice/.test(tReg) && /PARTNER_NL_PHASE === 'promo'/.test(tReg)
+    && /限时/.test(tReg) && /50 NL/.test(tAdmin) && /150 NL/.test(tAdmin),
+    'T15 · 注册页显示当前价 + 限时标记，后台文案写明 50 → 150');
+  const tSettleStart = tEnergy.indexOf('async function settle');
+  const tSettleBody = tEnergy.slice(tSettleStart,
+    tEnergy.indexOf("app.get('/config'", tSettleStart));
+  check(tSettleStart > 0 && tSettleBody.length > 1000
+    && /const amount = offer\.price/.test(tEnergy)
+    && /INSERT INTO nodeloc_energy_orders/.test(tEnergy)
+    && /Number\(o\.amount\)/.test(tSettleBody)
+    && !/nlOfferOf\(/.test(tSettleBody),
+    'T16 · 下单把当时报价锁进 orders.amount，确认阶段只读订单金额不重算报价');
+
+  /* T17：文档与复盘 */
+  check(/50 NL/.test(tDocs) && /150 NL/.test(tDocs)
+    && /50 NL/.test(tDocsEn) && /150 NL/.test(tDocsEn)
+    && /Z\.34/.test(read('README.md')),
+    'T17 · 中英文档与 README Z.34 同步限时价口径');
+
+  /* T21~T23：缓存不能把旧阶段的价格留到新阶段（否则页面 50、下单 150） */
+  const tCacheLib = read('src/lib/configCache.ts');
+  const tSaver = read('src/middleware/d1Saver.ts');
+  atTime(PARTNER_PROMO_END_MS - 1000);
+  setConfigCache({ partnerNlPrice: 50, partnerNlPromoEndAt: PARTNER_PROMO_END_MS,
+    partnerNlPromoPrice: 50, partnerNlRegularPrice: 150 });
+  atTime(PARTNER_PROMO_END_MS + 1000);
+  check(getConfigCache() === null,
+    'T21 · 真跑：isolate 的 5 分钟 /api/config 缓存在跨零点后立即作废重算');
+  check(configCacheControl(PARTNER_PROMO_END_MS, PARTNER_PROMO_END_MS - 1000) === 'no-store'
+    && configCacheControl(PARTNER_PROMO_END_MS, PARTNER_PROMO_END_MS - 200000) === 'public, max-age=60',
+    'T22 · 切换点前后 2 分钟返回 no-store，平时仍是 60 秒 public 缓存');
+  check(/partnerNlPrice\) !== expected\) return null/.test(tCacheLib)
+    && /configCacheControl\(Number\(cfgData\?\.partnerNlPromoEndAt/.test(tIndex)
+    && /includes\('no-store'\)\) return;/.test(tSaver),
+    'T23 · isolate 失效 / 响应头 / 边缘缓存三层都接了阶段防护');
+  invalidatePublicConfig();
+
+  /* 反向对照 */
+  const brokenSched = tLib.replace('const phase: \'promo\' | \'regular\' = now < endsAt ? \'promo\' : \'regular\';',
+    'const phase: \'promo\' | \'regular\' = \'promo\';');
+  check(/= 'promo';/.test(brokenSched)
+    && /now < endsAt \? 'promo' : 'regular'/.test(tLib),
+    'T18 · 反向对照：把阶段写死 promo，T2/T6 会真的失败');
+  const brokenOffer = tLib.replace('const partnerPrice = tablePrice === 0 ? 0 : scheduled.price;',
+    'const partnerPrice = tablePrice;');
+  check(/const partnerPrice = tablePrice;/.test(brokenOffer)
+    && /const partnerPrice = tablePrice === 0 \? 0 : scheduled\.price;/.test(tLib),
+    'T19 · 反向对照：不覆盖老定价表，T7 会真的失败（线上仍显示 500 NL）');
+  const brokenSettle = tEnergy.replace('const amount = offer.price;', 'const amount = 150;');
+  check(/const amount = 150;/.test(brokenSettle) && /const amount = offer\.price/.test(tEnergy),
+    'T20 · 反向对照：下单价写死 150，跨零点锁价语义会被破坏');
+
+  /* 复位：真实时间 + 干净定价表 + 清 config 缓存，避免影响 H 段 */
+  invalidatePublicConfig();
+  (Date as any).now = realNow;
+  setSetting('nl_partner_nl_prices', 'fj.kg=50,awa.bz=50,3fmc=50,mikufans=50');
 
   /* ── H. 静态防回流 + 零硬编码令牌 + 反向对照 ───────────────────── */
   const idx = read('src/index.ts');

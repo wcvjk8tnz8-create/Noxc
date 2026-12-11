@@ -19,7 +19,29 @@ export const CONFIG_TTL = 300_000;
 export const CONFIG_CACHE_CONTROL = 'public, max-age=60';
 
 export function getConfigCache(): any | null {
-  return cache && Date.now() - cache.at < CONFIG_TTL ? cache.data : null;
+  if (!cache || Date.now() - cache.at >= CONFIG_TTL) return null;
+  /* ★ 限时价切换点（Z.34）：整份 /api/config 缓存里带着当时的合作后缀
+     统一价。若此刻该有的价已经跨阶段（50 → 150 或反向），这份缓存必须
+     立刻作废重算，否则页面会抱着旧价最长 5 分钟，而下单接口已按新价
+     扣款 —— 正是「页面显示一个价、实际扣另一个价」。纯本地比较，0 次 D1。 */
+  const d: any = cache.data;
+  if (d && Number(d.partnerNlPrice) > 0) {
+    const endsAt = Number(d.partnerNlPromoEndAt || 0);
+    const promo = Number(d.partnerNlPromoPrice || 0);
+    const regular = Number(d.partnerNlRegularPrice || 0);
+    if (endsAt > 0 && promo > 0 && regular > 0) {
+      const expected = Date.now() < endsAt ? promo : regular;
+      if (Number(d.partnerNlPrice) !== expected) return null;
+    }
+  }
+  return cache.data;
 }
 export function setConfigCache(data: any): void { cache = { at: Date.now(), data }; }
 export function invalidatePublicConfig(): void { cache = null; }
+
+/** 切换点前后 2 分钟不下发可缓存响应：边缘 Cache API 与浏览器各 60 秒
+ *  缓存本来会留下「零点后 60 秒仍显示 50 NL」的窗口，这里直接关掉。 */
+export function configCacheControl(endsAt: number, now: number = Date.now()): string {
+  return endsAt > 0 && Math.abs(now - endsAt) < 120_000
+    ? 'no-store' : CONFIG_CACHE_CONTROL;
+}

@@ -21,7 +21,7 @@ import {
 import { invalidateSettings, readSetting } from '../lib/settingsCache.js';
 import {
   RESERVED_NL_KEYS, parsePartnerNlPrices, serializePartnerNlPrices,
-  PARTNER_NL_DEFAULT_PRICES,
+  PARTNER_NL_DEFAULT_PRICES, partnerScheduledPrice, reservedNlConfig,
 } from '../lib/reservedNl.js';
 import { listRoots, defaultRoot, normalizeDomain, matchRoot } from '../lib/roots.js';
 import { verifyApiKey, extractApiKey, listApiKeys } from '../lib/apiKeys.js';
@@ -112,17 +112,21 @@ partnerAdminRoutes.post('/partner/config', async (c) => {
     ? Object.fromEntries(Object.entries(b.rootKinds).slice(0, 40)
         .map(([k, v]) => [normalizeDomain(k), String(v).slice(0, 20)]))
     : cfg.rootKinds;
-  /* 合作后缀 NL 定价：后台「应用所选后缀」会连价格一起提交。
-     没显式给价格的新后缀按默认 100 NL 补齐；fj.kg 首次给 500 NL。
-     写进 settings 让 reservedNl.ts 的 nlOfferOf（/check / 下单 / 查单）
-     与注册页看到的是同一份真值。 */
+  /* 合作后缀 NL 定价（2026-12-11 站长口径）：所有后缀统一按限时价，
+     50 NL 到 12/31（北京时间），之后 150 NL。服务端按 Date.now() 自动切，
+     不依赖后台手动改价。这张表从此只承担「0 = 关闭该后缀」一个语义，
+     其余值在保存时一律规范化成当前阶段的统一价，避免老库残留的
+     fj.kg=500 / 其它=100 让后台与注册页显示错价。 */
   const rawPrices = b.partnerNlPrices === undefined
     ? await readSetting(c.env, RESERVED_NL_KEYS.partnerPrices)
     : String(b.partnerNlPrices);
   const priceMap: Record<string, number> = (rawPrices === undefined || String(rawPrices).trim() === '')
     ? { ...PARTNER_NL_DEFAULT_PRICES } : parsePartnerNlPrices(rawPrices);
+  const cfgNl = await reservedNlConfig(c.env);
+  const scheduled = partnerScheduledPrice(cfgNl.partnerSchedule, Date.now());
   for (const r of roots) {
-    if (!Object.prototype.hasOwnProperty.call(priceMap, r)) priceMap[r] = 100;
+    const cur = priceMap[r];
+    priceMap[r] = cur === 0 ? 0 : scheduled.price;
   }
   /* 只保留本次开放的后缀：取消勾选的后缀不该继续留在定价表里 */
   for (const k of Object.keys(priceMap)) {
@@ -211,6 +215,13 @@ partnerAdminRoutes.post('/partner/roots', async (c) => {
   const rawPrices = await readSetting(c.env, RESERVED_NL_KEYS.partnerPrices);
   const prices = (rawPrices === undefined || String(rawPrices).trim() === '')
     ? { ...PARTNER_NL_DEFAULT_PRICES } : parsePartnerNlPrices(rawPrices);
+  const cfgNlRoots = await reservedNlConfig(c.env);
+  const scheduledRoots = partnerScheduledPrice(cfgNlRoots.partnerSchedule, Date.now());
+  const effectivePrices: Record<string, number> = {};
+  for (const d of out.roots.map((x: any) => String(x.domain || ''))) {
+    if (!d) continue;
+    effectivePrices[d] = prices[d] === 0 ? 0 : scheduledRoots.price;
+  }
   return ok(c, {
     roots: out.roots,
     kinds: out.kinds,
@@ -218,8 +229,13 @@ partnerAdminRoutes.post('/partner/roots', async (c) => {
     hostedDns: out.hostedDns,
     nameservers: out.nameservers,
     configured: cfg.roots,
-    prices,
-    defaultPrice: 100,
+    prices: effectivePrices,
+    defaultPrice: scheduledRoots.price,
+    scheduled: {
+      price: scheduledRoots.price, phase: scheduledRoots.phase,
+      promoPrice: scheduledRoots.promoPrice, regularPrice: scheduledRoots.regularPrice,
+      endsAt: scheduledRoots.endsAt, endsAtIso: scheduledRoots.endsAtIso,
+    },
     message: out.message,
   });
 });

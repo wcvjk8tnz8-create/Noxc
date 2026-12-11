@@ -373,8 +373,8 @@ export const createDomainCore = async (c, u, body, opts: any = {}) => {
        exclusive，也不能让用户用积分 / 免费 / 优惠码把域名拿走。 */
     if (visiblePartner) {
       return fail(c,
-        `合作方域名必须使用 NodeLoc 能量收银台兑换（${nl.price || 100} NL / 个），请在注册页点「用 NL 兑换」`,
-        409, { nlRequired: true, nlPrice: nl.price || 100, partnerRequired: true });
+        `合作方域名必须使用 NodeLoc 能量收银台兑换（${nl.price || nl.partnerPrice || 100} NL / 个），请在注册页点「用 NL 兑换」`,
+        409, { nlRequired: true, nlPrice: nl.price || nl.partnerPrice || 100, partnerRequired: true });
     }
   }
   if (!lk.available) return fail(c, lk.message, 409);

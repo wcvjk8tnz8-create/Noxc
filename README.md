@@ -3730,6 +3730,10 @@ settings 分支无残留、真跑 `/api/domains` 拉取去重与第三方标记�
 
 #### Z.32.9 · Zerexa 域名定价：fj.kg 500 NL、其它 100 NL、必须 NL 支付（2026-12-10）
 
+> ⚠️ **本节价格已被 Z.34 的「限时统一价」取代**：2026-12-11 起所有合作后缀
+> 统一 50 NL（至 12/31），2027-01-01 起自动 150 NL。以下 500/100 仅保留作
+> 历史实现记录（定价表如今只用于 `0 = 关闭后缀`）。
+
 **触发**：站长与 user94 的聊天截图 —— 「至于 fj.kg 多少能量一个」→「你设置即可」，
 「ok 那就 500nl 进我帐还是进你帐」→「进我账还算啥合作 / 进我账就是单纯融合了 /
 你价格随便调都可以」。以及「它们家有 web3/handshake 域名，例如 xxx.3fmc xxx.mikufans」。
@@ -3902,3 +3906,48 @@ WebGL2 组件库；直接引入会新增前端依赖、给每个按钮挂 canvas
 （单一真源 / 四处注入 / 玻璃契约 / 5 层架构不破坏 / 选中态豁免 /
 零布局改动 / 三条降级链路 / 零外部依赖 / 4 条反向对照）。
 既有 22 套回归全绿，schema.sql 未改。
+
+
+#### Z.34 · 合作后缀限时统一价：50 NL → 12/31 后 150 NL（2026-12-11）
+
+**触发**：站长「fj.kg和所有的改成50nl 限时到12/31 12/31过后 价格改成150nl/个」。
+
+**口径**
+- **所有**合作后缀统一价：`fj.kg`、`awa.bz`，以及 `3fmc` / `mikufans`
+  等 web3 / handshake 单标签后缀，不再分 500 / 100 两档
+- 促销：**50 NL / 个**，到 **2026-12-31 含当天（北京时间 UTC+8）**
+- 常规：**150 NL / 个**，从 **2027-01-01 00:00（UTC+8）** 起
+- 判定点写成 `2026-12-31T16:00:00Z`（= 北京 2027-01-01 00:00），
+  服务端按 `Date.now()` 实时比较；不写库、不挂 cron、不需要人工来改，
+  **早上不用谁来「铲除」**，到点自动生效
+
+**实现（单一真源）**
+- `reservedNl.ts` 新增 `PARTNER_PROMO_PRICE=50` / `PARTNER_REGULAR_PRICE=150`
+  / `PARTNER_PROMO_END_ISO` 与纯函数 `partnerScheduledPrice(schedule, now)`。
+  三个数可用 settings 覆盖（`nl_partner_promo_price` /
+  `nl_partner_regular_price` / `nl_partner_promo_end`），默认值即站长口径；
+  读的是同一份 `settingsCache`，**0 次额外 D1**。
+- `nlOfferOf()` 对合作后缀一律用当前阶段价，覆盖老库里残留的
+  `fj.kg=500` / `awa.bz=100`；定价表从此只保留 `0 = 关闭该后缀` 语义。
+- `/api/config` 一次算好 `partnerNlPrice` / `partnerNlPhase` /
+  `partnerNlPromoEndAt` / `partnerNlRegularPrice` 与规范化的
+  `partnerNlPrices`，注册页展开网格显示当前价 + 「限时」标记。
+- 后台 `/partner/config` 保存与 `/partner/roots` 拉取都规范化成当前统一价，
+  并在「合作方接入」页显示「限时 50 NL · 12/31 后恢复 150 NL」。
+- **下单锁价**：`energy.ts` 把 `offer.price` 写进
+  `nodeloc_energy_orders.amount`，确认阶段（`settle`）只读订单金额、
+  不重算报价。所以 12/31 23:59 下单 50 NL、1/1 之后付款仍按 50 NL 发货；
+  1/1 之后的新单才是 150 NL。
+- 积分申请兜底文案里的写死 `100` 改成取 `nl.partnerPrice`，不再误导。
+- **缓存三层防护**（否则会出现切换点后「页面仍显示 50、下单已按 150」）：
+  `configCache.getConfigCache()` 拿缓存时按 `partnerNlPromoEndAt` 复核当前
+  应处阶段，跨阶段立刻作废重算（消除 5 分钟 isolate 窗口）；
+  `/api/config` 在截止点前后 2 分钟返回 `no-store`；
+  `d1Saver` 见到 `no-store` 就不写 60 秒边缘缓存。平时缓存口径不变，
+  **0 次额外 D1**。
+
+**验证**：合作专项新增 T 段（真跑 `nlOfferOf` / `/check` / 普通积分申请
+拦截 / 后台 roots / `/api/config` 下发，mock `Date.now()` 逐毫秒测
+`endsAt-1 = 50` 与 `endsAt = 150`、覆盖老库 500/100 定价表、单标签后缀同价、
+表价 0 仍关闭、settings 覆盖生效、下单锁价静态断言与反向对照）。
+全量 48 套回归（44 TS + 4 Python 实拍）全绿，含 D1 / 边缘缓存专项；schema.sql 未改。

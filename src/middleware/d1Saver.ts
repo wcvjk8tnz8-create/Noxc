@@ -81,6 +81,9 @@ export async function d1Saver(c: any, next: () => Promise<void>): Promise<any> {
   try {
     const res: Response = c.res;
     if (!res || res.status !== 200 || res.headers.has('set-cookie')) return;
+    /* /api/config 在限时价切换点前后会主动返回 no-store：此时既不写边缘
+       缓存、也不把响应头改回 public，否则 60 秒边缘缓存会让页面显示旧价。 */
+    if ((res.headers.get('Cache-Control') || '').includes('no-store')) return;
     /* Cache API 对 `private` 响应不放行缓存；这些接口本就是公开数据（/api/config
        已有 publicCors），统一改成 public：原响应给浏览器、副本给边缘缓存，
        两边共用同一份口径，不会出现「边缘存了浏览器却没存」。 */

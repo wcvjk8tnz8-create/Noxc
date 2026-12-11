@@ -10,9 +10,10 @@ import { emailRuleHint, emailRuleOf } from './lib/emailRule.js';
 import { DEFAULT_FOOTER_ICP_HTML } from './lib/footerIcp.js';
 import { DEFAULT_FOOTER_CONTACT_HTML } from './lib/footerContact.js';
 import { reservedLabelsOf } from './lib/reserved.js';
-import { reservedNlConfig, RESERVED_NL_DEFAULT_PRICE, PARTNER_NL_DEFAULT_PRICE, PARTNER_NL_DEFAULT_PRICES } from './lib/reservedNl.js';
+import { reservedNlConfig, RESERVED_NL_DEFAULT_PRICE, PARTNER_NL_DEFAULT_PRICE,
+  PARTNER_NL_DEFAULT_PRICES, partnerScheduledPrice, DEFAULT_PARTNER_PRICE_SCHEDULE } from './lib/reservedNl.js';
 import { publicStats, invalidatePublicStats } from './lib/publicStats.js';
-import { getConfigCache, setConfigCache, CONFIG_CACHE_CONTROL, invalidatePublicConfig } from './lib/configCache.js';
+import { getConfigCache, setConfigCache, CONFIG_CACHE_CONTROL, configCacheControl, invalidatePublicConfig } from './lib/configCache.js';
 import { pickSettings, invalidateSettings } from './lib/settingsCache.js';
 import { parsePausedRoots } from './lib/applyGate.js';
 import { nodelocEnabled } from './lib/nodeloc.js';
@@ -258,6 +259,7 @@ async function buildConfigData(c: any) {
       allNames: false, exclusive: true, pointsPerEnergy: 3,
       partnerEnabled: true, partnerPrices: { ...PARTNER_NL_DEFAULT_PRICES },
       partnerDefaultPrice: PARTNER_NL_DEFAULT_PRICE,
+      partnerSchedule: { ...DEFAULT_PARTNER_PRICE_SCHEDULE },
       partnerRoots: [], partnerChannelEnabled: false,
       channelEnabled: false, anyChannelEnabled: false,
     })),
@@ -276,6 +278,15 @@ async function buildConfigData(c: any) {
      hidden 时注册页、首页、/check、开放 API /roots 全部看不到。 */
   const rootDomains = [...effectiveRoots, ...partnerRootsVisible.filter((d) => !effectiveRoots.includes(d))];
 
+  /* 合作后缀一律按「此刻」的限时统一价，覆盖老库里残留的
+     fj.kg=500 / 其它=100 定价表；表里显式 0 仍表示关闭该后缀。 */
+  const partnerNow = partnerScheduledPrice(reservedNl.partnerSchedule, Date.now());
+  const partnerEffectivePrices: Record<string, number> = {};
+  for (const d of partnerRootsVisible) {
+    const tablePrice = (reservedNl.partnerPrices || {})[d];
+    partnerEffectivePrices[d] = tablePrice === 0 ? 0 : partnerNow.price;
+  }
+
   return {
     signupEmailRule: emailRule,
     signupEmailHint: emailRuleHint(emailRule),
@@ -283,14 +294,25 @@ async function buildConfigData(c: any) {
     rootDomains,
     /* 公开可读的合作后缀信息与控制台地址（绝不含令牌 / 端点细节） */
     partnerRoots: partnerRootsVisible,
+    /* ★ 合作后缀限时统一价：服务端按当前时刻算一次，下面所有下发字段
+       与 nlOfferOf（/check / 下单 / 查单）用同一个 partnerScheduledPrice，
+       切换零点不会出现「页面 50 NL、下单 150 NL」。 */
     /* 后缀类型标注（web3 / handshake / psl / dns / third）与 NL 价格，
-       注册页据此在展开网格里标注类型、显示「500 NL / 100 NL」 */
+       注册页据此在展开网格里标注类型、显示当前统一价 */
     partnerRootKinds: partnerCfg ? (partnerCfg.rootKinds || {}) : {},
     /* 与 nlOfferOf（/check、下单、查单确认）共用同一份 reservedNlConfig，
        不再另从 CONFIG_KEYS 的 s 里读 —— 那个列表没收录这个 key，
        会让后台改过的价格永远下发不出去。 */
-    partnerNlPrices: reservedNl.partnerPrices || { ...PARTNER_NL_DEFAULT_PRICES },
-    partnerNlDefaultPrice: reservedNl.partnerDefaultPrice ?? PARTNER_NL_DEFAULT_PRICE,
+    partnerNlPrices: partnerEffectivePrices,
+    partnerNlDefaultPrice: partnerNow.price,
+    /* 限时价元信息：注册页/后台据此显示「限时 50 NL · 12/31 后 150 NL」 */
+    partnerNlPrice: partnerNow.price,
+    partnerNlPhase: partnerNow.phase,
+    partnerNlPromoPrice: partnerNow.promoPrice,
+    partnerNlRegularPrice: partnerNow.regularPrice,
+    partnerNlNextPrice: partnerNow.nextPrice,
+    partnerNlPromoEndAt: partnerNow.endsAt,
+    partnerNlPromoEndIso: partnerNow.endsAtIso,
     partnerConsoleUrl: partnerCfg ? partnerCfg.consoleUrl : '',
     partnerName: partnerCfg ? partnerCfg.partnerName : '',
     // 系统保留名称：公开名单，注册页 / WHOIS 可即时提示；管理员仍可自建
@@ -397,8 +419,9 @@ async function configData(c: any, bypass = false) {
 app.get('/api/config', async (c) => {
   /* 后台保存后前端会带 ?_=<ts> 强制刷新：必须绕过 isolate 缓存，
      否则落到旧 isolate 会返回 30 秒内的旧配置，破坏「保存即生效」。 */
-  const res = ok(c, await configData(c, !!c.req.query('_')));
-  res.headers.set('Cache-Control', CONFIG_CACHE_CONTROL);
+  const cfgData: any = await configData(c, !!c.req.query('_'));
+  const res = ok(c, cfgData);
+  res.headers.set('Cache-Control', configCacheControl(Number(cfgData?.partnerNlPromoEndAt || 0)));
   return res;
 });
 
