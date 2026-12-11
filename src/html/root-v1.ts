@@ -1,11 +1,12 @@
 /** v-1.top 根域名落地页（自包含，供静态托管导出或 Worker 按 Host 直出） */
 import { reverieRootCss } from './reverieRootCss.js';
 import { techRootCss } from './techRootCss.js';
+import { liquidGlassCss } from './liquidGlassCss.js';
 import { CLOUD_INLINE_SCRIPT } from './cloudInline.js';
 import { ANNOUNCEMENT_CSS, ANNOUNCEMENT_BODY, ANNOUNCEMENT_JS } from './announcement.js';
 
 export const v1TopHtml = String.raw`<!doctype html>
-<html lang="en">
+<html lang="en" data-lg-root="1">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -225,6 +226,9 @@ ${reverieRootCss}
 </style>
 <style id="td-tech">
 ${techRootCss}
+</style>
+<style id="td-liquid-glass-buttons">
+${liquidGlassCss}
 </style>
 ${ANNOUNCEMENT_CSS}
 </head>

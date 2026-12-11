@@ -3862,3 +3862,43 @@ Cloudflare Zone 写记录，而 `fujian.fj.kg` 根本不是本站 zone，于是�
 托管逐字段 + Bearer、本地登记、撤销改回默认 NS、对方 502 零落库、
 本站域名零对方请求、旧报错文案已撤、两条反向对照；
 既有 20 套回归全绿。schema.sql 未改。
+
+
+#### Z.33 · 全站按钮改用 Liquid Glass 玻璃材质（2026-12-11）
+
+**触发**：站长给了 `liquidglass.onemorethink.dev` 的 GlassButton 截图
+（WebGL2 React 组件库），要求「把所有按钮改成这个 liquid glass」。
+
+**取舍（如实说）**：本站不是 Next / shadcn / Tailwind 工程，也没有装那个
+WebGL2 组件库；直接引入会新增前端依赖、给每个按钮挂 canvas，移动端几十个
+按钮会很卡。所以用**纯 CSS 复刻玻璃材质**：半透明渐变 + `backdrop-filter`
+背景折射 + 顶部高光内阴影 + 细亮边 + hover 光变，视觉对齐截图，
+零依赖、零 WebGL、零运行时请求。
+
+**实现**
+- 单一真源 `src/html/liquidGlassCss.ts` 导出 `String.raw` CSS 常量；四处注入：
+  SPA 在 `main.tsx` 渲染前注入 `<style id="noxc-lg-buttons">`、
+  `/energy` 与 `/api-console` 的内联 `<style>` 末尾拼接、
+  `meoy.top` / `v-1.top` 两个独立 HTML 的 head 内联。
+- **刻意不新增 CSS import**：`main.tsx` 仍是既有 5 层、形态层最后加载
+  （health-check / 能量支付页 / API 控制台三套回归都锁这条契约），
+  M3 形态层依旧零颜色字面量。删掉注入段即可整体回滚。
+- 色值集中在 `--lgb-*` 令牌，明暗两套：SPA 只跟 `data-theme`，
+  独立页跟 `prefers-color-scheme`（且 `data-theme="light"` 优先）。
+  两个根页的 `<html>` 带 `data-lg-root="1"`，把系统深色分支限定在根页 ——
+  否则「系统深色 + 用户在 SPA 手动选亮色」会把按钮误染成深色玻璃。
+- 主按钮是 tinted 蓝玻璃（对应 `material="tinted"`）；danger / ok
+  保留语义文字色；禁用与「暂停申请」玻璃退场；`:focus-visible` 保留。
+- **只换材质**：不写 padding / font-size / width / height / border-radius /
+  display 的 `!important`，所有皮肤原有形状、尺寸与选中态不变。
+- 动效默认关闭（`data-motion="paused"`）与 `prefers-reduced-motion` 下
+  hover 完全静止；不支持 `backdrop-filter` 回退不透明浅玻璃；
+  `prefers-reduced-transparency` 关闭模糊；≤640px 把模糊从 18px 降到 10px。
+- 豁免：套餐卡 `.np-plan`、后缀选项 `.root-opt`、选项卡 `.tab/.ak-tab`、
+  验证预设 `.preset`、滑块 `tdcap-*`、OAuth `td-oauth-*` 与
+  `[data-no-glass]` 都不玻璃化，避免覆盖它们的选中态。
+
+**验证**：新增 `scripts/liquid-glass-regression.ts` 并进 CI，专项 32 项
+（单一真源 / 四处注入 / 玻璃契约 / 5 层架构不破坏 / 选中态豁免 /
+零布局改动 / 三条降级链路 / 零外部依赖 / 4 条反向对照）。
+既有 22 套回归全绿，schema.sql 未改。

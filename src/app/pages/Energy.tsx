@@ -4,6 +4,7 @@ import {
 } from '../lib/runtime';
 import { setLang as setI18nLang, currentLang, type Lang } from '../lib/i18n';
 import { energyPayCss } from '../../html/energyPayCss';
+import { liquidGlassCss } from '../../html/liquidGlassCss';
 
 /**
  * NodeLoc 能量支付 · 独立页 /energy（和 /docs 一样可直接打开 / 刷新 / 外链）
@@ -198,7 +199,7 @@ export default function EnergyPage() {
 
   return (
     <div className="page-root np-root" data-ready="1">
-      <style>{energyPayCss}</style>
+      <style>{energyPayCss + liquidGlassCss}</style>
       <div id="bg"></div>
 
       {/* 极简顶栏：不是 .topbar，不触发控制台骨架，也没有左侧栏 */}

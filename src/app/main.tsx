@@ -17,6 +17,18 @@ import './styles/captcha.css';
 import './styles/oauth.css';
 import './styles/design-system.css';
 import './styles/nodeloc-skin.css';
+import { liquidGlassCss } from '../html/liquidGlassCss';
+
+/* Liquid Glass 按钮材质：在渲染前用同源字符串注入 <style>。
+   刻意不新增 CSS import —— main.tsx 的 5 层加载顺序与「形态层最后」
+   是既有契约；这一层只换按钮材质（半透明玻璃 / 背景折射 / 高光内阴影），
+   不动尺寸、间距、圆角与布局。删掉这一段即可整体回滚。 */
+try {
+  const glassStyle = document.createElement('style');
+  glassStyle.id = 'noxc-lg-buttons';
+  glassStyle.textContent = liquidGlassCss;
+  document.head.appendChild(glassStyle);
+} catch { /* 注入失败时按钮保持原材质，页面功能不受影响 */ }
 
 /* ── 动效默认关闭 ───────────────────────────────────────────────────────
    社区反馈「网站太卡、动画效果太多」：上一轮只删了 Miku 切页过渡，历史层

@@ -4,6 +4,7 @@ import {
 } from '../lib/runtime';
 import { setLang as setI18nLang, currentLang, type Lang } from '../lib/i18n';
 import { apiConsoleCss } from '../../html/apiConsoleCss';
+import { liquidGlassCss } from '../../html/liquidGlassCss';
 
 /**
  * API 控制台 · 独立直达页 /api-console（宽幅开发者工作台）
@@ -199,7 +200,7 @@ export default function ApiConsolePage() {
 
   return (
     <div className="page-root ak-root" data-ready="1">
-      <style>{apiConsoleCss}</style>
+      <style>{apiConsoleCss + liquidGlassCss}</style>
       <div id="bg"></div>
       <div className="ak-bar">
         <div className="ak-bar-in">

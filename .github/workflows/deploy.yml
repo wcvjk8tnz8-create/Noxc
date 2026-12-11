@@ -112,6 +112,11 @@ jobs:
       - name: 首页 i18n 回归
         run: npx tsx scripts/home-i18n-regression.ts
 
+      # Liquid Glass 按钮材质：全站玻璃按钮 + 5 层架构不破坏 + 明暗/降级/豁免
+      - name: Liquid Glass 按钮材质回归
+        run: npx tsx scripts/liquid-glass-regression.ts
+
+
       # 注册邮箱规则纯函数回归：edu 漏洞已修 + @oauth.local 解封
       - name: 邮箱规则回归
         run: npx tsx scripts/email-rule-regression.ts
