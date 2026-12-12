@@ -116,10 +116,6 @@ jobs:
       - name: Liquid Glass 按钮材质回归
         run: npx tsx scripts/liquid-glass-regression.ts
 
-      # 付款成功但域名未开通的卡单：先发货后完成 / 补发 / 已退 NL 不重复
-      - name: 能量卡单闭环回归
-        run: npx tsx scripts/energy-stuck-regression.ts
-
 
       # 注册邮箱规则纯函数回归：edu 漏洞已修 + @oauth.local 解封
       - name: 邮箱规则回归
@@ -264,6 +260,10 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 24
+      # 付款成功但域名未开通的卡单：先发货后完成 / 补发 / 已退 NL 不重复
+      # 与 energy-regression 同处 Node 24 段（node:sqlite 在 Node 20 里不存在）
+      - name: 能量卡单闭环回归
+        run: npx tsx scripts/energy-stuck-regression.ts
       - name: DC 码注册抵扣回归
         run: npx tsx scripts/discount-code-regression.ts
       # NodeLoc 能量兑换：真跑 Hono + node:sqlite（同样需要 Node 24）
