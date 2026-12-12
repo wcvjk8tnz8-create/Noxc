@@ -368,4 +368,24 @@ export async function mountDashboard(_root: HTMLElement | null): Promise<void> {
   renderAll(snap, shellMe);
   // 顶栏头像与欢迎卡头像同一帧落地，不再「先默认 Miku → 再异步替换」
   renderAvatars((snap.prof && snap.prof.profile && snap.prof.profile.avatar) || '');
+
+  /* NodeLoc 收银台付款回来（/dashboard?order=…&state=ok&fqdn=xxx）：
+     页面已渲染完才弹提示，避免被首屏刷新吞掉。带 state 才认，
+     不影响 /dashboard?apply=xxx 那种跳注册页的老入口。 */
+  (function () {
+    const ps = new URLSearchParams(location.search);
+    const payState = ps.get('state');
+    if (!payState) return;
+    const fqdn = ps.get('fqdn') || '';
+    const tip = ps.get('msg') || '';
+    if (payState === 'ok') {
+      toast(fqdn ? `兑换成功，${fqdn} 已在「我的域名」中` : '兑换成功，域名已开通');
+    } else if (payState === 'pending') {
+      toast(fqdn ? `${fqdn} 的付款还在确认中，稍后刷新即可` : '付款确认中，请稍后刷新', 'err');
+    } else {
+      toast(tip || '付款未完成，请到能量兑换页查看订单', 'err');
+    }
+    /* 清掉 query：刷新不重复弹提示，订单号也不留在地址栏 */
+    try { history.replaceState(null, '', location.pathname); } catch { /* 忽略 */ }
+  })();
 }
