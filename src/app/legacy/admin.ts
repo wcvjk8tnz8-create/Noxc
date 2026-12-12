@@ -1933,17 +1933,23 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
       const statusText = (s: string) => ({
         pending: '待支付 / 处理中', completed: '已完成', failed: '失败',
         refunded: '已退款', cancelled: '已撤销', disputed: '争议冻结（待追回）',
-        expired: '已过期',
+        expired: '已过期', redeeming: '付款已确认 · 开通中',
       } as Record<string, string>)[s] || s;
       async function loadEnergyOrders() {
         const box = document.getElementById('energyOrderBox');
         if (!box) return;
         try {
           const d = await api.get('/api/admin/energy/orders');
+          const stuck = await api.get('/api/admin/energy/orders/stuck').catch(() => ({ count: 0, items: [] }));
           const items = d.items || [];
-          if (!items.length) { box.innerHTML = '<div class="hint">还没有能量订单</div>'; }
+          const stuckNote = Number(stuck?.count || 0) > 0
+            ? '<div class="hint" style="margin:0 0 8px;padding:8px 10px;border:1px solid var(--line);border-radius:8px">'
+              + '<b>⚠ ' + esc(String(stuck.count)) + ' 笔「已付款但域名未开通」待处理</b>：点对应订单的「补发域名」即可重放发货；'
+              + '<b>已经退回 NL 的单不在清单里，也不再补发、不再退款</b>。</div>'
+            : '';
+          if (!items.length) { box.innerHTML = stuckNote + '<div class="hint">还没有能量订单</div>'; }
           else {
-            box.innerHTML = '<table><thead><tr><th>订单号</th><th>用户</th><th>方向</th><th>能量 / 积分</th><th>状态</th><th>时间</th><th>操作</th></tr></thead><tbody>' +
+            box.innerHTML = stuckNote + '<table><thead><tr><th>订单号</th><th>用户</th><th>方向</th><th>能量 / 积分</th><th>状态</th><th>时间</th><th>操作</th></tr></thead><tbody>' +
               items.map((o) => '<tr>' +
                 '<td class="mono">' + esc(o.orderId) + '</td>' +
                 '<td>#' + esc(o.userId || '') + '</td>' +
@@ -1954,7 +1960,15 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
                 '<td class="nowrap" style="color:var(--muted)">' + esc(fmtTime(o.createdAt)) + '</td>' +
                 '<td>' + (o.status === 'pending' && (o.kind === 'in' || o.kind === 'refund' || o.kind === 'reserved')
                     ? '<button class="btn sm ghost" data-eact="check" data-eid="' + esc(o.orderId) + '">补查单</button> ' : '') +
-                  (o.status === 'completed' && o.kind === 'in'
+                  (o.kind === 'reserved' && !o.delivered && !/refund:/.test(String(o.detail || ''))
+                    && ['failed', 'completed', 'redeeming'].indexOf(o.status) >= 0
+                    ? '<button class="btn sm ghost" data-eact="replay" data-eid="' + esc(o.orderId) + '">补发域名</button> ' : '') +
+                  (o.kind === 'reserved' && !o.delivered && o.status !== 'refunded'
+                    && !/refund:/.test(String(o.detail || ''))
+                    ? '<button class="btn sm ghost" data-eact="markrefund" data-eid="' + esc(o.orderId) + '">标记已退 NL</button> ' : '') +
+                  (['completed', 'failed'].indexOf(o.status) >= 0
+                    && (o.kind === 'in' || (o.kind === 'reserved' && !o.delivered))
+                    && !/refund:/.test(String(o.detail || ''))
                     ? '<button class="btn sm ghost" data-eact="refund" data-eid="' + esc(o.orderId) + '">全额退款</button>' : '') +
                   (o.kind === 'out' && (o.status === 'completed' || o.status === 'disputed')
                     ? '<button class="btn sm ghost" data-eact="payback" data-eid="' + esc(o.orderId) + '">代发退回</button> ' +
@@ -1971,6 +1985,8 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
                 const r = await api.post('/api/admin/energy/orders/' + encodeURIComponent(id) + '/' + act, {});
                 settingsFeedback(
                   act === 'refund' ? '已全额退款，积分已回滚'
+                    : act === 'replay' ? ('已补发：' + (r.message || '') + '（状态 ' + (r.status || '') + '）')
+                    : act === 'markrefund' ? (r.message || '已标记「已退回 NL」，不再补发、不再退款')
                     : act === 'payback' ? ('已代发付回单 ' + (r.orderId || '')
                       + '：对方付回 ' + (r.amount || '') + ' 能量、服务端查单确认后才返还 ' + (r.points || '') + ' 积分')
                     : act === 'force' ? ('已确认追回，返还 ' + (r.restoredPoints || 0) + ' 积分')

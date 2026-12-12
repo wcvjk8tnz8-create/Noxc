@@ -160,6 +160,32 @@ function publicShape(order: any) {
   };
 }
 
+/* ── 「已退回 NL」幂等护栏 ────────────────────────────────────────────
+   站长 2026-12-12：「退回nl就不退回了」。历史上站长已在 NodeLoc 线下把
+   能量退给用户的卡单，绝不能再触发一次自动/手动退款，也不能再补发域名
+   （否则等于白送）。detail 里写机器可读标记，状态 refunded 也算退过。
+   零新增表、零 DDL：只复用已有的 detail / status 两列。 */
+const REFUND_GUARD_RE = /refund:(manual|done)/;
+function hasRefundGuard(o: any): boolean {
+  return String(o?.status || '') === 'refunded'
+    || REFUND_GUARD_RE.test(String(o?.detail || ''));
+}
+/** 给域名兑换单标记「已退款」，供后续所有退款/补发路径拦截。 */
+async function markRefundDone(env: any, id: string, text: string) {
+  await env.DB.prepare(
+    "UPDATE nodeloc_energy_orders SET detail = ?, updated_at = ? WHERE order_id = ?"
+  ).bind(`${text} [refund:done]`, now(), id).run();
+}
+
+/** 把域名兑换单从「发货中」收尾。失败绝不留在 completed，避免用户再点
+    「检查支付」被回一句「已完成」而永久卡死。 */
+async function finishReserved(env: any, id: string, okFlag: boolean, text: string) {
+  await env.DB.prepare(
+    "UPDATE nodeloc_energy_orders SET status = ?, detail = ?, updated_at = ? " +
+    "WHERE order_id = ? AND status = 'redeeming'"
+  ).bind(okFlag ? 'completed' : 'failed', text, now(), id).run();
+}
+
 /** 查单确认后幂等入账：重复回调 / 重复点「检查支付」只加一次积分。 */
 async function settle(c: any, id: string): Promise<{ ok: boolean; duplicate?: boolean; message: string; order?: any }> {
   const env = c.env;
@@ -202,12 +228,19 @@ async function settle(c: any, id: string): Promise<{ ok: boolean; duplicate?: bo
     return { ok: false, message: 'NodeLoc 订单未完成，或订单号 / 金额与本站不一致，暂不入账' };
   }
   const d = q.data?.transaction || q.data?.data || q.data || {};
+  /* ★ 域名兑换单（kind=reserved）：付款确认只把状态推到 redeeming 作原子
+     占位锁，**发货成功后才 completed**。旧实现先置 completed 再发货，
+     对方注册失败时只写一句「请联系站长退款」就返回，用户再点检查支付
+     会被 completed 短路 → 钱扣了、域名没有、单子永久卡死（12/12 工单）。
+     in / refund 两种保持原语义（靠 pending→completed 的 CAS 防重复加分）。 */
+  const isReserved = kind === 'reserved';
   const upd = await env.DB.prepare(
     `UPDATE nodeloc_energy_orders
-     SET status = 'completed', paid_at = ?, updated_at = ?,
+     SET status = ?, paid_at = ?, updated_at = ?,
          fee = ?, total_deduction = ?
      WHERE order_id = ? AND status = 'pending'`
   ).bind(
+    isReserved ? 'redeeming' : 'completed',
     now(), now(),
     Number(d.platform_fee ?? d.fee ?? 0) || 0,
     Number(d.merchant_points ?? d.points ?? 0) || 0,
@@ -266,21 +299,28 @@ async function settle(c: any, id: string): Promise<{ ok: boolean; duplicate?: bo
       }
     }
     if (conflict) {
-      const cfg2 = await nlPayConfig(env, c.req.url);
-      const epay2 = (o.protocol || cfg2.protocol) === 'epay';
-      const rf = epay2
-        ? await refundEpayOrder(cfg2, String(o.transaction_id || o.order_id),
-            String(o.money || (Number(o.amount) / cfg2.energyPerMoney).toFixed(2)), !!o.transaction_id)
-        : await refundOrder(cfg2, String(o.transaction_id || ''), Number(o.amount));
-      await env.DB.prepare(
-        "UPDATE nodeloc_energy_orders SET status = 'failed', detail = ?, updated_at = ? WHERE order_id = ?"
-      ).bind(
-        `${conflict}；已发起全额退款${rf.ok ? '' : '（退款接口失败，需站长人工处理）'}：${String(rf.message || '').slice(0, 160)}`,
-        now(), id,
-      ).run();
+      /* 已经（人工）退回 NL 的单不再退第二次：这是「退回nl就不退回了」
+         的硬护栏。未退过的冲突单仍按原有链路全额原路退款。 */
+      let rf: any = { ok: false, message: '该订单此前已退回 NL，不重复退款' };
+      const alreadyRefunded = hasRefundGuard(o);
+      if (!alreadyRefunded) {
+        const cfg2 = await nlPayConfig(env, c.req.url);
+        const epay2 = (o.protocol || cfg2.protocol) === 'epay';
+        rf = epay2
+          ? await refundEpayOrder(cfg2, String(o.transaction_id || o.order_id),
+              String(o.money || (Number(o.amount) / cfg2.energyPerMoney).toFixed(2)), !!o.transaction_id)
+          : await refundOrder(cfg2, String(o.transaction_id || ''), Number(o.amount));
+        if (rf.ok) await markRefundDone(env, id, `冲突全额退款成功 ${Number(o.amount)} NL`);
+      }
+      const detailText = alreadyRefunded
+        ? `${conflict}；该订单已退回 NL，不重复退款 [refund:manual]`
+        : `${conflict}；已发起全额退款${rf.ok ? '' : '（退款接口失败，需站长人工处理）'}：${String(rf.message || '').slice(0, 160)}`;
+      await finishReserved(env, id, false, detailText);
       await audit(c, uid, 'energy.reserved.conflict', id,
-        `${fqdn}：${conflict}；退款 ${rf.ok ? '成功' : '失败'} ${Number(o.amount)} 能量`);
-      return { ok: false, message: `${fqdn} 已无法开通（${conflict}），${rf.ok ? '能量已全额原路退回' : '退款失败，请联系站长处理'}`, order: o };
+        `${fqdn}：${conflict}；${alreadyRefunded ? '已退过，跳过重复退款' : `退款 ${rf.ok ? '成功' : '失败'} ${Number(o.amount)} 能量`}`);
+      return { ok: false, message: alreadyRefunded
+        ? `${fqdn} 已无法开通（${conflict}），该订单此前已退回 NL，不重复退款`
+        : `${fqdn} 已无法开通（${conflict}），${rf.ok ? '能量已全额原路退回' : '退款失败，请联系站长处理'}`, order: o };
     }
 
     /* ★ 合作方后缀（fj.kg / awa.bz / 3fmc / mikufans …）必须真正调
@@ -290,8 +330,9 @@ async function settle(c: any, id: string): Promise<{ ok: boolean; duplicate?: bo
     if ((await partnerVisibleRoots(env)).includes(root)) {
       const user: any = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(uid).first();
       if (!user) {
+        await finishReserved(env, id, false, `${fqdn} 用户不存在，需站长补发或人工处理退款`);
         await audit(c, uid, 'energy.reserved.partner_no_user', id, `${fqdn} 用户不存在，需人工处理`);
-        return { ok: false, message: '域名开通失败，请联系站长处理', order: o };
+        return { ok: false, message: '域名开通失败，订单已标记待补发，请联系站长处理', order: o };
       }
       try {
         const resp = await createDomainCore(c, user,
@@ -300,14 +341,18 @@ async function settle(c: any, id: string): Promise<{ ok: boolean; duplicate?: bo
         if (!resp || resp.status >= 400) {
           const body: any = await resp.json().catch(() => ({}));
           const why = String(body?.message || body?.error || `HTTP ${resp?.status}`);
+          await finishReserved(env, id, false, `合作方注册未完成：${why}；订单待补发，未自动退款`);
           await audit(c, uid, 'energy.reserved.partner_failed', id, `${fqdn}：${why}`);
-          return { ok: false, message: `合作方注册未完成：${why}（请联系站长处理退款）`, order: o };
+          return { ok: false, message: `合作方注册未完成：${why}（订单已标记待补发，请联系站长）`, order: o };
         }
       } catch (e: any) {
+        await finishReserved(env, id, false,
+          `合作方注册异常：${String(e?.message || e).slice(0, 180)}；订单待补发，未自动退款`);
         await audit(c, uid, 'energy.reserved.partner_failed', id,
           `${fqdn}：${String(e?.message || e).slice(0, 200)}`);
-        return { ok: false, message: '合作方注册异常，请联系站长处理', order: o };
+        return { ok: false, message: '合作方注册异常，订单已标记待补发，请联系站长处理', order: o };
       }
+      await finishReserved(env, id, true, `${Number(o.amount)} NL 兑换合作域名 ${fqdn} 已开通`);
       await audit(c, uid, 'energy.reserved.redeem', id,
         `${Number(o.amount)} NL 兑换合作域名 ${fqdn} 已开通（Zerexa 侧同步注册）`);
       return { ok: true, message: `兑换成功，域名 ${fqdn} 已开通`, order: o };
@@ -316,18 +361,31 @@ async function settle(c: any, id: string): Promise<{ ok: boolean; duplicate?: bo
     const exp = await expiryRules(env);
     const expiresAt = computeExpiry({ validDays: exp.validDays });
     const ts = now();
-    const ins = await env.DB.prepare(
-      `INSERT INTO subdomains
-       (label, root_domain, fqdn, user_id, status, note, reason, expires_at, perpetual, created_at, updated_at, reviewed_at)
-       VALUES (?,?,?,?,'approved',?,'',?,0,?,?,NULL)`
-    ).bind(label, root, fqdn, uid,
-      `NodeLoc 能量兑换域名（${id}，${Number(o.amount)} NL）`,
-      expiresAt, ts, ts).run();
+    /* fqdn 有 UNIQUE 约束：并发 / 历史 rejected 记录撞车时 INSERT 会抛，
+       旧版会把整次 settle 抛成 500，单子永远停在 redeeming。这里统一转成
+       failed + 待补发，后台一键重放即可，绝不吞掉已确认的付款。 */
+    let ins: any;
+    try {
+      ins = await env.DB.prepare(
+        `INSERT INTO subdomains
+         (label, root_domain, fqdn, user_id, status, note, reason, expires_at, perpetual, created_at, updated_at, reviewed_at)
+         VALUES (?,?,?,?,'approved',?,'',?,0,?,?,NULL)`
+      ).bind(label, root, fqdn, uid,
+        `NodeLoc 能量兑换域名（${id}，${Number(o.amount)} NL）`,
+        expiresAt, ts, ts).run();
+    } catch (e: any) {
+      await finishReserved(env, id, false,
+        `${fqdn} 写入冲突：${String(e?.message || e).slice(0, 160)}；订单待补发，未自动退款`);
+      await audit(c, uid, 'energy.reserved.insert_failed', id, `${fqdn} 写入异常，需人工处理`);
+      return { ok: false, message: '域名开通失败，订单已标记待补发，请联系站长处理', order: o };
+    }
     if (Number(ins.meta?.changes ?? 1) === 0) {
+      await finishReserved(env, id, false, `${fqdn} 写入失败，订单待补发，未自动退款`);
       await audit(c, uid, 'energy.reserved.insert_failed', id, `${fqdn} 写入失败，需人工处理`);
-      return { ok: false, message: '域名开通失败，请联系站长处理', order: o };
+      return { ok: false, message: '域名开通失败，订单已标记待补发，请联系站长处理', order: o };
     }
     await bumpRootRegCount(env.DB, uid, root, ts).catch(() => {});
+    await finishReserved(env, id, true, `${Number(o.amount)} NL 兑换域名 ${fqdn} 已开通`);
     await audit(c, uid, 'energy.reserved.redeem', id,
       `${Number(o.amount)} NL 兑换域名 ${fqdn} 已开通`);
     return { ok: true, message: `兑换成功，域名 ${fqdn} 已开通`, order: o };
@@ -410,9 +468,30 @@ app.get('/callback', async (c) => {
   } catch (e) {
     msg = `回调处理异常：${String(e).slice(0, 120)}`;
   }
-  const url = new URL('/energy', c.req.url);
-  url.searchParams.set('order', String(q.external_reference || q.out_trade_no || ''));
+  /* ★ 付款回跳目标按订单类型分流（2026-12-11 实测反馈）：
+     · kind='reserved' 是「用 NL 兑换域名」——包含合作后缀 fj.kg / awa.bz /
+       web3 单标签，用户付完钱要看的是**自己的域名**，回 /dashboard；
+     · 其余（能量→积分充值、欠能量付回）沿用 /energy?order= 的旧契约。
+     按订单 kind 而不是按 root 判定，所以合作后缀、普通保留名、逐名指定
+     三种兑换单都走同一条路，不需要为每个后缀各写一次。
+     同步 return_url 只用于展示：发货仍完全由 settle 的服务端查单决定，
+     这里多读一次订单只拿 kind / fqdn，不参与任何入账判定。 */
+  const id = String(q.external_reference || q.out_trade_no || '');
+  let returnPath = '/energy';
+  let returnFqdn = '';
+  if (id) {
+    const o: any = await c.env.DB.prepare(
+      'SELECT kind, target_fqdn FROM nodeloc_energy_orders WHERE order_id = ?'
+    ).bind(id).first().catch(() => null);
+    if (o && String(o.kind) === 'reserved') {
+      returnPath = '/dashboard';
+      returnFqdn = String(o.target_fqdn || '');
+    }
+  }
+  const url = new URL(returnPath, c.req.url);
+  url.searchParams.set('order', id);
   url.searchParams.set('state', state);
+  if (returnFqdn) url.searchParams.set('fqdn', returnFqdn);
   if (msg) url.searchParams.set('msg', msg.slice(0, 160));
   return c.redirect(url.toString(), 302);
 });
@@ -526,6 +605,22 @@ app.post('/orders/:id/check', async (c) => {
   if (!o) return fail(c, '订单不存在', 404);
   if (Number(o.user_id) !== Number(u.id) && u.role !== 'admin') return fail(c, '无权操作该订单', 403);
   if (o.status === 'completed') return ok(c, { status: 'completed', order: publicShape(o) });
+  /* 发货失败的单不再伪装成「已完成」：给用户明确文案，后台可一键补发。 */
+  if (o.status === 'failed') return ok(c, {
+    status: 'failed', checked: false,
+    message: '付款已确认，但域名尚未开通；订单已标记待补发，请联系站长处理',
+    order: publicShape(o),
+  });
+  if (o.status === 'redeeming') return ok(c, {
+    status: 'redeeming', checked: false,
+    message: '付款已确认，正在开通域名，请稍后刷新',
+    order: publicShape(o),
+  });
+  if (o.status === 'refunded') return ok(c, {
+    status: 'refunded', checked: false,
+    message: '该订单已退回 NL，不再补发域名或重复退款',
+    order: publicShape(o),
+  });
   const r = await settle(c, id);
   const fresh: any = await c.env.DB.prepare('SELECT * FROM nodeloc_energy_orders WHERE order_id = ?').bind(id).first();
   return ok(c, { status: fresh?.status || o.status, checked: r.ok, message: r.message, order: publicShape(fresh || o) });
@@ -1179,6 +1274,16 @@ admin.post('/config', async (c) => {
   });
 });
 
+/** 该域名兑换单的目标 fqdn 是否已经真的开通（approved/pending 都算）。 */
+async function reservedDelivered(env: any, o: any): Promise<boolean> {
+  const fqdn = String(o?.target_fqdn || '').trim().toLowerCase();
+  if (!fqdn) return false;
+  const row: any = await env.DB.prepare(
+    "SELECT id FROM subdomains WHERE fqdn = ? AND status <> 'rejected' LIMIT 1"
+  ).bind(fqdn).first().catch(() => null);
+  return !!row;
+}
+
 admin.get('/orders', async (c) => {
   await ensureTable(c.env);
   const status = String(c.req.query('status') || '').trim();
@@ -1191,7 +1296,46 @@ admin.get('/orders', async (c) => {
   if (where.length) sql += ' WHERE ' + where.join(' AND ');
   sql += ' ORDER BY created_at DESC LIMIT 100';
   const { results } = await c.env.DB.prepare(sql).bind(...args).all();
-  return ok(c, { items: (results || []).map(publicShape) });
+  const rows: any[] = results || [];
+  /* 后台一眼看出「钱扣了但域名没开」：批量查一次 subdomains，不逐单打 D1。 */
+  const fqdns = rows.filter((o) => o.kind === 'reserved' && o.target_fqdn)
+    .map((o) => String(o.target_fqdn).toLowerCase());
+  const delivered = new Set<string>();
+  if (fqdns.length) {
+    const marks = fqdns.map(() => '?').join(',');
+    const got: any = await c.env.DB.prepare(
+      `SELECT fqdn FROM subdomains WHERE status <> 'rejected' AND fqdn IN (${marks})`
+    ).bind(...fqdns).all().catch(() => ({ results: [] }));
+    for (const x of got.results || []) delivered.add(String((x as any).fqdn).toLowerCase());
+  }
+  return ok(c, {
+    items: rows.map((o) => ({ ...publicShape(o),
+      delivered: o.kind === 'reserved' && !!o.target_fqdn
+        ? delivered.has(String(o.target_fqdn).toLowerCase()) : false })),
+  });
+});
+
+/** 卡单诊断：付款已确认、域名没开、且还没退回 NL 的域名兑换单。
+ *  工单里「被吞了 50 能量」「支付完成域名没注册成功」就是这一批。
+ *  已退回 NL 的按站长口径直接排除，不再补发、不再退款。 */
+admin.get('/orders/stuck', async (c) => {
+  await ensureTable(c.env);
+  const { results } = await c.env.DB.prepare(
+    `SELECT * FROM nodeloc_energy_orders
+     WHERE kind = 'reserved' AND status IN ('completed','failed','redeeming')
+     ORDER BY created_at DESC LIMIT 200`
+  ).all();
+  const items: any[] = [];
+  for (const o of results || []) {
+    if (hasRefundGuard(o)) continue;
+    if (await reservedDelivered(c.env, o)) continue;
+    const u: any = await c.env.DB.prepare('SELECT email FROM users WHERE id = ?')
+      .bind(Number((o as any).user_id)).first().catch(() => null);
+    items.push({ ...publicShape(o), delivered: false,
+      email: String(u?.email || ''), refundGuard: false });
+  }
+  return ok(c, { items, count: items.length,
+    note: '已排除「此前已退回 NL」与「域名已开通」的订单；这批可直接补发域名' });
 });
 
 admin.post('/orders/:id/check', async (c) => {
@@ -1292,6 +1436,68 @@ admin.post('/orders/batch-refund', async (c) => {
 });
 
 /** 站长通过 NodeLoc 线下追回能量后，确认一笔争议单：返还积分、标记已退款。 */
+/** 一键补发域名：把付款已确认但发货失败/旧版卡死的单重放一次发货链路。
+ *  刻意复用 settle()（钱已由服务端查单确认，重放不会再扣款），
+ *  不重新实现一遍注册逻辑，避免两套发货口径漂移。
+ *  「已退回 NL」的单按站长要求直接拒绝：不补发、不退款。 */
+admin.post('/orders/:id/replay', async (c) => {
+  const id = c.req.param('id');
+  await ensureTable(c.env);
+  const o: any = await c.env.DB.prepare('SELECT * FROM nodeloc_energy_orders WHERE order_id = ?').bind(id).first();
+  if (!o) return fail(c, '订单不存在', 404);
+  if (String(o.kind) !== 'reserved') return fail(c, '只有域名兑换订单可以补发域名');
+  if (hasRefundGuard(o)) return fail(c, '该订单此前已退回 NL，按站长要求不再补发、不再退款');
+  if (!['failed', 'completed', 'redeeming'].includes(String(o.status))) {
+    return fail(c, '仅「已付款但域名未开通」的订单可以补发');
+  }
+  if (await reservedDelivered(c.env, o)) return fail(c, '域名已开通，无需补发');
+  const upd = await c.env.DB.prepare(
+    `UPDATE nodeloc_energy_orders SET status = 'pending', detail = ?, updated_at = ?
+     WHERE order_id = ? AND status IN ('failed','completed','redeeming')`
+  ).bind(`站长发起补发（原状态 ${o.status}，金额 ${Number(o.amount)} NL 未变）`, now(), id).run();
+  if (Number(upd.meta?.changes ?? 1) === 0) return fail(c, '订单状态已变化，请刷新后再试', 409);
+  let r: any;
+  try { r = await settle(c, id); }
+  catch (e: any) {
+    await c.env.DB.prepare(
+      "UPDATE nodeloc_energy_orders SET status = 'failed', detail = ?, updated_at = ? WHERE order_id = ?"
+    ).bind(`补发异常：${String(e?.message || e).slice(0, 180)}`, now(), id).run();
+    return fail(c, '补发失败，订单已恢复为待补发状态', 502);
+  }
+  const fresh: any = await c.env.DB.prepare('SELECT * FROM nodeloc_energy_orders WHERE order_id = ?').bind(id).first();
+  if (String(fresh?.status) === 'pending') {
+    await c.env.DB.prepare(
+      "UPDATE nodeloc_energy_orders SET status = 'failed', detail = ?, updated_at = ? WHERE order_id = ?"
+    ).bind('补发时查单未完成，订单恢复为待补发状态', now(), id).run();
+  }
+  await audit(c, Number(userOf(c)?.id || 0), 'energy.reserved.replay', id,
+    `${String(o.target_fqdn)} 补发：${r.ok ? '成功' : '未成功'} ${String(r.message || '').slice(0, 160)}`);
+  return ok(c, { ok: !!r.ok, message: r.message,
+    status: (await c.env.DB.prepare('SELECT status FROM nodeloc_energy_orders WHERE order_id = ?')
+      .bind(id).first() as any)?.status || 'failed',
+    orderId: id, fqdn: String(o.target_fqdn || '') });
+});
+
+/** 站长已在 NodeLoc 线下把 NL 退回用户：打上幂等标记，之后任何路径
+ *  （自动退款 / 手动退款 / 补发域名）都不再动这笔单。 */
+admin.post('/orders/:id/mark-refunded', async (c) => {
+  const id = c.req.param('id');
+  await ensureTable(c.env);
+  const o: any = await c.env.DB.prepare('SELECT * FROM nodeloc_energy_orders WHERE order_id = ?').bind(id).first();
+  if (!o) return fail(c, '订单不存在', 404);
+  if (hasRefundGuard(o)) return fail(c, '该订单已标记过「已退回 NL」，不重复标记');
+  if (String(o.kind) !== 'reserved') return fail(c, '只有域名兑换订单需要标记人工退回');
+  await c.env.DB.prepare(
+    'UPDATE nodeloc_energy_orders SET status = ?, detail = ?, updated_at = ? WHERE order_id = ?'
+  ).bind('refunded',
+    `站长已人工退回 ${Number(o.amount)} NL，不再补发、不再退款 [refund:manual]`,
+    now(), id).run();
+  await audit(c, Number(userOf(c)?.id || 0), 'energy.reserved.manual_refund', id,
+    `标记人工退回 ${Number(o.amount)} NL：${String(o.target_fqdn || '')}`);
+  return ok(c, { orderId: id, amount: Number(o.amount),
+    message: '已标记「已退回 NL」，该单后续不会补发域名或重复退款' });
+});
+
 admin.post('/orders/:id/payback', async (c) => {
   const id = c.req.param('id');
   await ensureTable(c.env);
@@ -1345,8 +1551,20 @@ admin.post('/orders/:id/refund', async (c) => {
   if (!o) return fail(c, '订单不存在', 404);
   // 官方 /pay/create 不保证返回 trade_no；易支付订单靠 out_trade_no 退款
   const epayOrder = (o.protocol || 'native') === 'epay';
-  if (o.kind !== 'in' || o.status !== 'completed' || (!epayOrder && !o.transaction_id)) {
-    return fail(c, '只有已完成入账的能量兑换订单可以退款');
+  /* ★ 域名兑换单也允许退款（旧版只放行 kind='in'，卡单根本退不了，
+     站长只能去 NodeLoc 手工退）。但四道护栏一条都不能少： */
+  if (o.kind !== 'in' && o.kind !== 'reserved') {
+    return fail(c, '只有能量充值单与域名兑换单可以退款');
+  }
+  if (hasRefundGuard(o)) {
+    return fail(c, '该订单此前已退回 NL（含人工退回），按站长要求不重复退款');
+  }
+  if (!['completed', 'failed'].includes(String(o.status)) || (!epayOrder && !o.transaction_id)) {
+    return fail(c, '只有付款已确认且尚未退款的订单可以退款');
+  }
+  /* 域名已经开通就不该既拿域名又拿回钱：先处理域名，再谈退款。 */
+  if (o.kind === 'reserved' && await reservedDelivered(c.env, o)) {
+    return fail(c, '域名已开通，不能重复退款；如确需退款请先处理域名');
   }
   const cfg = await nlPayConfig(c.env, c.req.url);
   const r = (o.protocol || cfg.protocol) === 'epay'
@@ -1355,14 +1573,19 @@ admin.post('/orders/:id/refund', async (c) => {
         !!o.transaction_id)
     : await refundOrder(cfg, String(o.transaction_id), Number(o.amount));
   if (!r.ok) return fail(c, r.message, 502);
-  const after = await addPoints(c.env.DB, Number(o.user_id), -Number(o.points),
-    'nodeloc_energy_refund', `NodeLoc 订单退款回滚 -${Number(o.points)} 积分（${id}）`);
+  /* reserved 单 points=0，别写一条 0 积分流水污染账本。 */
+  let after: any = null;
+  if (Number(o.points) > 0) {
+    after = await addPoints(c.env.DB, Number(o.user_id), -Number(o.points),
+      'nodeloc_energy_refund', `NodeLoc 订单退款回滚 -${Number(o.points)} 积分（${id}）`);
+  }
   await c.env.DB.prepare(
     "UPDATE nodeloc_energy_orders SET status = 'refunded', detail = ?, updated_at = ? WHERE order_id = ?"
-  ).bind('已全额退款，能量原路退回付款人', now(), id).run();
+  ).bind(`已全额退款 ${Number(o.amount)} NL，能量原路退回付款人 [refund:done]`, now(), id).run();
   await audit(c, userOf(c)?.id, 'admin.energy.refund', id,
-    `退款 ${Number(o.amount)} 能量，回滚 ${Number(o.points)} 积分，用户余额 ${after}`);
-  return ok(c, { orderId: id, refundedEnergy: Number(o.amount), rolledBackPoints: Number(o.points), balance: after });
+    `退款 ${Number(o.amount)} 能量（kind=${o.kind}），回滚 ${Number(o.points)} 积分`);
+  return ok(c, { orderId: id, refundedEnergy: Number(o.amount),
+    rolledBackPoints: Number(o.points), balance: after });
 });
 
 export const energyRoutes = app;

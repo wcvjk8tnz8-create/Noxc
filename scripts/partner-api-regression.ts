@@ -1769,10 +1769,21 @@ async function run() {
     && !/nlOfferOf\(/.test(tSettleBody),
     'T16 · 下单把当时报价锁进 orders.amount，确认阶段只读订单金额不重算报价');
 
+  /* T17b：付款后回跳（站长实测：付完 fj.kg 被带回 /energy） */
+  const tCbEnergy = read('src/routes/energy.ts');
+  const tCbDash = read('src/app/legacy/dashboard.ts');
+  check(/String\(o\.kind\) === 'reserved'/.test(tCbEnergy)
+    && /returnPath = '\/dashboard'/.test(tCbEnergy)
+    && !/partnerVisibleRoots[\s\S]{0,80}returnPath/.test(tCbEnergy),
+    'T17b · 回跳只看订单 kind，不按后缀判定 —— fj.kg / awa.bz / 3fmc 都回我的域名');
+  check(/searchParams\.set\('fqdn', returnFqdn\)/.test(tCbEnergy)
+    && /payState === 'ok'/.test(tCbDash),
+    'T17c · 回跳带 fqdn，我的域名页据此提示开通成功');
+
   /* T17：文档与复盘 */
   check(/50 NL/.test(tDocs) && /150 NL/.test(tDocs)
     && /50 NL/.test(tDocsEn) && /150 NL/.test(tDocsEn)
-    && /Z\.34/.test(read('README.md')),
+    && /Z\.34/.test(read('README.md')) && /Z\.35/.test(read('README.md')),
     'T17 · 中英文档与 README Z.34 同步限时价口径');
 
   /* T21~T23：缓存不能把旧阶段的价格留到新阶段（否则页面 50、下单 150） */
@@ -1812,6 +1823,23 @@ async function run() {
   invalidatePublicConfig();
   (Date as any).now = realNow;
   setSetting('nl_partner_nl_prices', 'fj.kg=50,awa.bz=50,3fmc=50,mikufans=50');
+
+  /* ── V. 付款成功但合作方注册失败：不吞单、可补发、已退 NL 不重复 ──
+     12/12 工单里「nodeloc能量支付完成，域名没有注册成功」正是这条链路。
+     真跑状态机在 energy-regression 的 U 段；这里锁合作分支与后台入口。 */
+  const vEnergy = read('src/routes/energy.ts');
+  const vAdmin = read('src/app/legacy/admin.ts');
+  check(/energy\.reserved\.partner_failed[\s\S]{0,400}finishReserved\(env, id, false/
+      .test(vEnergy),
+    'V1 · 合作方注册失败标 failed 待补发，不再伪装 completed');
+  check(/orders\/:id\/replay/.test(vEnergy) && /orders\/:id\/mark-refunded/.test(vEnergy)
+    && /orders\/stuck/.test(vEnergy),
+    'V2 · 后台有卡单诊断 / 补发域名 / 标记已退 NL 三个入口');
+  check(/refund:manual/.test(vEnergy) && /refund:done/.test(vEnergy)
+    && /REFUND_GUARD_RE/.test(vEnergy),
+    'V3 · 「退回nl就不退回了」：人工退款与自动退款共用幂等标记');
+  check(/data-eact="replay"/.test(vAdmin) && /data-eact="markrefund"/.test(vAdmin),
+    'V4 · 后台订单表有「补发域名 / 标记已退 NL」按钮');
 
   /* ── H. 静态防回流 + 零硬编码令牌 + 反向对照 ───────────────────── */
   const idx = read('src/index.ts');
