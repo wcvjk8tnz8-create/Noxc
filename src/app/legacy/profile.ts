@@ -48,6 +48,32 @@ export async function mountProfile(_root: HTMLElement | null): Promise<void> {
       }
     } catch (e) { toast(e.message, 'err'); }
   };
+  /* 第三方绑定失败时的回跳提示。绑定流程从个人资料发起，失败也必须回到
+     个人资料：登录页对已登录用户会自动跳 /dashboard，提示会被整条吞掉
+     （2026-12-07 工单 #5）。这里只放绑定相关码，登录页那份完整表不动。 */
+  const GH_BIND_MSG: Record<string, string> = {
+    gh_disabled: '站点尚未启用 GitHub 登录',
+    gh_denied: '你已取消 GitHub 授权',
+    gh_bad_request: '授权参数不完整，请重新发起',
+    gh_state_mismatch: '授权校验失败，请重新发起',
+    gh_state_expired: '授权已过期，请重新发起',
+    gh_host_mismatch: '当前备用网址尚未配置对应的 GitHub OAuth App，请联系站长在后台添加该域名的一组凭据与回调 URL',
+    gh_token_failed: 'GitHub 令牌换取失败，请稍后重试',
+    gh_userinfo_failed: '无法读取 GitHub 用户资料',
+    gh_already_bound: '该 GitHub 账号已绑定其它账号',
+    gh_bind_login: '请先登录，再到个人资料绑定 GitHub',
+    gh_bind_failed: 'GitHub 绑定信息写入失败，请稍后重试；若一直失败请联系站长检查数据库',
+  };
+  const ghErr = oauthQ.get('oauth');
+  if (ghErr) {
+    toast(GH_BIND_MSG[ghErr] || '第三方账号绑定未完成，请重试', 'err');
+    try {
+      const u = new URL(location.href);
+      u.searchParams.delete('oauth');
+      history.replaceState(null, '', u.pathname + (u.search ? u.search : '') + u.hash);
+    } catch { /* 忽略 */ }
+  }
+
   const oauthQ = new URLSearchParams(location.search);
   if (oauthQ.get('oauth') === 'bound') {
     const bonus = Number(oauthQ.get('bonus') || 0);

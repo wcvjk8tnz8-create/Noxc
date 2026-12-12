@@ -33,15 +33,32 @@ import { blockedEmailDomain } from '../lib/emailRule.js';
 const app = new Hono();
 const UA = 'Noxc-Subdomain-Hub';
 
-function setCookie(c: any, value: string, maxAge: number) {
+const GITHUB_MODE_COOKIE = 'td_gh_oauth_mode';
+/** state Cookie + 「这次是绑定还是登录」标记。后者不含任何凭据，
+    只用于失败时把用户送回原来那个页面（个人资料 / 登录页）。 */
+function setCookie(c: any, value: string, maxAge: number, bind: boolean) {
   const secure = new URL(c.req.url).protocol === 'https:' ? 'Secure; ' : '';
   c.header('Set-Cookie',
     `${GITHUB_STATE_COOKIE}=${encodeURIComponent(value)}; HttpOnly; ${secure}SameSite=Lax; Path=/; Max-Age=${maxAge}`,
+    { append: true });
+  c.header('Set-Cookie',
+    `${GITHUB_MODE_COOKIE}=${bind ? 'bind' : 'login'}; HttpOnly; ${secure}SameSite=Lax; Path=/; Max-Age=${maxAge}`,
     { append: true });
 }
 function clearCookie(c: any) {
   const secure = new URL(c.req.url).protocol === 'https:' ? 'Secure; ' : '';
   c.header('Set-Cookie', `${GITHUB_STATE_COOKIE}=; HttpOnly; ${secure}SameSite=Lax; Path=/; Max-Age=0`, { append: true });
+  c.header('Set-Cookie', `${GITHUB_MODE_COOKIE}=; HttpOnly; ${secure}SameSite=Lax; Path=/; Max-Age=0`, { append: true });
+}
+function bindModeOf(c: any): boolean {
+  const raw = String(c.req.header('cookie') || '');
+  for (const part of raw.split(';')) {
+    const i = part.indexOf('=');
+    if (i >= 0 && part.slice(0, i).trim() === GITHUB_MODE_COOKIE) {
+      return part.slice(i + 1).trim() === 'bind';
+    }
+  }
+  return false;
 }
 function cookieState(c: any): string {
   const raw = String(c.req.header('cookie') || '');
@@ -54,27 +71,39 @@ function cookieState(c: any): string {
   }
   return '';
 }
-/** 错误码加 gh_ 前缀，登录页据此给 GitHub 专属文案，不与 NodeLoc 串味 */
+/** 错误码加 gh_ 前缀，登录页 / 个人资料页据此给 GitHub 专属文案。
+ *  ★ 绑定流程必须回 /profile：旧版一律回 /login，而登录页对已登录用户
+ *    会立即 location.replace('/dashboard')，错误提示被整条吞掉 ——
+ *    用户只看到「回调 /dashboard、linked 仍 false」，重试多少次都一样
+ *    （2026-12-07 工单 #5）。 */
 function back(c: any, code: string) {
   clearCookie(c);
-  return c.redirect(`/login?oauth=gh_${encodeURIComponent(code)}`, 302);
+  /* 不靠调用点传参：/start 的 query 里带 bind=1，/callback 靠独立 mode
+     Cookie。这样两处 hostMismatch 闸门保持完全相同的代码形状。 */
+  const bind = c.req.query('bind') === '1' || bindModeOf(c);
+  const page = bind ? '/profile' : '/login';
+  return c.redirect(`${page}?oauth=gh_${encodeURIComponent(code)}`, 302);
 }
 
 async function consumeState(c: any, state: string): Promise<any | null> {
   const db = c.env.DB;
+  /* 先读后删，不用 DELETE ... RETURNING：D1 的 RETURNING 支持度随版本变化，
+     某些版本语句执行成功却回 results:[]，旧版会直接判 state_expired，
+     表现就是「GitHub 授权明明通过了，回调却说授权过期」。 */
   try {
-    const res: any = await db.prepare(
-      'DELETE FROM oauth_states WHERE state = ? AND exp >= ? RETURNING mode, user_id'
-    ).bind(state, now()).all();
-    return res?.results?.[0] || null;
-  } catch {
-    try {
-      const row: any = await db.prepare('SELECT mode, user_id, exp FROM oauth_states WHERE state = ?').bind(state).first();
-      await db.prepare('DELETE FROM oauth_states WHERE state = ?').bind(state).run();
-      if (!row || Number(row.exp) < now()) return null;
-      return { mode: row.mode, user_id: row.user_id };
-    } catch { return null; }
-  }
+    const row: any = await db.prepare(
+      'SELECT mode, user_id, exp FROM oauth_states WHERE state = ?'
+    ).bind(state).first();
+    if (!row || Number(row.exp) < now()) {
+      await db.prepare('DELETE FROM oauth_states WHERE state = ?').bind(state).run().catch(() => {});
+      return null;
+    }
+    const del: any = await db.prepare(
+      'DELETE FROM oauth_states WHERE state = ?'
+    ).bind(state).run();
+    if (Number(del?.meta?.changes ?? 1) === 0) return null; // 并发下已被消费
+    return { mode: row.mode, user_id: row.user_id };
+  } catch { return null; }
 }
 
 /** GitHub 令牌交换：必须带 Accept: application/json 才返回 JSON */
@@ -144,16 +173,14 @@ async function fetchGithubUser(token: string): Promise<any | null> {
 
 /** 写绑定时顺带存 access_token（Star 校验要用）。老库缺列时降级为不存 token */
 async function insertBinding(db: any, info: any, uid: number, token: string): Promise<void> {
-  try {
-    await db.prepare(
-      'INSERT INTO oauth_bindings (provider, sub, user_id, username, avatar_url, access_token, created_at) VALUES (?,?,?,?,?,?,?)'
-    ).bind(GITHUB_PROVIDER, info.sub, uid, info.username, info.avatar, token, now()).run();
-  } catch (e: any) {
-    if (/UNIQUE|constraint/i.test(String(e?.message || ''))) throw e;
-    await db.prepare(
-      'INSERT INTO oauth_bindings (provider, sub, user_id, username, avatar_url, created_at) VALUES (?,?,?,?,?,?)'
-    ).bind(GITHUB_PROVIDER, info.sub, uid, info.username, info.avatar, now()).run();
-  }
+  /* ★ 旧版在主 INSERT 报错时会退化成「不带 access_token」的 INSERT，
+     于是库里出现 linked:true / tokenStored:false 的半截绑定 —— 用户
+     领 Star 时只会得到「请解除绑定后重新绑定一次」的死循环。
+     access_token 列由 ensureOauthTables() 幂等补齐，这里必须一次写成；
+     写不进去就明确报错，绝不留下看似绑定成功实则不可用的行。 */
+  await db.prepare(
+    'INSERT INTO oauth_bindings (provider, sub, user_id, username, avatar_url, access_token, created_at) VALUES (?,?,?,?,?,?,?)'
+  ).bind(GITHUB_PROVIDER, info.sub, uid, info.username, info.avatar, token, now()).run();
 }
 
 /** 已绑定账号重新登录时刷新资料与 token，避免旧 token 失效后 Star 领不了 */
@@ -218,6 +245,7 @@ app.get('/start', async (c) => {
   /* ★ 按当前访问域名选对应的 OAuth 应用组：备用网址必须用自己那套
      client_id + 回调地址，否则 code 会回到主域名、state Cookie 却在
      备用域名上，出现「用 OAuth 登陆对应不上」。 */
+  const bind = c.req.query('bind') === '1';
   const cfg = await githubConfig(c.env, c);
   /* 开关已打开但该备用网址没配应用时，给「去后台补一组」的准确提示；
      整个 OAuth 开关关着时仍报 disabled。 */
@@ -225,7 +253,6 @@ app.get('/start', async (c) => {
   if (!cfg.enabled) return back(c, 'disabled');
   const redirectUri = redirectUriOf(c, cfg);
   if (!callbackHostMatches(c, redirectUri)) return back(c, 'host_mismatch');
-  const bind = c.req.query('bind') === '1';
   const u = c.get('user');
   if (bind && !u) return c.redirect('/login?oauth=gh_bind_login', 302);
   if (!bind && u) return c.redirect('/dashboard', 302);
@@ -237,7 +264,7 @@ app.get('/start', async (c) => {
       'INSERT INTO oauth_states (state, mode, user_id, exp, created_at) VALUES (?,?,?,?,?)'
     ).bind(state, bind ? 'bind' : 'login', bind ? Number(u.id) : null, now() + GITHUB_STATE_TTL_MS, now()).run();
   } catch { return back(c, 'state_failed'); }
-  setCookie(c, state, Math.floor(GITHUB_STATE_TTL_MS / 1000));
+  setCookie(c, state, Math.floor(GITHUB_STATE_TTL_MS / 1000), bind);
 
   const url = new URL(GITHUB_AUTHORIZE);
   url.searchParams.set('client_id', cfg.clientId);
@@ -298,7 +325,10 @@ app.get('/callback', async (c) => {
     try {
       await insertBinding(db, info, uid, token);
       await audit(c, uid, 'user.github_bind', '', `GitHub sub=${info.sub} login=${info.username}`);
-    } catch { return back(c, 'already_bound'); }
+    } catch (e: any) {
+      const conflict = /UNIQUE|constraint/i.test(String(e?.message || ''));
+      return back(c, conflict ? 'already_bound' : 'bind_failed');
+    }
     clearCookie(c);
     return c.redirect('/profile?oauth=gh-bound', 302);
   }

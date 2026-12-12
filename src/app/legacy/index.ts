@@ -11,8 +11,12 @@ export async function mountLogin(_root: HTMLElement | null): Promise<void> {
   /* 已登录不再停在登录页：整页直达 /login 由 head 脚本抢先 replace，
      这里是 SPA 切页（不会重跑 head）的兜底，复用同一个探测 Promise。
      刻意不 await：接口慢也不拖慢登录表单的事件绑定。 */
+  /* ★ URL 上带 oauth= 错误码时绝不跳走：旧版无条件 replace('/dashboard')
+     会把第三方绑定失败的真实原因整条吞掉，用户只看到「回调 /dashboard」，
+     重试多少次都一样（工单 #5）。留在本页由下方 toast 显示原因。 */
+  const oauthErr = new URLSearchParams(location.search).get('oauth');
   authProbe().then((me) => {
-    if (me && me.id) location.replace('/dashboard');
+    if (me && me.id && !oauthErr) location.replace('/dashboard');
   }).catch(() => {});
 
   // 登录页顶栏不再放壁纸切换器（新版式留白优先）。
@@ -191,6 +195,7 @@ export async function mountLogin(_root: HTMLElement | null): Promise<void> {
     gh_register_failed: '创建账号失败，请稍后重试',
     gh_already_bound: '该 GitHub 账号已绑定其它账号',
     gh_bind_login: '请先登录，再到个人资料绑定 GitHub',
+    gh_bind_failed: 'GitHub 绑定信息写入失败，请稍后重试；若一直失败请联系站长检查数据库',
     gh_bind_required: '请先用邮箱注册并登录，再到个人资料绑定 GitHub',
     gh_banned: '该账号已被封禁',
     gh_ip_banned: '该网络环境已被封禁',

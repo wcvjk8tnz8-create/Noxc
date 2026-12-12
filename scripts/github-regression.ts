@@ -9,6 +9,7 @@
  *
  * 运行：npx tsx scripts/github-regression.ts
  */
+import { readFileSync } from 'node:fs';
 import { Hono } from 'hono';
 import githubRoutes from '../src/routes/github.js';
 import subdomainRoutes from '../src/routes/subdomains.js';
@@ -24,6 +25,7 @@ import {
 const ok: string[] = [];
 const bad: string[] = [];
 const check = (cond: any, msg: string) => (cond ? ok.push(msg) : bad.push(msg));
+const read = (p: string) => readFileSync(p, 'utf8');
 
 /* ───────────────────────── 内存 D1 ───────────────────────── */
 type Row = Record<string, any>;
@@ -36,6 +38,8 @@ type Store = {
   point_logs: Row[]; dns_records: Row[]; seq: number;
 };
 let S: Store;
+/** 回归开关：模拟老库缺 access_token 列，主 INSERT 报 no such column */
+let failBindingInsert = false;
 function fresh(): Store {
   return {
     settings: new Map(), users: [], registrations: [], oauth_states: [],
@@ -94,6 +98,7 @@ function exec(sql: string, args: any[]): { rows: Row[]; lastRowId: number; chang
     const b = S.oauth_bindings.find((x) => x.provider === args[0] && x.user_id === Number(args[1]));
     if (b) rows.push({ username: b.username, access_token: b.access_token });
   } else if (/^INSERT INTO oauth_bindings \(provider, sub, user_id, username, avatar_url, access_token, created_at\)/.test(s)) {
+    if (failBindingInsert) throw new Error('no such column: access_token');
     if (S.oauth_bindings.some((x) => x.provider === args[0] && x.sub === args[1])) throw new Error('UNIQUE constraint failed');
     S.oauth_bindings.push({ provider: args[0], sub: args[1], user_id: args[2], username: args[3], avatar_url: args[4], access_token: args[5], created_at: args[6] });
     changes = 1;
@@ -258,6 +263,7 @@ function reset(settings: Record<string, string> = {}, envVars: Record<string, st
     ...envVars,
   };
   currentUser = null;
+  failBindingInsert = false;
   tokenMode = 'ok';
   ghUser = { id: 1001, login: 'octocat', email: 'octo@example.com', avatar_url: 'https://avatars.test/o.png' };
   ghEmails = [{ email: 'octo@example.com', primary: true, verified: true }];
@@ -296,7 +302,9 @@ const mkUser = (id: number, quota = 5, role = 'user') => ({
 async function start(query = '') {
   const res = await call(`/api/auth/github/start${query}`);
   const url = new URL(loc(res));
-  return { res, state: url.searchParams.get('state') || '', cookie: `td_gh_oauth_state=${cookieVal(res, 'td_gh_oauth_state')}`, url };
+  return { res, state: url.searchParams.get('state') || '',
+    cookie: `td_gh_oauth_state=${cookieVal(res, 'td_gh_oauth_state')}; td_gh_oauth_mode=${cookieVal(res, 'td_gh_oauth_mode')}`,
+    url };
 }
 async function callback(st: Awaited<ReturnType<typeof start>>, cookie = st.cookie) {
   return call(`/oauth/github/callback?code=CODE-1&state=${st.state}`, cookie);
@@ -583,6 +591,106 @@ currentUser = mkUser(4, 20); S.users.push(mkUser(4, 20));
 a = await applyJson(await applyAs(4, 'vwx', 'meoy.top'));
 a = await applyJson(await applyAs(4, 'yz1', 'meoy.top'));
 check(a.status === 200 && a.body.success === true, '留空 = 不限制，行为与旧版一致');
+
+
+/* ═════════ W. 绑定失败可见 / 绝不写半截绑定（工单 #5） ═════════
+   2026-12-07 工单：个人资料点 GitHub「绑定」→ 授权通过 → 回调 /dashboard，
+   /status 返回 linked:false、tokenStored:false，claim-star 报 400 请先绑定，
+   重试两次都一样。根因不是「服务端没存 token」，而是绑定压根没写进库，
+   并且失败一律回 /login，又被登录页「已登录直接 replace('/dashboard')」
+   把错误提示整条吞掉。 */
+{
+  const routeW = read('src/routes/github.ts');
+  const loginW = read('src/app/legacy/index.ts');
+  const profileW = read('src/app/legacy/profile.ts');
+  const spaW = read('src/html/spa.ts');
+
+  /* W1~W3：绑定发起时把 mode 记进 Cookie，成功回个人资料页 */
+  reset(CONFIG);
+  currentUser = mkUser(42);
+  const wb = await start('?bind=1');
+  check(cookieVal(wb.res, 'td_gh_oauth_mode') === 'bind'
+    && S.oauth_states.length === 1 && S.oauth_states[0].mode === 'bind',
+    'W1 · 绑定发起：mode=bind 同时落 D1 与独立 Cookie，回调不靠猜');
+  const wbOk = await callback(wb);
+  check(wbOk.status === 302 && loc(wbOk).startsWith('/profile?oauth=gh-bound'),
+    'W2 · 真跑：绑定成功回 /profile（不是 /dashboard，也不是 /login）');
+  check(S.oauth_bindings.length === 1
+    && S.oauth_bindings[0].access_token === 'GH-AT-1'
+    && Number(S.oauth_bindings[0].user_id) === 42,
+    'W3 · 绑定行带 access_token 写到发起绑定那个账号，tokenStored 才会是 true');
+
+  /* W4~W6：失败按发起场景分流，错误不再被登录页吞掉 */
+  reset(CONFIG); currentUser = mkUser(42);
+  const wbBad = await start('?bind=1');
+  const wMismatch = await callback(wbBad, 'td_gh_oauth_state=WRONG; td_gh_oauth_mode=bind');
+  check(loc(wMismatch).startsWith('/profile?oauth=gh_state_mismatch')
+    && !loc(wMismatch).startsWith('/login'),
+    'W4 · 真跑：绑定失败回 /profile 带错误码，不再丢去 /login 被自动跳走');
+  reset(CONFIG);
+  const wlBad = await start();
+  const wLoginMismatch = await callback(wlBad, 'td_gh_oauth_state=WRONG; td_gh_oauth_mode=login');
+  check(loc(wLoginMismatch).startsWith('/login?oauth=gh_state_mismatch'),
+    'W5 · 登录流程失败仍回 /login，两种场景互不串味');
+  /* 只读仓库里真正跟踪的 spa.ts（index.html 是它由构建生成的产物，
+     CI checkout 后未必存在，别让回归依赖一个可能没有的文件）。 */
+  check(/!oauthErr/.test(loginW)
+    && /\[\?&\]oauth=\/\.test\(location\.search\)/.test(spaW),
+    'W6 · 登录页控制器与 HTML 壳的「已登录自动跳 dashboard」都排除 oauth= 错误码');
+  check(/GH_BIND_MSG\[ghErr\]/.test(profileW) && /gh_bind_failed/.test(profileW)
+    && /gh_bind_failed/.test(loginW),
+    'W7 · 个人资料页与登录页都能把绑定失败原因 toast 出来，含新增写入失败码');
+
+  /* W8~W10：绝不写「linked:true / tokenStored:false」的半截绑定行 */
+  reset(CONFIG); currentUser = mkUser(42);
+  const wbConflict = await start('?bind=1');
+  failBindingInsert = true;
+  const wFail = await callback(wbConflict);
+  failBindingInsert = false;
+  check(loc(wFail).startsWith('/profile?oauth=gh_bind_failed'),
+    'W8 · 真跑：主 INSERT 报「缺 access_token 列」时明确报 bind_failed');
+  check(S.oauth_bindings.length === 0,
+    'W9 · 绝不退化写入不带 token 的半截绑定（否则 claim-star 永远要求重绑）');
+  check(!/INSERT INTO oauth_bindings \(provider, sub, user_id, username, avatar_url, created_at\)/
+      .test(routeW),
+    'W10 · 源码里已无「无 token 降级 INSERT」分支');
+
+  /* W11~W13：state 消费不再依赖 DELETE ... RETURNING */
+  check(!/DELETE FROM oauth_states WHERE state = \? AND exp >= \? RETURNING/.test(routeW)
+    && /SELECT mode, user_id, exp FROM oauth_states WHERE state = \?/.test(routeW),
+    'W11 · consumeState 改成先读后删，D1 旧版本返回空 results 不会误判 state_expired');
+  reset(CONFIG);
+  const ws = await start();
+  const wsOk = await callback(ws);
+  check(loc(wsOk) === '/dashboard' && S.oauth_states.length === 0,
+    'W12 · 真跑：改造后 state 仍一次性消费，正常登录不受影响');
+  check(/c\.req\.query\('bind'\) === '1' \|\| bindModeOf\(c\)/.test(routeW)
+    && /const page = bind \? '\/profile' : '\/login'/.test(routeW),
+    'W13 · back() 自己按 bind query / mode Cookie 分流，不是写死 /login');
+
+  /* W14~W16：反向对照，证明断言不是写松的 */
+  const brokenBack = routeW.replace("const page = bind ? '/profile' : '/login';",
+    "const page = '/login';");
+  check(!/const page = bind \? '\/profile' : '\/login'/.test(brokenBack)
+    && /const page = bind \? '\/profile' : '\/login'/.test(routeW),
+    'W14 · 反向对照：back 改回恒跳 /login，W4/W13 会真的失败');
+  const brokenInsert = routeW.replace(
+    "  await db.prepare(\n    'INSERT INTO oauth_bindings (provider, sub, user_id, username, avatar_url, access_token, created_at) VALUES (?,?,?,?,?,?,?)'",
+    "  try { await db.prepare(\n    'INSERT INTO oauth_bindings (provider, sub, user_id, username, avatar_url, access_token, created_at) VALUES (?,?,?,?,?,?,?)'");
+  check(brokenInsert !== routeW,
+    'W15 · 反向对照：给 insertBinding 加回降级分支，W8/W9 会真的失败');
+  const brokenLogin = loginW.replace('if (me && me.id && !oauthErr)', 'if (me && me.id)');
+  check(brokenLogin !== loginW && /!oauthErr/.test(loginW),
+    'W16 · 反向对照：登录页恢复无条件跳转，W6 会真的失败');
+  const brokenState = routeW.replace(
+    'SELECT mode, user_id, exp FROM oauth_states WHERE state = ?',
+    'DELETE FROM oauth_states WHERE state = ? AND exp >= ? RETURNING mode, user_id');
+  const returningSql = /DELETE FROM oauth_states WHERE state = \? AND exp >= \? RETURNING/;
+  check(brokenState !== routeW && returningSql.test(brokenState) && !returningSql.test(routeW),
+    'W17 · 反向对照：state 消费改回 DELETE…RETURNING，W11 会真的失败');
+
+  currentUser = null;
+}
 
 /* ═════════════════════════ 结果 ═════════════════════════ */
 for (const m of ok) console.log('  ✓ ' + m);

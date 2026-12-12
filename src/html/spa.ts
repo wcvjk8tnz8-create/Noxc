@@ -47,6 +47,8 @@ export const spaShellHtml = String.raw`<!doctype html>
           .catch(function(){return null;});
         window.__tdAuthProbe.then(function(u){
           if(!u)return;
+          /* 带 oauth= 错误码时留在登录页显示原因，别把提示 replace 掉 */
+          if(/[?&]oauth=/.test(location.search))return;
           try{sessionStorage.setItem('meoy_user',JSON.stringify(u));}catch(e){}
           location.replace('/dashboard');
         });

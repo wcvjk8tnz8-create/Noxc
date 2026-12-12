@@ -4041,3 +4041,60 @@ replay 不查护栏会挂 U10。全量 49 套回归 0 失败，schema.sql 未改
 
 **操作**：强清缓存 → 后台「站点设置 → 能量订单」看顶部卡单提示 →
 未退过 NL 的逐单点「补发域名」，已经人工退过点「标记已退 NL」。
+
+
+#### Z.36 · 修复工单 #5「GitHub 绑定失败：授权回调后 linked 仍 false」（2026-12-12）
+
+**工单原文（2026-12-07 00:24）**：个人资料页点 GitHub「绑定」→ GitHub 授权
+（NIANS536，授权正常通过）→ 回调 `/dashboard`，但 `/api/auth/github/status`
+返回 `linked:false`、`tokenStored:false`；重试两次都一样，`claim-star` 报
+400「请先绑定」。用户已给 `wcvjk8tnz8-create/Noxc` 点了 Star。管理员 12-12
+08:27 只回了「Ok」，未修。同族还有「我点了3个star了 咋还是不行」（已关闭）。
+
+**先纠正一个误判**：`tokenStored:false` **不是**「服务端没把 token 存好」。
+`/status` 里 `linked = !!row`、`tokenStored = !!row.access_token`；`linked:false`
+说明 `oauth_bindings` 里**整行都没有**，token 自然也是 false。工单里「麻烦看下
+服务端 token 存储」把方向带偏了。
+
+**真根因（两处叠加）**
+
+1. **失败提示被整条吞掉**：`/callback` 里所有失败一律 `back()` 到
+   `/login?oauth=gh_xxx`。而登录页控制器（以及 `index.html` / `spa.ts` 的
+   head 抢先脚本）对已登录用户无条件 `location.replace('/dashboard')` ——
+   用户看到的就是「回调 /dashboard」，错误码一个字都没显示，重试多少次
+   都一样。尤其从**备用网址**发起时，`host_mismatch`（该域名没配对应
+   OAuth App）本来有准确文案，也被吞了。
+2. **半截绑定行**：`insertBinding()` 在主 INSERT 报错时会退化成
+   「不带 `access_token`」的 INSERT，库里留下 `linked:true /
+   tokenStored:false`，`claim-star` 只会回「请解除绑定后重新绑定一次」的
+   死循环。另 `consumeState()` 依赖 `DELETE … RETURNING`，D1 某些版本
+   语句成功却回 `results:[]`，会把「授权通过」直接误判成 `state_expired`。
+
+**改法**
+
+- `/start` 除 state Cookie 外再写一个不含凭据的 `td_gh_oauth_mode=bind|login`；
+  `back()` 自己按 `bind=1` query / mode Cookie 分流：**绑定失败回
+  `/profile?oauth=gh_xxx`，登录失败才回 `/login`**（调用点保持单签名，
+  备用域名双侧闸门的代码形状不变）。登录页与两个 HTML 壳的「已登录自动跳
+  dashboard」都排除 `oauth=` 错误码；登录页保留完整 `OAUTH_MSG` 并新增
+  `gh_bind_failed`，个人资料页用精简 `GH_BIND_MSG` 把真实原因 toast 出来。
+- `insertBinding()` 删除降级分支：`access_token` 列由 `ensureOauthTables()`
+  幂等补齐，一次写成；写不进去就明确报 `bind_failed`，**绝不留下看似绑定
+  成功实则不可用的行**。UNIQUE 冲突仍报 `already_bound`。
+- `consumeState()` 改成先 `SELECT mode,user_id,exp` 再 `DELETE`，不依赖
+  RETURNING；`meta.changes=0` 时判并发已消费。
+- 业务口径一个没动：state 一次性、Cookie + D1 双校验、备用域名按 host
+  精确选组绝不回落、token 只存服务端、Star 每次实时校验、每账号只领一次。
+
+**给站长的自查**：让用户在**主域名**重试一次；若仍失败，现在页面会直接
+显示真实原因。最常见的是 `当前备用网址尚未配置对应的 GitHub OAuth App` ——
+去后台「备用网址 · 多套 GitHub OAuth App」给 `nic.299282.xyz` 加一组
+凭据与回调地址即可。若显示 `绑定信息写入失败`，检查 D1 里
+`oauth_bindings` 是否有 `access_token` 列。
+
+**验证**：`scripts/github-regression.ts` 新增 W 段 17 项（83 → 100），真跑
+绑定成功回 `/profile` 且写入带 token 的行、绑定失败回 `/profile` 带错误码、
+登录失败仍回 `/login`、主 INSERT 抛「缺列」时报 `bind_failed` 且零半截行、
+state 先读后删仍一次性消费、5 条反向对照。反向实测：back 改回恒跳
+`/login` 挂 4 条、登录页恢复无条件跳转挂 2 条。全量回归 0 失败，
+schema.sql 未改。
