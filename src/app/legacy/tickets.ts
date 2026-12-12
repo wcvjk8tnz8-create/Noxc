@@ -1,135 +1,346 @@
 /**
- * Tickets 页面控制器（由 tickets.html 内联脚本平移）
- * 外部符号由 runtime 提供；DOM 查询作用于当前挂载的页面。
+ * Tickets 页面控制器 · 收件箱式工单（2026-12-12 重做）
+ *
+ * 左列表 / 右大聊天窗，底部常驻大输入框。图片支持：
+ *   · 点按钮选图、Ctrl+V 粘贴截图、拖放图片
+ *   · 上传 → 拿到 key → 本地 blob 预览 → 发送时只提交 key 数组
+ *   · 已发图片走 /api/tickets/image/<key> 鉴权读取，点缩略图放大
+ *
+ * 与后端约定：数据库只存 key，不存 URL；前端永远不把外链字符串交给服务端，
+ * 服务端也只接受 tk-<uid>-... 格式的 key。R2 未绑定时上传接口回 501，
+ * 这里 toast 明确提示，纯文字工单照常可提交。
  */
-import { api, esc, fmtTime, toast, openModal, closeModal, loadBranding, applyBranding, mountShell } from '../lib/runtime';
+import {
+  api, esc, fmtTime, toast, loadBranding, applyBranding, mountShell,
+} from '../lib/runtime';
+import { currentLang } from '../lib/i18n';
 
 import type { LegacyCtx } from '../lib/types';
 
+type Pending = { key: string; blob: string; name: string };
+
+const MAX_IMAGES = 4;
+const MAX_BYTES = 5 * 1024 * 1024;
+const OK_TYPES = /^image\/(png|jpeg|gif|webp)$/;
+
 export async function mountTickets(_root: HTMLElement | null): Promise<void> {
-  
+  const $ = (id: string): any => document.getElementById(id);
   let curStatus = '', curPage = 1, curPages = 1, isAdmin = false;
-  
+  let activeId = 0, activeTicket: any = null;
+  let composerImgs: Pending[] = [], newImgs: Pending[] = [];
+  let sending = false, uploading = false;
+
+  /* 切页重新挂载时，清掉上一份轮询，避免两个定时器同时刷同一张单 */
+  const w: any = window as any;
+  if (w.__tkPoll) { clearInterval(w.__tkPoll); w.__tkPoll = null; }
+
   mountShell('tickets').then(async () => {
     applyBranding(await loadBranding());
     load();
-  }).catch((e) => console.error("初始化失败", e));
-  
+  }).catch((e) => console.error('初始化失败', e));
+
+  function statusBadge(s: string) {
+    const map: Record<string, string> = { open: 'warn', pending: 'inf', answered: 'ok', closed: '' };
+    const cn: Record<string, string> = { open: '待处理', pending: '处理中', answered: '有回复', closed: '已关闭' };
+    return `<span class="badge ${map[s] || ''}" data-en="${s === 'open' ? 'Open' : s === 'pending' ? 'In progress' : s === 'answered' ? 'Answered' : 'Closed'}">${cn[s] || esc(s)}</span>`;
+  }
+
+  /* ── 列表 ─────────────────────────────────────────────────────────── */
   async function load() {
     try {
-      const d = await api.get(`/api/tickets?status=${encodeURIComponent(curStatus)}&page=${curPage}`);
+      const d: any = await api.get(`/api/tickets?status=${encodeURIComponent(curStatus)}&page=${curPage}`);
       isAdmin = !!d.isAdmin;
-      curPages = d.pages;
-      document.getElementById('thUser').style.display = isAdmin ? '' : 'none';
-      renderList(d.items, isAdmin);
-      document.getElementById('pageInfo').textContent = `共 ${d.total} 条 · 第 ${d.page}/${d.pages} 页`;
-      document.getElementById('btnPrev').disabled = d.page <= 1;
-      document.getElementById('btnNext').disabled = d.page >= d.pages;
-    } catch (e) { toast(e.message, 'err'); }
+      curPages = d.pages || 1;
+      renderList(d.items || []);
+      $('tkPageInfo').textContent = `共 ${d.total} 条 · 第 ${d.page}/${d.pages} 页`;
+      $('tkPageInfo').setAttribute('data-en', `${d.total} total · Page ${d.page}/${d.pages}`);
+      ($('tkPrev') as HTMLButtonElement).disabled = d.page <= 1;
+      ($('tkNext') as HTMLButtonElement).disabled = d.page >= d.pages;
+    } catch (e: any) { toast(e.message, 'err'); }
   }
-  
-  function renderList(items, isAdmin) {
-    const tb = document.getElementById('list');
+
+  function renderList(items: any[]) {
+    const box = $('tkList');
     if (!items.length) {
-      tb.innerHTML = `<tr><td colspan="6" class="empty">暂无工单</td></tr>`;
+      box.innerHTML = `<div class="tk-empty"><b data-en="No tickets">暂无工单</b><span data-en="Click + New ticket to start a conversation.">点上方「＋ 提交工单」开始对话</span></div>`;
       return;
     }
-    tb.innerHTML = items.map((t) => `
-      <tr>
-        <td><span class="fqdn">${esc(t.subject)}</span></td>
-        <td>${statusBadge(t.status)}</td>
-        <td>${t.reply_count}</td>
-        ${isAdmin ? `<td style="color:var(--muted)">${esc(t.userEmail || '')}</td>` : ''}
-        <td class="nowrap" style="color:var(--muted)">${fmtTime(t.updated_at)}</td>
-        <td class="right nowrap">
-          <button class="btn sm" data-view="${t.id}">查看</button>
-        </td>
-      </tr>`).join('');
-  
-    tb.querySelectorAll('[data-view]').forEach((b) => { b.onclick = () => openTicket(b.dataset.view); });
+    box.innerHTML = items.map((t: any) => `
+      <button class="tk-item${Number(t.id) === activeId ? ' active' : ''}" data-view="${Number(t.id)}" data-no-glass type="button">
+        <div class="tk-item-t">${esc(t.subject)}</div>
+        <div class="tk-item-p">${esc(String(t.last_content || (t.lastImages ? '[图片]' : '（无文字内容）')).replace(/\s+/g, ' ').slice(0, 90))}</div>
+        <div class="tk-item-meta">
+          <span>${statusBadge(t.status)}${t.lastImages ? ' 📎' : ''} · ${Number(t.reply_count)} ${'条回复'}</span>
+          <span>${esc(fmtTime(t.updated_at))}</span>
+          ${isAdmin ? `<span class="tk-item-email">${esc(t.userEmail || '')}</span>` : ''}
+        </div>
+      </button>`).join('');
+    box.querySelectorAll('[data-view]').forEach((b: any) => {
+      b.onclick = () => openTicket(Number(b.dataset.view));
+    });
   }
-  
-  function statusBadge(s) {
-    const map = { open: 'warn', pending: 'inf', answered: 'ok', closed: '' };
-    const cn = { open: '待处理', pending: '处理中', answered: '有回复', closed: '已关闭' };
-    return `<span class="badge ${map[s] || ''}">${cn[s] || s}</span>`;
+
+  /* ── 聊天窗 ───────────────────────────────────────────────────────── */
+  function renderMessages(replies: any[]) {
+    const box = $('tkMessages');
+    if (!replies.length) {
+      box.innerHTML = `<div class="tk-empty"><b data-en="No messages">暂无消息</b></div>`;
+      return;
+    }
+    box.innerHTML = replies.map((r: any) => {
+      const mine = isAdmin ? !!r.is_admin : !r.is_admin;
+      const who = r.is_admin
+        ? (isAdmin ? '管理员（我）' : '管理员')
+        : (isAdmin ? (r.email || '用户') : '我');
+      const imgs: string[] = Array.isArray(r.images) ? r.images : [];
+      return `<div class="tk-msg${mine ? ' mine' : ''}">
+        <div class="tk-msg-head"><span class="tk-msg-who">${esc(who)}</span><span>${esc(fmtTime(r.created_at))}</span></div>
+        ${r.content ? `<div class="tk-msg-body">${esc(String(r.content)).replace(/\n/g, '<br>')}</div>` : ''}
+        ${imgs.length ? `<div class="tk-att${r.content ? '' : ' tk-att-only'}">${imgs.map((u) =>
+          `<img src="${esc(u)}" data-full="${esc(u)}" alt="附件图片" loading="lazy">`).join('')}</div>` : ''}
+      </div>`;
+    }).join('');
+    box.querySelectorAll('[data-full]').forEach((img: any) => {
+      img.onclick = () => openLightbox(img.dataset.full);
+    });
   }
-  
-  /* ---------- 筛选与分页 ---------- */
-  document.querySelectorAll('#filters [data-st]').forEach((b) => {
-    b.onclick = () => {
-      curStatus = b.dataset.st;
+
+  async function openTicket(id: number, quiet = false) {
+    const box = $('tkMessages');
+    const nearBottom = !box || box.scrollHeight - box.scrollTop - box.clientHeight < 140;
+    let d: any;
+    try { d = await api.get('/api/tickets/' + id); }
+    catch (e: any) { if (!quiet) toast(e.message, 'err'); return; }
+
+    activeId = id; activeTicket = d.ticket; isAdmin = !!d.isAdmin;
+    $('tkChatEmpty').style.display = 'none';
+    const chat = $('tkChat');
+    chat.style.display = 'flex';
+    $('tkShell').dataset.mobile = 'chat';
+
+    $('tkChatSubject').textContent = `#${id} · ${d.ticket.subject}`;
+    $('tkChatMeta').innerHTML = `${statusBadge(d.ticket.status)}
+      <span>${esc(fmtTime(d.ticket.created_at))}</span>
+      ${isAdmin && d.ticket.userEmail ? `<span>${esc(d.ticket.userEmail)}</span>` : ''}
+      <span>${(d.replies || []).length} 条消息</span>`;
+    renderMessages(d.replies || []);
+
+    const closed = d.ticket.status === 'closed';
+    $('tkComposer').style.display = closed ? 'none' : '';
+    $('tkClosed').hidden = !closed;
+    $('tkBtnClose').style.display = closed ? 'none' : '';
+    $('tkBtnClose').onclick = closeActive;
+    $('tkRefresh').onclick = () => openTicket(activeId);
+    $('tkSend').onclick = sendReply;
+
+    if (!quiet || nearBottom) box.scrollTop = box.scrollHeight;
+    /* 仅主动打开 / 发送后刷新列表选中态；20 秒轮询（quiet）不重复拉列表，
+       拉失败也保留已有 DOM，不清成「暂无工单」。 */
+    if (!quiet) {
+      try { renderList(await currentList()); } catch { /* 保留已有列表 */ }
+    }
+  }
+
+  /** 重新拉当前页列表，只为刷新选中态 / 回复数，不重置聊天区 */
+  async function currentList(): Promise<any[]> {
+    const d: any = await api.get(`/api/tickets?status=${encodeURIComponent(curStatus)}&page=${curPage}`);
+    curPages = d.pages || 1;
+    return d.items || [];
+  }
+
+  async function sendReply() {
+    if (sending || uploading || !activeId) return;
+    const input = $('tkInput') as HTMLTextAreaElement;
+    const content = String(input.value || '').trim();
+    const keys = composerImgs.map((p) => p.key);
+    if (!content && !keys.length) { toast('请输入内容或添加图片', 'err'); return; }
+    sending = true;
+    const btn = $('tkSend') as HTMLButtonElement;
+    btn.disabled = true;
+    try {
+      const r: any = await api.post(`/api/tickets/${activeId}/reply`, { content, images: keys });
+      if (r.imagesDropped) toast('图片未保存（存储暂不可用），文字已发送', 'err');
+      input.value = '';
+      clearPending('composer');
+      await openTicket(activeId);
+      toast('已发送');
+      load();
+    } catch (e: any) { toast(e.message, 'err'); }
+    finally { sending = false; btn.disabled = false; }
+  }
+
+  async function closeActive() {
+    if (!activeId) return;
+    if (!window.confirm('确定关闭这个工单吗？关闭后无法继续回复。')) return;
+    try {
+      await api.post(`/api/tickets/${activeId}/close`, {});
+      toast('工单已关闭');
+      await openTicket(activeId);
+      load();
+    } catch (e: any) { toast(e.message, 'err'); }
+  }
+
+  /* ── 图片：上传 / 预览 / 粘贴 / 拖放 / 放大 ─────────────────────────── */
+  function pendingOf(target: 'composer' | 'new') { return target === 'new' ? newImgs : composerImgs; }
+
+  function renderPreviews(target: 'composer' | 'new') {
+    const list = pendingOf(target);
+    const box = $(target === 'new' ? 'tkNewPreviews' : 'tkPreviews');
+    if (!box) return;
+    box.innerHTML = list.map((p, i) => `<div class="tk-prev">
+      <img src="${esc(p.blob)}" alt="${esc(p.name)}">
+      <button type="button" class="tk-prev-x" data-rm="${i}" data-no-glass aria-label="移除">×</button>
+    </div>`).join('');
+    box.querySelectorAll('[data-rm]').forEach((b: any) => {
+      b.onclick = () => {
+        const i = Number(b.dataset.rm);
+        if (list[i]) { try { URL.revokeObjectURL(list[i].blob); } catch { /* 忽略 */ } list.splice(i, 1); }
+        renderPreviews(target);
+      };
+    });
+  }
+
+  function clearPending(target: 'composer' | 'new') {
+    const list = pendingOf(target);
+    for (const p of list) { try { URL.revokeObjectURL(p.blob); } catch { /* 忽略 */ } }
+    if (target === 'new') newImgs = []; else composerImgs = [];
+    renderPreviews(target);
+    const file = $(target === 'new' ? 'tkNewFile' : 'tkFile');
+    if (file) file.value = '';
+  }
+
+  async function uploadFiles(files: File[], target: 'composer' | 'new') {
+    const list = pendingOf(target);
+    if (!files.length) return;
+    uploading = true;
+    const sendBtn = $('tkSend') as HTMLButtonElement | null;
+    if (sendBtn) sendBtn.disabled = true;
+    try {
+      for (const f of files) {
+        if (list.length >= MAX_IMAGES) { toast(`最多 ${MAX_IMAGES} 张图片`, 'err'); break; }
+        if (!OK_TYPES.test(String(f.type || ''))) { toast('仅支持 PNG / JPG / GIF / WebP 图片', 'err'); continue; }
+        if (f.size > MAX_BYTES) { toast('单张图片不能超过 5MB', 'err'); continue; }
+        const form = new FormData();
+        form.append('file', f);
+        try {
+          const res = await fetch('/api/tickets/upload', {
+            method: 'POST', body: form, credentials: 'same-origin',
+            headers: { 'X-Lang': currentLang() },
+          });
+          const d: any = await res.json().catch(() => ({}));
+          if (!d.success || !d.key) { toast(d.message || '图片上传失败', 'err'); continue; }
+          list.push({ key: String(d.key), blob: URL.createObjectURL(f), name: f.name || 'image' });
+          renderPreviews(target);
+        } catch { toast('图片上传失败，请重试', 'err'); }
+      }
+    } finally {
+      uploading = false;
+      if (sendBtn) sendBtn.disabled = false;
+      const file = $(target === 'new' ? 'tkNewFile' : 'tkFile');
+      if (file) file.value = '';
+    }
+  }
+
+  function bindImageInputs(fileId: string, textId: string, target: 'composer' | 'new') {
+    const file = $(fileId) as HTMLInputElement | null;
+    const text = $(textId) as HTMLTextAreaElement | null;
+    if (file) file.onchange = () => { void uploadFiles(Array.from(file.files || []), target); };
+    if (text) {
+      text.addEventListener('paste', (ev: any) => {
+        const imgs: File[] = [];
+        for (const it of Array.from(ev.clipboardData?.items || []) as any[]) {
+          if (String(it.type || '').startsWith('image/')) {
+            const f = it.getAsFile?.(); if (f) imgs.push(f);
+          }
+        }
+        if (imgs.length) { ev.preventDefault(); void uploadFiles(imgs, target); }
+      });
+      text.addEventListener('dragover', (ev: any) => ev.preventDefault());
+      text.addEventListener('drop', (ev: any) => {
+        const imgs = Array.from(ev.dataTransfer?.files || []).filter((f: any) => OK_TYPES.test(String(f.type || '')));
+        if (imgs.length) { ev.preventDefault(); void uploadFiles(imgs, target); }
+      });
+    }
+  }
+  bindImageInputs('tkFile', 'tkInput', 'composer');
+  bindImageInputs('tkNewFile', 'tkNewBody', 'new');
+
+  /* Enter 发送 / Shift+Enter 换行（手机软键盘不强制发送） */
+  const composerInput = $('tkInput') as HTMLTextAreaElement | null;
+  if (composerInput) composerInput.onkeydown = (ev: KeyboardEvent) => {
+    if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && !ev.ctrlKey && !ev.metaKey) {
+      ev.preventDefault(); void sendReply();
+    }
+  };
+
+  function openLightbox(url: string) {
+    $('tkLightboxImg').src = url;
+    $('tkLightbox').classList.add('show');
+  }
+  function closeLightbox() {
+    $('tkLightbox').classList.remove('show');
+    $('tkLightboxImg').removeAttribute('src');
+  }
+  $('tkLightbox').onclick = (ev: any) => { if (ev.target !== $('tkLightboxImg')) closeLightbox(); };
+  $('tkLightboxClose').onclick = closeLightbox;
+
+  /* ── 新建工单覆盖层 ───────────────────────────────────────────────── */
+  function openNew() {
+    $('tkNew').classList.add('show');
+    $('tkNewSubject').focus();
+  }
+  function closeNew() {
+    $('tkNew').classList.remove('show');
+    $('tkNewSubject').value = '';
+    $('tkNewBody').value = '';
+    clearPending('new');
+  }
+  $('btnNew').onclick = openNew;
+  $('tkNewCancel').onclick = closeNew;
+  $('tkNew').onclick = (ev: any) => { if (ev.target === $('tkNew')) closeNew(); };
+  if (w.__tkEsc) document.removeEventListener('keydown', w.__tkEsc);
+  w.__tkEsc = (ev: KeyboardEvent) => { if (ev.key === 'Escape') { closeNew(); closeLightbox(); } };
+  document.addEventListener('keydown', w.__tkEsc);
+  $('tkNewSubmit').onclick = async () => {
+    if (sending || uploading) return;
+    const subject = String($('tkNewSubject').value || '').trim();
+    const content = String($('tkNewBody').value || '').trim();
+    const keys = newImgs.map((p) => p.key);
+    if (!subject) { toast('请填写工单标题', 'err'); return; }
+    if (!content && !keys.length) { toast('请填写内容或附上图片', 'err'); return; }
+    sending = true;
+    $('tkNewSubmit').disabled = true;
+    try {
+      const r: any = await api.post('/api/tickets', { subject, content, images: keys });
+      if (r.imagesDropped) toast('图片未保存（存储暂不可用），文字工单已提交', 'err');
+      closeNew();
+      toast('工单已提交');
       curPage = 1;
-      document.querySelectorAll('#filters [data-st]').forEach((x) => x.classList.toggle('primary', x === b));
+      await load();
+      if (r.id) await openTicket(Number(r.id));
+    } catch (e: any) { toast(e.message, 'err'); }
+    finally { sending = false; $('tkNewSubmit').disabled = false; }
+  };
+
+  /* ── 筛选 / 分页 / 手机返回 ───────────────────────────────────────── */
+  document.querySelectorAll('#tkFilters [data-st]').forEach((b: any) => {
+    b.onclick = () => {
+      curStatus = String(b.dataset.st || '');
+      curPage = 1;
+      document.querySelectorAll('#tkFilters [data-st]').forEach((x: any) => x.classList.toggle('primary', x === b));
       load();
     };
   });
-  document.getElementById('btnPrev').onclick = () => { if (curPage > 1) { curPage--; load(); } };
-  document.getElementById('btnNext').onclick = () => { if (curPage < curPages) { curPage++; load(); } };
-  
-  /* ---------- 提交工单 ---------- */
-  document.getElementById('btnNew').onclick = () => {
-    openModal('提交工单', `
-      <div class="field"><label>标题</label><input id="tSub" maxlength="120" placeholder="一句话描述你的问题"></div>
-      <div class="field"><label>内容</label><textarea id="tBody" maxlength="4000" placeholder="详细说明，附上域名、报错信息等"></textarea></div>
-      <div class="row end">
-        <button class="btn" onclick="closeModal()">取消</button>
-        <button class="btn primary" id="okNew">提交</button>
-      </div>`);
-    document.getElementById('okNew').onclick = async () => {
-      try {
-        await api.post('/api/tickets', {
-          subject: document.getElementById('tSub').value,
-          content: document.getElementById('tBody').value,
-        });
-        toast('工单已提交'); closeModal(); curPage = 1; load();
-      } catch (e) { toast(e.message, 'err'); }
-    };
-  };
-  
-  /* ---------- 工单详情与回复 ---------- */
-  async function openTicket(id) {
-    let d;
-    try { d = await api.get('/api/tickets/' + id); }
-    catch (e) { toast(e.message, 'err'); return; }
-    const t = d.ticket;
-  
-    openModal(`工单 #${id} · ${esc(t.subject)}`, `
-      <div class="row" style="gap:7px;margin-bottom:11px">${statusBadge(t.status)}<span class="sub" style="margin:0">${fmtTime(t.created_at)}</span></div>
-      <div class="reply-box">
-        ${d.replies.length ? d.replies.map((r) => `
-          <div class="reply${r.is_admin ? ' admin' : ''}">
-            <div class="r-head">
-              <span class="r-who">${r.is_admin ? '管理员' : '我'}</span>
-              <span class="r-time">${fmtTime(r.created_at)}</span>
-            </div>
-            <div class="r-body">${esc(r.content).replace(/\n/g, '<br>')}</div>
-          </div>`).join('') : '<div class="empty">暂无回复</div>'}
-      </div>
-      ${t.status === 'closed' ? '<div class="alert info" style="margin-top:11px">工单已关闭，无法追加回复。</div>' : `
-      <div class="field" style="margin-top:12px"><label>追加回复</label><textarea id="rBody" placeholder="补充信息或追问"></textarea></div>
-      <div class="row end" style="gap:6px;flex-wrap:wrap">
-        <button class="btn sm" id="btnClose">关闭工单</button>
-        <button class="btn primary" id="okReply">发送回复</button>
-      </div>`}`);
-  
-    const rb = document.getElementById('rBody');
-    if (rb) {
-      document.getElementById('okReply').onclick = async () => {
-        try {
-          await api.post(`/api/tickets/${id}/reply`, { content: rb.value });
-          toast('已回复'); await openTicket(id); load();
-        } catch (e) { toast(e.message, 'err'); }
-      };
-    }
-    const bc = document.getElementById('btnClose');
-    if (bc) {
-      bc.onclick = async () => {
-        if (!confirm('确定关闭该工单？关闭后无法追加回复。')) return;
-        try { await api.post(`/api/tickets/${id}/close`, {}); toast('工单已关闭'); closeModal(); load(); }
-        catch (e) { toast(e.message, 'err'); }
-      };
-    }
-  }
-  
+  $('tkPrev').onclick = () => { if (curPage > 1) { curPage--; load(); } };
+  $('tkNext').onclick = () => { if (curPage < curPages) { curPage++; load(); } };
+  $('tkBack').onclick = () => { $('tkShell').dataset.mobile = 'list'; };
+
+  /* 轻量轮询：只在「没在打字 / 没传图 / 页面可见」时刷新，绝不打断输入。
+     用户没在输入框里写字才拉，对方回复 20 秒内会出现。 */
+  w.__tkPoll = setInterval(() => {
+    if (!activeId || document.hidden || sending || uploading) return;
+    const input = $('tkInput') as HTMLTextAreaElement | null;
+    if (input && (String(input.value || '').trim() || composerImgs.length)) return;
+    void openTicket(activeId, true);
+  }, 20_000);
 }

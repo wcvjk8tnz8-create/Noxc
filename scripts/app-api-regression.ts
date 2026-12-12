@@ -455,10 +455,27 @@ const walkSchema = (o: any) => {
 };
 walkSchema(schemaRes.body);
 check([...schemaEps].every((k) => eps[k]), `schema 引用的 ${schemaEps.size} 个契约 key 全部存在`);
-const writeRoutes = Object.keys(realRoutes).filter((r) =>
+/* Web 专属 multipart 端点：App 契约是 JSON schema 渲染器，承载不了
+   multipart 文件上传；这类端点只由网页自己 fetch，不进 App 契约。
+   豁免必须带证据：路径真实存在 + 源码确实调用 c.req.formData()。
+   清单刻意写死具体路径，不是「凡带 upload 就跳过」，避免变成恒真漏洞。 */
+const webOnlyWrites = new Set(['/api/tickets/upload']);
+for (const wp of webOnlyWrites) {
+  check(!!realRoutes[wp], `Web 专属端点 ${wp} 确实存在（豁免不是写错路径）`);
+}
+const ticketUploadSrc = read('src/routes/tickets.ts');
+check(/app\.post\('\/upload'/.test(ticketUploadSrc)
+  && /c\.req\.formData\(\)/.test(ticketUploadSrc),
+  'Web 专属端点确为 multipart 文件上传（App JSON 契约无法承载）');
+const allWriteRoutes = Object.keys(realRoutes).filter((r) =>
   r.startsWith('/api/') &&
   [...realRoutes[r]].some((m) => m !== 'GET') &&
   !/\/callback$/.test(r) && !/\/start$/.test(r));
+const writeRoutes = allWriteRoutes.filter((r) => !webOnlyWrites.has(r));
+const exemptUncovered = [...webOnlyWrites].filter((r) =>
+  !Object.values(eps).some((p) => p.split('?')[0].replace(/\{[^}]+\}/g, ':P') === r.replace(/:[A-Za-z_]\w*/g, ':P')));
+check(exemptUncovered.length === webOnlyWrites.size,
+  '反向对照：豁免的端点确实不在 App 契约里（证明豁免必要，不是把断言写松）');
 const uncovered = writeRoutes.filter((r) => {
   const nr = r.replace(/:[A-Za-z_]\w*/g, ':P');
   return !Object.values(eps).some((p) => p.split('?')[0].replace(/\{[^}]+\}/g, ':P') === nr);
