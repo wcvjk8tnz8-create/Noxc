@@ -151,8 +151,8 @@ export default function DomainPage() {
           <h2>自助验证</h2>
           <div className="sub" style={{marginBottom: "12px"}}
             data-en="Choose a platform → pick where to write → the hostname is filled in → paste the verification value → the record is locked. While locked nobody can edit or delete it; only the requester can remove the TXT by clicking Confirm verification.">选择平台 → 写入位置 → 主机名会自动填入 → 粘贴平台给出的验证值 → 写入锁定。锁定期间任何人都不能修改或删除，只有发起者点击「确认认证完成」后才会移除该验证 TXT。</div>
-          <div className="alert info" style={{marginBottom: "12px"}}>
-            <span>当前操作域名：</span><b className="mono" id="vDomainLabel"></b><span>。要操作其它域名请用页面顶部的「切换域名」，切换后概览、DNS 记录、NS 委派与展示设置会一起更新；验证记录默认写在这条域名所属的根域名下（如 </span><span className="mono">_vercel.meoy.top</span><span>）。</span>
+          <div className="alert info" style={{marginBottom: "12px"}} id="verifyIntro">
+            <span>当前操作域名：</span><b className="mono" id="vDomainLabel"></b><span id="verifyIntroNote">。要操作其它域名请用页面顶部的「切换域名」，切换后概览、DNS 记录、NS 委派与展示设置会一起更新；验证记录默认写在这条域名所属的根域名下（如 <span className="mono" data-verify-example>_vercel.meoy.top</span>）。</span>
           </div>
           <div className="field">
             <label>① 选择平台</label>
@@ -165,7 +165,7 @@ export default function DomainPage() {
               <button className="btn sm primary" id="scopeRoot" data-scope="root">根域名 · <span className="mono" id="rootLbl"></span></button>
               <button className="btn sm" id="scopeSub" data-scope="sub">本子域名 · <span className="mono" id="subLbl"></span></button>
             </div>
-            <div className="hint">Vercel / Netlify / DNSPod 等验证根域名所有权时，记录写在根域名下（如 <span className="mono">_vercel.meoy.top</span>）；若平台只校验你自己的子域名，再选「本子域名」。</div>
+            <div className="hint" id="verifyScopeHint">Vercel / Netlify / DNSPod 等验证根域名所有权时，记录写在根域名下（如 <span className="mono" data-verify-example>_vercel.meoy.top</span>）；若平台只校验你自己的子域名，再选「本子域名」。</div>
           </div>
           <div className="grid2">
             <div className="field">

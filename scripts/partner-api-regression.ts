@@ -1841,6 +1841,61 @@ async function run() {
   check(/data-eact="replay"/.test(vAdmin) && /data-eact="markrefund"/.test(vAdmin),
     'V4 · 后台订单表有「补发域名 / 标记已退 NL」按钮');
 
+  /* ── U. 自助验证写入位置：合作域名的根域不在用户名下 ────────────────
+     截图工单：fujian.fj.kg 的「② 写入位置」显示「根域名 · meoy.top」。
+     真跑 POST /subdomains/:id/verify（与网页同一条路由）：
+       scope=root 必须在 DNS 写入之前被拒，scope=sub 才写 _vercel.<fqdn>。 */
+  mock.dnsFail = '';
+  mock.dnsByFqdn = {};
+  mock.dnsSeq = 0;
+  asUser(2);
+  const uCalls0 = mock.calls.length;
+  const uvRoot = await j(await post(`/api/subdomains/${rdnsId}/verify`, {
+    preset: 'custom', host: '_vercel', value: 'vc-domain-verify=u-scope', scope: 'root',
+  }));
+  check(uvRoot.success === false && uvRoot.partnerRootScope === true
+    && /合作方托管/.test(String(uvRoot.message))
+    && /本域名/.test(String(uvRoot.message))
+    && /rdns\.fj\.kg/.test(String(uvRoot.message)),
+    'U1 · 真跑：合作域名 scope=root 被明确拒绝，文案说明根域不在用户名下且给出正确写法');
+  check(mock.calls.slice(uCalls0).every((x) => x.path !== '/api/noxc/dns/records'),
+    'U2 · 拒绝发生在 DNS 写入之前，零对方请求（不产生管不了的记录）');
+  const uLocked0 = Number((raw.prepare(
+    'SELECT COUNT(*) AS n FROM dns_records WHERE subdomain_id = ? AND verify_lock = 1'
+  ).get(rdnsId) as any).n);
+
+  const uCalls1 = mock.calls.length;
+  const uvSub = await j(await post(`/api/subdomains/${rdnsId}/verify`, {
+    preset: 'custom', host: '_vercel', value: 'vc-domain-verify=u-scope', scope: 'sub',
+  }));
+  check(uvSub.success === true && String(uvSub.record?.name) === '_vercel.rdns.fj.kg'
+    && String(uvSub.record?.type) === 'TXT' && Number(uvSub.record?.verify_lock) === 1,
+    'U3 · 真跑：scope=sub 写入并锁定 _vercel.rdns.fj.kg（不是 _vercel.meoy.top / _vercel.fj.kg）');
+  const uWrite = mock.calls.slice(uCalls1).find((x) =>
+    x.path === '/api/noxc/dns/records' && x.method === 'POST');
+  check(!!uWrite && uWrite.body.fqdn === 'rdns.fj.kg'
+    && uWrite.body.action === 'create'
+    && uWrite.body.record.name === '_vercel.rdns.fj.kg'
+    && uWrite.body.record.type === 'TXT'
+    && uWrite.body.record.content === 'vc-domain-verify=u-scope'
+    && uWrite.auth === `Bearer ${FAKE_TOKEN}`,
+    'U4 · 对方收到的是本域名下的完整记录名，带 Bearer，不含根域名越界');
+  const uLocked1 = Number((raw.prepare(
+    'SELECT COUNT(*) AS n FROM dns_records WHERE subdomain_id = ? AND verify_lock = 1'
+  ).get(rdnsId) as any).n);
+  check(uLocked1 === uLocked0 + 1 && (mock.dnsByFqdn['rdns.fj.kg'] || [])
+    .some((x: any) => String(x.name) === '_vercel.rdns.fj.kg'),
+    'U5 · 本地镜像与对方记录表都只多这一条，拒绝的那次零落库');
+  const uRoute = read('src/routes/records.ts');
+  const uCtrl = read('src/app/legacy/domain.ts');
+  check(/if \(scope === 'root' && pInfo\)/.test(uRoute)
+    && !/verifyScope === 'root' \? cfg\.rootDomain/.test(uCtrl)
+    && !/rootLbl'\)\.textContent = cfg\.rootDomain/.test(uCtrl),
+    'U6 · 前端不再用全局默认根当标签 / 预览，后端对合作域名 root 作用域有硬闸');
+  const uBroken = uRoute.replace("if (scope === 'root' && pInfo) {", "if (false && pInfo) {");
+  check(uBroken !== uRoute && /if \(scope === 'root' && pInfo\)/.test(uRoute),
+    'U7 · 反向对照：拆掉服务端硬闸，U1/U2 会真的失败');
+
   /* ── H. 静态防回流 + 零硬编码令牌 + 反向对照 ───────────────────── */
   const idx = read('src/index.ts');
   const lib = read('src/lib/partnerApi.ts');

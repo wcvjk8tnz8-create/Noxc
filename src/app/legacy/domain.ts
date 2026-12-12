@@ -3,6 +3,8 @@
  * 外部符号由 runtime 提供；DOM 查询作用于当前挂载的页面。
  */
 import { api, esc, fmtTime, fmtDate, toast, openModal, closeModal, loadBranding, applyBranding, statusBadge, copyText, mountShell } from '../lib/runtime';
+import { rootForFqdn, isExternalFqdn, verifyExample } from '../lib/verifyRoot';
+import { currentLang } from '../lib/i18n';
 
 import type { LegacyCtx } from '../lib/types';
 
@@ -11,7 +13,10 @@ export async function mountDomain(_root: HTMLElement | null): Promise<void> {
   const params = new URLSearchParams(location.search);
   const subId = params.get('id');
   let cfg = null, sub = null, records = [], presets = [];
-  let verifyScope = 'root'; // root = 根域名（_vercel.meoy.top），sub = 当前子域名
+  let verifyScope = 'root'; // root = 该域名所属根（_vercel.noxc.uk），sub = 当前域名
+  /* 合作方镜像域名（如 fujian.fj.kg）不属于本站任何根：根域 fj.kg 由
+     Zerexa 管理，用户没资格写 _vercel.fj.kg。这类域名只能选「本域名」。 */
+  let verifyExternal = false;
   let myDomains = [];         // 我名下的域名，供顶部「切换域名」下拉
   /* 以前自助验证卡片里还有一个「① 选择域名」下拉，但它只改验证写入目标，
      不会切换整页 —— 用户切到 co.noxc.uk 后，下方 DNS 记录仍是 m.noxc.uk，
@@ -52,8 +57,16 @@ export async function mountDomain(_root: HTMLElement | null): Promise<void> {
     sub = d.subdomain;
     records = d.records;
     document.getElementById('fqdn').textContent = sub.fqdn;
-    document.getElementById('rootLbl').textContent = cfg.rootDomain;
+    /* ★ 根域名按「当前这条域名」推导，不再用全局默认 ROOT_DOMAIN：
+       打开 xxx.noxc.uk 就该显示 noxc.uk；合作域名 fujian.fj.kg 不属于
+       本站任何根，根选项整个收起，默认且只能写在本域名下。 */
+    const curMine: any = myDomains.find((x: any) => String(x.id) === String(subId));
+    verifyExternal = !!curMine?.partnerManaged
+      || isExternalFqdn(sub.fqdn, cfg.rootDomains);
+    const rootBase = verifyExternal ? sub.fqdn : verifyRootBase();
+    document.getElementById('rootLbl').textContent = rootBase;
     document.getElementById('subLbl').textContent = sub.fqdn;
+    applyVerifyScopeUi(rootBase);
     document.getElementById('statusBadge').innerHTML = statusBadge(sub.status);
     renderDomainSwitcher();
     renderPresets();
@@ -275,16 +288,60 @@ export async function mountDomain(_root: HTMLElement | null): Promise<void> {
     };
   }
   
+  /** 该域名真正所属的本站根（多根取最长命中）；合作域名由调用方另行处理。 */
+  function verifyRootBase(): string {
+    if (!sub) return '';
+    /* 与后端一致：匹配不到就宁可为空（服务端会拒绝 root 作用域），
+       绝不退回全局默认根 meoy.top 把记录写到别的 zone。 */
+    return rootForFqdn(sub.fqdn, cfg?.rootDomains, String(sub.root_domain || ''));
+  }
+
+  /** 把静态文案里的 _vercel.meoy.top 换成当前域名的真实例子。 */
+  function applyVerifyScopeUi(rootBase: string) {
+    const base = verifyExternal ? String(sub?.fqdn || '') : rootBase;
+    const example = verifyExample('_vercel', base);
+    document.querySelectorAll('[data-verify-example]').forEach((el: any) => {
+      el.textContent = example;
+      el.setAttribute('data-no-i18n', '');   // 域名不翻译，避免双语切换来回改写
+    });
+    /* 只换说明句，保留 #vDomainLabel 这个节点：整页切换器还会往里写域名 */
+    const note = document.getElementById('verifyIntroNote');
+    if (note && verifyExternal) {
+      const txt = `。该域名由合作方托管，根域 ${sub.root_domain || ''} 不在你名下，验证记录只能写在本域名下（如 ${example}）。`;
+      const en = `. Managed by our partner — the root ${sub.root_domain || ''} is not yours, so verification records can only be written under your own domain (e.g. ${example}).`;
+      note.textContent = currentLang() === 'en' ? en : txt;
+      note.setAttribute('data-no-i18n', '');
+    }
+    const hint = document.getElementById('verifyScopeHint');
+    const rootBtn = document.getElementById('scopeRoot') as HTMLButtonElement | null;
+    if (rootBtn) {
+      rootBtn.style.display = verifyExternal ? 'none' : '';
+      rootBtn.disabled = verifyExternal;
+      rootBtn.title = verifyExternal ? '合作方域名的根域不在你名下' : '';
+    }
+    if (hint) {
+      if (verifyExternal) {
+        const txt = `该域名由合作方托管，根域 ${sub.root_domain || ''} 不在你名下，无法验证根域名所有权；验证记录固定写在本域名下（如 ${example}）。`;
+        const en = `Managed by our partner — the root ${sub.root_domain || ''} is not yours, so records are always written under your own domain (e.g. ${example}).`;
+        hint.textContent = currentLang() === 'en' ? en : txt;
+        hint.setAttribute('data-no-i18n', '');
+      }
+    }
+    if (verifyExternal) verifyScope = 'sub';
+  }
+
   function updatePreview() {
     const h = document.getElementById('vHost').value.trim();
-    const base = !sub ? '' : verifyScope === 'root' ? cfg.rootDomain : sub.fqdn;
-    document.getElementById('vPreview').textContent = (h && h !== '@' ? h + '.' : '') + base;
+    const base = !sub ? '' : verifyScope === 'root' ? verifyRootBase() : sub.fqdn;
+    document.getElementById('vPreview').textContent = verifyExample(h, base);
   }
   document.getElementById('vHost').addEventListener('input', updatePreview);
   
   document.getElementById('scopeRoot').onclick = () => setVerifyScope('root');
   document.getElementById('scopeSub').onclick = () => setVerifyScope('sub');
   function setVerifyScope(s) {
+    /* 旧缓存前端仍可能点「根域名」：合作域名强制回落，绝不发错的 scope */
+    if (verifyExternal && s === 'root') s = 'sub';
     verifyScope = s;
     document.getElementById('scopeRoot').classList.toggle('primary', s === 'root');
     document.getElementById('scopeSub').classList.toggle('primary', s === 'sub');
@@ -528,7 +585,7 @@ export async function mountDomain(_root: HTMLElement | null): Promise<void> {
         preset: active ? active.dataset.key : 'custom',
         host,
         value,
-        scope: verifyScope,
+        scope: verifyExternal ? 'sub' : verifyScope,
       });
       toast('验证记录已写入并锁定');
       document.getElementById('vValue').value = '';

@@ -4154,3 +4154,48 @@ mock R2，纯 JS 不依赖 node:sqlite，登记在 CI 的 Node 20 常规段）�
 **操作**：前端 JS/CSS 改了，**强清一次缓存**再看 `/tickets`。
 若上传提示「当前站点未开启图片上传」，说明部署时 R2 绑定被降级移除了
 （Token 缺 R2 权限），去 CI 看「准备 R2 存储桶」那步；文字工单不受影响。
+
+
+#### Z.38 · 自助验证「写入位置」根域名按当前域名推导（2026-12-12）
+
+**工单截图**：打开 `fujian.fj.kg` 的 DNS →「自助验证」→「② 写入位置」显示
+「根域名 · **meoy.top**」，预览与提示也写 `_vercel.meoy.top`。站长一句
+「根域名不是这个吧」——确实不是。
+
+**根因**：前端拿 `/api/config` 的全局 `rootDomain`（`ROOT_DOMAIN=meoy.top`）
+当标签与预览基准；后端却按 `sub.root_domain` 写。于是：
+- 本站多根域名 `xxx.noxc.uk` 也显示 meoy.top（前后不一致，后端写 `_vercel.noxc.uk`）
+- 合作镜像 `fujian.fj.kg` 更离谱：根域是 `fj.kg`，由 Zerexa 管理，**用户
+  根本没资格写 `_vercel.fj.kg`**，而旧界面还能选「根域名 meoy.top」提交，
+  后端会把一条不属于该 fqdn 的记录名发给对方接口。
+
+**改法**
+
+- 新增 `src/app/lib/verifyRoot.ts` 纯函数：`rootForFqdn()` 用**最长后缀匹配**
+  从 `cfg.rootDomains` 里取该域名真正所属的根（兼容字符串 / `{domain}` 两种
+  下发形态），`isExternalFqdn()` 判断不属于本站任何根，`verifyExample()`
+  统一拼完整记录名。前端标签、预览、提示例子全部改用它，**不再有全局默认根**。
+- 合作 / 外部域名：`scopeRoot` 按钮收起并禁用，默认且只能选「本域名」；
+  说明文案改成「根域 `fj.kg` 不在你名下，验证记录固定写在本域名下（如
+  `_vercel.fujian.fj.kg`）」；静态的 `_vercel.meoy.top` 改成动态锚点，
+  双语按当前语言一次写定（`data-no-i18n`），且保留 `#vDomainLabel` 节点。
+  旧缓存前端点根按钮、或直接 POST，都会被前端强制回落 `scope=sub`。
+- 后端 `/subdomains/:id/verify`：合作镜像（`partnerDnsManaged` 非空）收到
+  `scope=root` 时在 **DNS 写入之前** 返回 400 `partnerRootScope`，附可行动
+  文案；同时去掉 `ROOT_DOMAIN` 兜底——匹配不到真实根就拒绝，绝不往默认
+  zone 乱写。`scope=sub` 仍走对方 `/api/noxc/dns/records` 写
+  `_vercel.<fqdn>`，Bearer / email / 完整记录名口径不变。
+- 本站自有域名行为不变（后端本来就用 `sub.root_domain`），只是前端显示
+  从「永远 meoy.top」修正为实际根。
+
+**没动**：验证 TXT 锁定 / 确认解锁、验证锁抢占检测、暂停解析、50 条上限、
+对方 502 零落库、NS 委派链路。schema.sql 未改。
+
+**验证**：新增 `scripts/verify-scope-regression.ts` 25 项（真跑纯函数：多根
+最长匹配、合作域名识别、预览拼装；前端/后端静态断言；4 条反向对照），
+`partner-api-regression.ts` 新增 U 段 7 项真跑 Hono 路由：合作域名
+`scope=root` 被拒且零对方请求零落库、`scope=sub` 写出并锁定
+`_vercel.rdns.fj.kg`、对方收到契约逐字段正确、反向对照拆硬闸会挂。
+合作专项 275 项、全量回归 0 失败。
+
+**操作**：前端 JS 改了，**强清一次缓存**再看 `/domain` 的 DNS 标签页。

@@ -372,10 +372,20 @@ app.post('/subdomains/:id/verify', async (c) => {
   if (!value) return fail(c, '请粘贴平台给出的验证值');
   if (value.length > 2048) return fail(c, '验证值过长');
 
-  // 作用域：root = 根域名（_vercel.meoy.top），sub = 当前子域名（_vercel.xxx.meoy.top）
+  // 作用域：root = 该域名所属的根（_vercel.noxc.uk），sub = 当前域名
   const scope = String(body.scope || 'root') === 'sub' ? 'sub' : 'root';
+  /* ★ 合作方镜像域名（fujian.fj.kg）：根域 fj.kg 由 Zerexa 管理，用户没资格
+     往 _vercel.fj.kg 写记录，对方也不会接受不属于该 fqdn 的记录名。
+     旧前端把全局 ROOT_DOMAIN=meoy.top 当根显示，点「根域名」会提交 root，
+     服务端必须挡住并说清原因，而不是把一条管不了的记录写出去。 */
+  if (scope === 'root' && pInfo) {
+    const partnerRoot = String(sub.root_domain || '').trim();
+    return fail(c,
+      `该域名由合作方托管${partnerRoot ? `（根域 ${partnerRoot} 不在你名下）` : ''}，无法验证根域名所有权；请选择「本域名」，记录会写在 _vercel.${sub.fqdn} 下`,
+      400, { partnerRootScope: true });
+  }
   // 多根域名：用该子域名所属的根域名（而非全局默认），否则会把记录写到错误的 zone
-  const rootDomain = String(sub.root_domain || matchRoot(c.env, sub.fqdn)?.domain || c.env.ROOT_DOMAIN || '')
+  const rootDomain = String(sub.root_domain || matchRoot(c.env, sub.fqdn)?.domain || '')
     .toLowerCase().replace(/\.+$/, '');
   if (scope === 'root' && !rootDomain) return fail(c, '未配置根域名，无法在根域名下写入验证记录');
   const base = scope === 'root' ? rootDomain : sub.fqdn;
