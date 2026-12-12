@@ -4031,11 +4031,13 @@ pending  --付款确认-->  redeeming  --发货成功-->  completed
 用户侧 `/orders/:id/check` 对 `failed` / `redeeming` / `refunded` 给明确文案，
 不再误报「已完成」。
 
-**验证**：能量专项新增 U 段 22 项（真跑写入冲突 → failed、用户重查不误报、
-卡单清单、补发后域名真开通、已退 NL 三拒绝、退款幂等、旧 completed 空单补发、
-护栏两半分别真跑、3 条反向对照）；合作专项新增 V 段 4 项。
+**验证**：新增独立 `scripts/energy-stuck-regression.ts`（U 段 22 项，真跑写入
+冲突 → failed、用户重查不误报、卡单清单、补发后域名真开通、已退 NL 三拒绝、
+退款幂等、旧 completed 空单补发、护栏两半分别真跑、3 条反向对照），刻意用
+`async main()` 而非顶层 await，让 `npx tsx` 与本地执行器行为一致；
+原 `energy-regression.ts` 保持 347 项不动。合作专项新增 V 段 4 项。
 反向实测：把占位改回直接 `completed` 会挂 5 条、拆掉护栏挂 2 条、
-replay 不查护栏会挂 U10。全量 48 套回归 0 失败，schema.sql 未改。
+replay 不查护栏会挂 U10。全量 49 套回归 0 失败，schema.sql 未改。
 
 **操作**：强清缓存 → 后台「站点设置 → 能量订单」看顶部卡单提示 →
 未退过 NL 的逐单点「补发域名」，已经人工退过点「标记已退 NL」。
