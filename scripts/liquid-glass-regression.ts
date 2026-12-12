@@ -146,6 +146,58 @@ check(!brokenOrder.includes("import './styles/nodeloc-skin.css';")
   && cssImports.at(-1) === 'nodeloc-skin.css',
   'E4 · 反向对照：删掉形态层，C1 会真的失败');
 
+/* ── S. 容器液态玻璃层（Z.39，2026-12-12） ─────────────────────────── */
+/** 取两个注释锚点之间的 CSS 片段（找不到返回空串，让断言自然失败） */
+const seg = (a: string, b: string) => {
+  const i = css.indexOf(a);
+  if (i < 0) return '';
+  const j = css.indexOf(b, i);
+  return css.slice(i, j < 0 ? css.length : j);
+};
+const surfaces = seg('/* ── 1 · 卡片', '/* ── 2 · 顶栏');
+const navSeg   = seg('/* ── 2 · 顶栏', '/* ── 3 · 表格');
+const tableSeg = seg('/* ── 3 · 表格', '/* ── 4 · 输入控件');
+const inputSeg = seg('/* ── 4 · 输入控件', '/* ── 5 · 下拉');
+
+check(/--lgs-fill:/.test(css) && /--lgs-fill-nav:/.test(css) && /--lgs-fill-sunk:/.test(css)
+  && /--lgs-edge:/.test(css) && /--lgs-ink:/.test(css) && /--lgs-rim:/.test(css)
+  && /--lgs-blur:/.test(css) && /--lgs-blur-nav:/.test(css)
+  && /html\[data-theme="dark"\] \{[^}]*--lgs-fill:/s.test(css),
+  'S1 · 容器玻璃令牌齐全（面 / 边 / 墨 / 光 / 模糊），明暗各一套');
+
+check(surfaces.length > 400 && /html body \.card,/.test(surfaces)
+  && !/backdrop-filter:/.test(surfaces),
+  'S2 · 卡片 / 面板只做渐变玻璃，**不挂** backdrop-filter（性能红线）');
+
+check(/html body \.topbar,/.test(navSeg) && /html body \.sidebar,/.test(navSeg)
+  && /backdrop-filter: var\(--lgs-blur-nav\) !important/.test(navSeg),
+  'S3 · 只有大面（顶栏 / 侧栏 / 弹窗 / 浮层）挂真实折射模糊');
+
+check(/html\[data-wallpaper\]:not\(\[data-theme="dark"\]\) body \.card,/.test(css)
+  && /rgba\(255,255,255,\.90\)/.test(css),
+  'S4 · 亮色 + 壁纸时切「护栏面」（更高不透明度，照片底仍达 AA）');
+
+check(/prefers-reduced-transparency: reduce/.test(css)
+  && /backdrop-filter: none !important/.test(css)
+  && /@media \(prefers-reduced-motion: reduce\)/.test(css)
+  && /@supports not \(\(backdrop-filter/.test(css),
+  'S5 · 三条降级链：不支持折射 / 减少透明 / 减少动态');
+
+check(/html body input:not\(\[type="checkbox"\]\)/.test(inputSeg)
+  && /--lgs-fill-sunk/.test(inputSeg)
+  && /html body \.tablewrap thead th/.test(tableSeg)
+  && /color: var\(--lgs-ink\) !important/.test(tableSeg),
+  'S6 · 输入框与表头单独收口（内凹玻璃 + 实色墨水）');
+
+check(['\\.pane', '\\.stat-card', '\\.quick', '\\.rv-col', '\\.tablewrap',
+       '\\.yn-panel', '\\.modal \\.box', '\\.menu'].every((c) => new RegExp('html body ' + c).test(css)),
+  'S7 · 面板清单覆盖：卡片 / 统计卡 / 表格壳 / 弹窗 / 浮层都在玻璃范围');
+
+const brokenNav = css.split('backdrop-filter: var(--lgs-blur-nav) !important;').join('');
+check(/backdrop-filter: var\(--lgs-blur-nav\) !important/.test(css)
+  && !/backdrop-filter: var\(--lgs-blur-nav\) !important/.test(brokenNav),
+  'S8 · 反向对照：拆掉大面折射模糊，S3 会真的失败');
+
 for (const x of okList) console.log('  ✓ ' + x);
 for (const x of badList) console.log('  ✗ ' + x);
 console.log(`Liquid Glass 按钮材质回归：${okList.length} 通过，${badList.length} 失败`);
