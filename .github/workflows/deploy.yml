@@ -308,6 +308,16 @@ jobs:
 
       # 构建 React 前端（产物 dist/client，由 wrangler [assets] 托管）
       # 日志端点有时被网络策略挡住，失败时把关键行同时发成 annotation 方便排查
+      # 仅诊断用：能量回归失败时把断言清单传出来，避免下次再盲猜
+      - name: 上传能量回归日志（仅失败时）
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: energy-regression-log
+          path: /tmp/energy-regression.log
+          retention-days: 3
+          if-no-files-found: ignore
+
       - name: 构建前端（Vite）
         run: |
           set +e
