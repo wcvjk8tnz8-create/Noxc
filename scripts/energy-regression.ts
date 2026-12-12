@@ -1967,6 +1967,11 @@ try {
     'ALL:\n' + ok.map((m) => '✓ ' + m).concat(bad.map((m) => '✗ ' + m)).join('\n') + '\n', 'utf8');
 } catch { /* 本地无 /tmp 写权限时忽略，不影响回归结论 */ }
 for (const m of ok) console.log('  ✓ ' + m);
-for (const m of bad) console.error('  ✗ ' + m);
+for (const m of bad) {
+  console.error('  ✗ ' + m);
+  /* 诊断期：失败断言同时以 workflow annotation 输出，可从 check-run
+     annotations API 直接读到（job log 出口在本环境不可达）。 */
+  try { console.error('::error::ENERGY_ASSERT ' + String(m).replace(/[\r\n]+/g, ' ')); } catch {}
+}
 console.log(`NodeLoc 能量兑换回归：${ok.length} 通过，${bad.length} 失败`);
 if (bad.length) process.exit(1);
