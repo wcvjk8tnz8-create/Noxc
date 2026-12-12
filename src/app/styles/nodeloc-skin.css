@@ -87,6 +87,20 @@ html body .side-in {
   border-radius: var(--nl-r-lg) !important;
 }
 
+/* ── 1.5 · 表格单元格直角（2026-12-12）────────────────────────────────
+   此前 table th / table td 各自 border-radius，而 .tablewrap table 是
+   border-collapse: collapse —— 折叠边框下每格圆角会把相邻格背景「咬」掉，
+   表现为每格变成独立小胶囊、行列之间出现锯齿缝隙（站长截图里的表格 bug）。
+   表格整体圆角由 .tablewrap table 自己的 border-radius + overflow 负责，
+   单元格（含首末列）一律直角。 */
+html body .tablewrap table th,
+html body .tablewrap table td,
+html body .tablewrap table th:first-child,
+html body .tablewrap table td:first-child,
+html body .tablewrap table th:last-child,
+html body .tablewrap table td:last-child {
+  border-radius: 0 !important;}
+
 /* ══════════════════════════════════════════════════════════════════════
    2 · 胶囊：按钮 / 标签 / 徽章 / chips / 导航项
    ══════════════════════════════════════════════════════════════════════ */
@@ -1097,7 +1111,10 @@ html body code,
 html body pre,
 html body kbd,
 html body .rv-term,
-html body .mono {
+/* .mono 是「等宽字体」工具类，表格里的 <td class="mono"> 也会命中；
+   单元格不该变成灰色代码胶囊（站长截图里整列发灰就是这个），
+   故把表格单元格排除在外。 */
+html body .mono:not(td):not(th) {
   background-color: var(--md-surface-container-high) !important;
   color: var(--md-on-surface) !important;
   border: 1px solid var(--md-outline-variant) !important;

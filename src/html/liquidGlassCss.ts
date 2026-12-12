@@ -243,6 +243,7 @@ html body button:not(:is([class*="tdcap"], [class*="td-oauth"])):focus-visible {
   --lgs-sh: 0 10px 24px -14px rgba(10,42,86,.34), 0 1px 0 rgba(255,255,255,.70);
   --lgs-sh-hover: 0 16px 34px -16px rgba(10,42,86,.42), 0 1px 0 rgba(255,255,255,.85);
   --lgs-sheen: radial-gradient(90% 58% at 6% -14%, rgba(255,255,255,.62) 0%, rgba(255,255,255,0) 56%);
+  --lgs-row-hover: rgba(11,87,208,.07);
 }
 
 html[data-theme="dark"] {
@@ -270,6 +271,7 @@ html[data-theme="dark"] {
   --lgs-sh: 0 12px 28px -16px rgba(0,0,0,.72), 0 1px 0 rgba(255,255,255,.06);
   --lgs-sh-hover: 0 18px 38px -18px rgba(0,0,0,.82), 0 1px 0 rgba(255,255,255,.10);
   --lgs-sheen: radial-gradient(90% 58% at 6% -14%, rgba(190,220,255,.20) 0%, rgba(190,220,255,0) 56%);
+  --lgs-row-hover: rgba(150,200,255,.10);
 }
 
 /* 独立页 / 根域名落地页没有 data-theme：跟随系统，亮色优先 */
@@ -409,7 +411,7 @@ html body .tablewrap tbody td {
   color: var(--lgs-ink) !important;
 }
 html body .tablewrap tbody tr:hover td {
-  background: rgba(255,255,255,.34) !important;
+  background: var(--lgs-row-hover) !important;
 }
 
 /* ── 3.5 · 壁纸护栏：亮色主题挂了单图壁纸（html[data-wallpaper]）时，

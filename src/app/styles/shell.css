@@ -5637,17 +5637,17 @@ table th {
   font-weight: 600 !important;
   padding: 10px 14px !important;
   border-bottom: 1px solid var(--td-line) !important;
-  border-radius: var(--nl-r-sm) !important;
   position: sticky; top: 0; z-index: 1;}
 table td {
   background: transparent;
   padding: 11px 14px !important;
   border-bottom: 1px solid var(--td-line-2) !important;
-  border-radius: var(--nl-r-sm) !important;
   font-size: 14px !important;
   color: var(--td-ink);}
 table tbody tr:hover td { background: var(--td-accent-soft);}
 table td a, .cell-fqdn, td:first-child { font-family: var(--td-mono);}
+
+
 .tag, .badge, .pill {
   background: var(--td-side);
   border: 1px solid var(--td-line) !important;

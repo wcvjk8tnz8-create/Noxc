@@ -4249,3 +4249,40 @@ mock R2，纯 JS 不依赖 node:sqlite，登记在 CI 的 Node 20 常规段）�
 
 **操作**：前端 CSS 走构建产物，**部署后强清一次缓存**再看效果；
 想要回滚只删 `liquidGlassCss.ts` 里 `Liquid Glass Surfaces` 那一段即可。
+
+#### Z.40 · 表格「每格都是小胶囊 / 行列缝隙」修复（2026-12-12）
+
+**触发**：站长截图「我的域名」列表，说「修复下这些表格的 bug」——表里每个
+单元格都像独立的小圆角块，列与列之间有明显缝隙，时间 / 根域名两列还整列发灰。
+
+**根因（两个，都是样式层的历史遗留）**
+1. `shell.css` 里 `table th` 与 `table td` 各自带
+   `border-radius: var(--nl-r-sm) !important`，而 `.tablewrap table` 是
+   `border-collapse: collapse`。折叠边框下每个单元格单独圆角，四角会把相邻
+   单元格的背景「咬」掉一小块 → 表现就是「一格一个胶囊 + 行列锯齿缝隙」。
+   首末列另有 `th:first-child/… { border-radius: 14px 0 0 14px }`，
+   于是每行左右两端也缺角。
+2. `nodeloc-skin.css` 的 `html body .mono` 把等宽字体工具类做成了
+   「灰色代码胶囊」（底色 + 1px 边 + 圆角）。表格里 `<td class="mono">`
+   （时间、域名这类列）也会命中，于是整列发灰、还带圆角。
+
+**修法**
+- 源头去掉 `table th` / `table td` 上的圆角声明（表格整体圆角本就由
+  `.tablewrap table` 的 `border-radius` + `overflow` 负责）。
+- 形态层收口（新增 1.5 段）：`.tablewrap table` 的 `th / td / 首列 / 末列`
+  一律 `border-radius: 0`。**只写形态层**，不在结构层留
+  `border-radius: 0 !important`（皮肤回归第 154 行锁着这条）。
+- `.mono` 的代码胶囊改成 `html body .mono:not(td):not(th)` —— 只作用于
+  行内代码，表格单元格不再被染成灰块；表格里的 `<code>` 仍是胶囊。
+- 玻璃层把行悬浮色从写死的 `rgba(255,255,255,.34)` 改成令牌
+  `--lgs-row-hover`（亮色 `--zx-blue-a8` 一档、暗色淡蓝 10%），暗色主题
+  悬停不再发白。
+
+**验证**：`liquid-glass-regression.ts` 40 项、`nodeloc-skin-regression.ts`
+56 项、`tech-visual-regression.ts` 80 项全绿。浏览器实拍（1280×800，
+明暗各一张）：单元格直角、表格为整片连续面、表头一条通栏、
+`mono` 列不再发灰；计算样式核对 `td` 圆角 0px、背景 `rgba(0,0,0,0)`。
+
+**影响面**：所有 `.tablewrap` 表格（我的域名 / DNS 记录 / 工单 / 管理后台 /
+积分日志）统一受益；`.np-table`、`.ak-table` 等不带 `.tablewrap` 的表格
+只是恢复直角单元格，无其它变化。schema.sql 未改。
