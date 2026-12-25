@@ -6547,3 +6547,14 @@ Z.103.1 把内容层配色全改完，站长实机又给两张截图：点「域
 **v3 直连**：v2 报告确认 token 有 `Zone:Read`（可见 22 个 Zone），但这 5 个后缀**不在该账号的可见清单里**，所以 `?name=` 永远查不到；同时 D1 真相核对显示用户已 `banned`、名下域名 0、命中清单的 DNS 行 0、孤儿 0 —— 本地确实删干净了，残留只可能在远端。v3 改为复用站点**已配置**的 Zone ID（`settings.cf_zone_ids_extra`、`vars.CF_ZONE_IDS`、`secrets.CF_ZONE_ID`），按 id 直连 `/zones/{id}/dns_records` 读写，不再依赖 Zone 列表权限；报告写明每个后缀的 Zone 来源与 `root_dns_backends` 后端标注。若某后缀走 AnyNS / SEUS / Spaceship，CF 直连删不到，报告会逐条列 warning，需按对应服务商后台/凭据处理。
 
 验收：`z129-orphan-dns-cleanup-regression.ts` 用 mock CF API + node:sqlite 真跑运维脚本四次（D1 孤儿 2 条 / CF 旧记录 3 条真删、新用户同名与清单外不动、幂等零改动、目标不符拒绝执行、Zone 失败只告警），挂 CI 的 Node 24 段；health-check 加防回流断言。
+
+
+#### Z.130 · 按真实 DNS 后端清掉 een@muse.ai 的残留记录（2026-12-26）
+
+Z.129 v3 的线上报告把根因钉死：`root_dns_backends` 显示 `noxc.uk / v-1.top / noxc.cc / nloc.im → spaceship`、`meoy.top → anyns`，这 60 个域名的记录压根不在 Cloudflare；唯一配置的那个 CF Zone 还回 `Authentication error`。Z.122 只认 32 位 CF id，Z.129 只走 CF 直连，都碰不到它们 —— 这就是站长说「你没有删除 een@muse.ai 的 dns 记录」的地方。
+
+- **一次性运维 `scripts/z130-provider-dns-purge.ts`**（CI 部署后真跑）：用站点已配置的凭据（D1 `settings.spaceship_api_key/secret`、`anyns_api_token`，env 可覆盖）按 `root_dns_backends` 分发。Spaceship 走 `GET /v1/dns/records/{root}?take=500` 列记录 → `DELETE` 完整记录对象数组（**绝不带 force** 覆盖整个 zone）；AnyNS 走 `/api/dns/v1/zones` 找 zone → 列记录 → 逐条 `DELETE .../records/{rid}`。
+- **护栏**：目标邮箱与 Z.122 审计双校验、清单从审计重建；只删「完整记录名」精确命中清单的条目（相对名 / `@` 统一归一）；已重新注册的同名域名整组跳过；凭据只在内存，绝不写日志 / 报告 / 审计；单条失败只告警；`settings.z130_provider_dns_purge_done` 幂等锁，审计 / Step Summary / `ops/z130-provider-dns-purge.json` 三处留痕。
+- **报告**：逐后缀列出 backend、可清理名字数、扫描 / 删除条数与告警；`credentials` 只回布尔。
+
+验收：`z130-provider-dns-purge-regression.ts` 用 mock D1 REST + Spaceship + AnyNS 真跑运维脚本（Spaceship 4 条 + AnyNS 1 条真删、清单外不动、凭据不泄、幂等、目标不符拒绝、静态防回流），挂 CI 的 Node 24 段；health-check 加防回流断言。

@@ -2629,6 +2629,18 @@ check(/CFBundleURLTypes/.test(read('scripts/flutter-platform-patch.py')),
     'Z.126 三视口 × 深浅色浏览器验收挂进 CI');
 }
 
+/* ── Z.130 · 按真实后端补删 DNS 残留 防回流 ── */
+{
+  const src = read('scripts/z130-provider-dns-purge.ts');
+  const ci = read('.github/workflows/deploy.yml');
+  check(/z122\.ban_release/.test(src) && /root_dns_backends/.test(src)
+    && /absoluteName/.test(src) && /z130_provider_dns_purge_done/.test(src)
+    && /purgeSpaceship/.test(src) && /purgeAnyns/.test(src),
+    'Z.130 后端 DNS 清理：审计清单 / 后端分发 / 名字归一 / 幂等锁齐备');
+  check(/z130-provider-dns-purge\.ts/.test(ci) && /z130-provider-dns-purge-regression\.ts/.test(ci),
+    'Z.130 清理与真跑回归都挂进 CI');
+}
+
 /* ── Z.129 · 补删 een@muse.ai 释放后残留 DNS 记录 防回流 ── */
 {
   const src = read('scripts/z129-orphan-dns-cleanup.ts');

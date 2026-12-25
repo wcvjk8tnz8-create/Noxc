@@ -419,6 +419,10 @@ jobs:
       - name: 残留 DNS 记录清理回归
         run: npx tsx scripts/z129-orphan-dns-cleanup-regression.ts
 
+      # Z.130：按真实后端（Spaceship / AnyNS）补删 DNS 残留，node:sqlite 真跑，须留在 Node 24 段
+      - name: 后端 DNS 残留清理回归
+        run: npx tsx scripts/z130-provider-dns-purge-regression.ts
+
       - name: 切回 Node 20（构建与部署沿用既有版本）
         uses: actions/setup-node@v4
         with:
@@ -720,6 +724,19 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           CF_ZONE_ID: ${{ secrets.CF_ZONE_ID }}
           CF_ZONE_IDS: ${{ vars.CF_ZONE_IDS }}
+
+      # Z.130 一次性运维：按 root_dns_backends 分发到 Spaceship / AnyNS，
+      # 用站点已配凭据删掉 Z.122 释放清单里的残留记录；自带幂等锁。
+      - name: 按后端补删 DNS 残留记录（Z.130 一次性）
+        run: npx tsx scripts/z130-provider-dns-purge.ts
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ env.CF_AUTH_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          D1_DATABASE_ID: ${{ env.D1_DATABASE_ID }}
+          D1_DATABASE_NAME: ${{ vars.D1_DATABASE_NAME || 'subdomain-hub-db' }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          ANYNS_API_TOKEN: ${{ secrets.ANYNS_API_TOKEN }}
 
       # Z.123：合作方通道线上只读诊断，确认 feok 支付回调是不是我们这侧接口问题
       - name: 合作方通道线上诊断（Z.123 只读）
