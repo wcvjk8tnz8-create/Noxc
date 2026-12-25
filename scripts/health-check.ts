@@ -2629,6 +2629,19 @@ check(/CFBundleURLTypes/.test(read('scripts/flutter-platform-patch.py')),
     'Z.126 三视口 × 深浅色浏览器验收挂进 CI');
 }
 
+/* ── Z.129 · 补删 een@muse.ai 释放后残留 DNS 记录 防回流 ── */
+{
+  const src = read('scripts/z129-orphan-dns-cleanup.ts');
+  const ci = read('.github/workflows/deploy.yml');
+  check(/z122\.ban_release/.test(src) && /FQDN_RE/.test(src)
+    && /created >= releasedAt/.test(src)
+    && /subdomain_id NOT IN \(SELECT id FROM subdomains\)/.test(src)
+    && /z129_orphan_dns_cleanup_done/.test(src),
+    'Z.129 残留 DNS 清理：审计清单 / 白名单 / 时间护栏 / 孤儿限定 / 幂等锁齐备');
+  check(/z129-orphan-dns-cleanup\.ts/.test(ci) && /z129-orphan-dns-cleanup-regression\.ts/.test(ci),
+    'Z.129 清理与真跑回归都挂进 CI');
+}
+
 /* ── Z.128 · 开放登录：所有人可申请接入 + AI 自动审核 防回流 ── */
 {
   const lib128 = read('src/lib/oauthAppRequests.ts');

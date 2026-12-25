@@ -6532,3 +6532,14 @@ Z.103.1 把内容层配色全改完，站长实机又给两张截图：点「域
 - **自助与隔离**：详情/修改（仅展示资料，回调与 scope 不能绕过审核改）/ 轮换密钥 / 删除（停用 + 作废全部 token + 留审计）/ 撤销授权；owner 校验在数据层单一真源，每人最多 5 个应用、同时 1 个审核中。申请档案、应用、授权记录都只返回本人数据。
 
 验收：`z128-open-login-regression.ts` 真跑 Hono + node:sqlite + stub AI 网关（PASS / REJECT / 不可达三态、owner 隔离、轮换 / 删除 / 撤销授权、视图契约与反向对照），挂 CI；health-check 防回流。
+
+
+#### Z.129 · 补删 een@muse.ai 释放后残留的 DNS 记录（2026-12-25）
+
+站长反馈：「你没有删除 een@muse.ai 的 dns 记录」。查 Z.122 执行报告：`auditDetail` 里写「DNS 59 条」，但那是**当时查到的条数**，不是已删干净的凭证；报告 `restoredFromAudit: true`、`released: []`，说明首次 marker 被截断，后续部署都走只读重建分支，幂等锁把所有远端清理挡在门外。而 Z.122 的远端 `purgeCfRecords` 只按 32 位 `cf_record_id` 精确删，非 CF 后端（anyns/seus/spaceship）记录、zone 找不到或没有 id 的记录都会被跳过，漏掉的永远不会被补删。
+
+- **一次性运维 `scripts/z129-orphan-dns-cleanup.ts`**：从 `audit_log` 的 `z122.ban_release` 最新一条重建 60 个 fqdn 与释放时刻，目标邮箱必须等于 `een@muse.ai`；D1 侧删 `name` 命中清单且 `subdomain_id` 已不存在的**孤儿** `dns_records`；CF 侧按 root 找 zone 列全部记录，只删名字精确命中、创建于释放时刻**之前**、且该 fqdn 当前未被重新注册的记录。
+- **护栏**：绝不前缀/模糊匹配，fqdn 过 `FQDN_RE` 白名单才拼 SQL；释放后已被别人重新注册的同名域名一律跳过；释放之后新建的 CF 记录（新用户的）不动；单条失败只记 warning；`settings.z129_orphan_dns_cleanup_done` 幂等锁；审计、CI Step Summary、`ops/z129-orphan-dns-cleanup.json` 三处留痕。
+- **边界**：只覆盖 Cloudflare Zone 与本库 D1。Anyns / SEUS / Spaceship / 合作方镜像在**对方**系统的记录本脚本无权清理，报告以告警列出，需在各家后台核对。
+
+验收：`z129-orphan-dns-cleanup-regression.ts` 用 mock CF API + node:sqlite 真跑运维脚本四次（D1 孤儿 2 条 / CF 旧记录 3 条真删、新用户同名与清单外不动、幂等零改动、目标不符拒绝执行、Zone 失败只告警），挂 CI 的 Node 24 段；health-check 加防回流断言。

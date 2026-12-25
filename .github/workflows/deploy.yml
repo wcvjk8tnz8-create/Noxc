@@ -415,6 +415,10 @@ jobs:
       - name: 开放登录申请与 AI 审核回归
         run: npx tsx scripts/z128-open-login-regression.ts
 
+      # Z.129：补删 een@muse.ai 释放后残留的 DNS 记录（node:sqlite 真跑，须留在 Node 24 段）
+      - name: 残留 DNS 记录清理回归
+        run: npx tsx scripts/z129-orphan-dns-cleanup-regression.ts
+
       - name: 切回 Node 20（构建与部署沿用既有版本）
         uses: actions/setup-node@v4
         with:
@@ -695,6 +699,18 @@ jobs:
       # 脚本自带 settings.z122_ban_release_done 幂等锁，重复部署只会跳过。
       - name: 封禁账号并释放全部域名（Z.122 一次性）
         run: npx tsx scripts/z122-ban-release.ts
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ env.CF_AUTH_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          D1_DATABASE_ID: ${{ env.D1_DATABASE_ID }}
+          D1_DATABASE_NAME: ${{ vars.D1_DATABASE_NAME || 'subdomain-hub-db' }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+
+      # Z.129 一次性运维：补删 Z.122 漏掉的 DNS 记录（D1 孤儿 + CF 侧旧记录）。
+      # 只删名字精确命中审计清单、且创建于释放时刻之前的记录；自带幂等锁。
+      - name: 补删释放后残留 DNS 记录（Z.129 一次性）
+        run: npx tsx scripts/z129-orphan-dns-cleanup.ts
         env:
           CLOUDFLARE_API_TOKEN: ${{ env.CF_AUTH_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
