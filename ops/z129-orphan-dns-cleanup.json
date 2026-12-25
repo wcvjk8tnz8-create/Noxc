@@ -1,5 +1,5 @@
 {
-  "at": "2026-12-26 03:01:11 CST",
+  "at": "2026-12-26 03:10:26 CST",
   "target": "een@muse.ai",
   "releasedAt": 1798177046359,
   "targetFqdns": 60,
@@ -7,12 +7,53 @@
   "d1OrphansRemoved": 0,
   "cfScanned": 0,
   "cfRecordsRemoved": 0,
+  "visibleZones": [
+    "299282.xyz",
+    "bloggy.ccwu.cc",
+    "goni-tv.cc.cd",
+    "hypermail.kdns.fr",
+    "joyflix.de5.net",
+    "l7sjdf.de5.net",
+    "mailly.sryze.cc",
+    "overmail.kdns.fr",
+    "overpan.cc.cd",
+    "preferl.cc.cd",
+    "preferl.ccwu.cc",
+    "r0.us.ci",
+    "toffport.ccwu.cc",
+    "typhoon-simulator-v2pre.de5.net",
+    "v6.cc.cd",
+    "whatcloudfree.us.ci",
+    "嗯.cc.cd",
+    "τ.cc.cd",
+    "云瑾.cc.cd",
+    "中国政府.cc.cd",
+    "📬.cc.cd",
+    "xnzj.ccwu.cc"
+  ],
+  "zoneLookup": {
+    "meoy.top": "not-visible",
+    "nloc.im": "not-visible",
+    "v-1.top": "not-visible",
+    "noxc.cc": "not-visible",
+    "noxc.uk": "not-visible"
+  },
+  "d1Check": {
+    "user": {
+      "id": 401,
+      "email": "een@muse.ai",
+      "status": "banned"
+    },
+    "domainsOfUser": 0,
+    "dnsRowsMatchingTarget": 0,
+    "orphanDnsRows": 0
+  },
   "warnings": [
-    "找不到 meoy.top 的 Zone，跳过该后缀的远端记录",
-    "找不到 nloc.im 的 Zone，跳过该后缀的远端记录",
-    "找不到 v-1.top 的 Zone，跳过该后缀的远端记录",
-    "找不到 noxc.cc 的 Zone，跳过该后缀的远端记录",
-    "找不到 noxc.uk 的 Zone，跳过该后缀的远端记录"
+    "找不到 meoy.top 的 Zone（账号可见清单里没有该后缀），跳过该后缀的远端记录",
+    "找不到 nloc.im 的 Zone（账号可见清单里没有该后缀），跳过该后缀的远端记录",
+    "找不到 v-1.top 的 Zone（账号可见清单里没有该后缀），跳过该后缀的远端记录",
+    "找不到 noxc.cc 的 Zone（账号可见清单里没有该后缀），跳过该后缀的远端记录",
+    "找不到 noxc.uk 的 Zone（账号可见清单里没有该后缀），跳过该后缀的远端记录"
   ],
   "db": "subdomain-hub-db",
   "dbId": "e2838b5d-d9d0-489c-817a-c6e8275ea869"
