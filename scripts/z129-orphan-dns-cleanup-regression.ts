@@ -25,6 +25,8 @@ const raw = new DatabaseSync(':memory:');
 raw.exec(read('schema.sql'));
 const AUDIT_DETAIL = '封禁 een@muse.ai（#401）并释放 5 个域名：a.noxc.uk、b.noxc.uk、c.noxc.uk、yy.noxc.cc、yingying.meoy.top · DNS 4 条 · 合作方镜像 0 条';
 const RELEASED_AT = 5000;
+raw.exec(`INSERT INTO users (id,email,password_hash,role,status,quota,created_at)
+  VALUES (401,'een@muse.ai','H','user','banned',5,1000)`);
 raw.exec(`INSERT INTO audit_log (user_id, action, target, detail, created_at)
   VALUES (NULL,'z122.ban_release','een@muse.ai','${AUDIT_DETAIL}',${RELEASED_AT})`);
 /* a.noxc.uk 释放后被别人重新注册（id=1），带一条新的本地记录 */
@@ -60,6 +62,8 @@ const server = http.createServer((req, res) => {
   if (req.method === 'GET' && url.pathname === '/zones') {
     const name = url.searchParams.get('name') || '';
     if (zoneFail && name === 'noxc.cc') return send(500, { success: false, errors: [{ message: 'zone api down' }] });
+    /* 不带 name = 分页列账号可见 Zone（v2 主路径） */
+    if (!name) return send(200, { success: true, result: Object.keys(zones).map((z) => ({ id: 'zone-' + z, name: z })) });
     return send(200, { success: true, result: name in zones ? [{ id: 'zone-' + name }] : [] });
   }
   const listM = /^\/zones\/zone-([^/]+)\/dns_records$/.exec(url.pathname);
@@ -127,13 +131,18 @@ async function main() {
     && !zones['noxc.uk'].some((x: any) => x.id === 'cf1' || x.id === 'cf2'),
     'A4 CF 只删 3 条早于释放时刻且命中清单的旧记录；释放后新建的 cf3 与清单外 cf4 都保留');
   check(n("SELECT COUNT(*) AS n FROM audit_log WHERE action='z129.orphan_dns_cleanup'") === 1
-    && n("SELECT COUNT(*) AS n FROM settings WHERE key='z129_orphan_dns_cleanup_done'") === 1,
+    && n("SELECT COUNT(*) AS n FROM settings WHERE key='z129_orphan_dns_cleanup_v2'") === 1,
     'A5 审计与幂等锁各写一条');
-  const marker = String((raw.prepare("SELECT value FROM settings WHERE key='z129_orphan_dns_cleanup_done'").get() as any).value);
+  const marker = String((raw.prepare("SELECT value FROM settings WHERE key='z129_orphan_dns_cleanup_v2'").get() as any).value);
   const rep = JSON.parse(marker);
   check(rep.d1OrphansRemoved === 2 && rep.cfRecordsRemoved === 3
     && rep.skippedReRegistered.includes('a.noxc.uk') && rep.targetFqdns === 5,
     'A6 报告如实记录删除数 / 跳过已重新注册 / 目标清单大小');
+  check(Array.isArray(rep.visibleZones) && rep.visibleZones.length === 3
+    && rep.zoneLookup['noxc.uk'] === 'found' && !!rep.d1Check
+    && rep.d1Check.user?.status === 'banned' && rep.d1Check.domainsOfUser === 0
+    && rep.d1Check.dnsRowsMatchingTarget === 0 && rep.d1Check.orphanDnsRows === 0,
+    'A6b v2 报告含可见 Zone 清单、逐后缀命中结果与 D1 真相核对');
   check(/Z\.129 残留 DNS 记录清理报告/.test(r.out) && /D1 孤儿记录删除 2 条/.test(r.out),
     'A7 Step Summary 写明实际删除量');
 
@@ -145,7 +154,7 @@ async function main() {
     'A8 重复执行零改动（不重复删、不重复写审计）');
 
   /* ③ 目标不符拒绝执行 */
-  raw.exec("DELETE FROM settings WHERE key='z129_orphan_dns_cleanup_done'");
+  raw.exec("DELETE FROM settings WHERE key='z129_orphan_dns_cleanup_v2'");
   raw.exec("UPDATE audit_log SET target='someone@example.com' WHERE action='z122.ban_release'");
   r = await runScript();
   check(r.code !== 0 && /拒绝执行/.test(r.out) && cfDeletes === 3
@@ -172,6 +181,8 @@ async function main() {
   check(/created >= releasedAt/.test(src) && /subdomain_id NOT IN \(SELECT id FROM subdomains\)/.test(src)
     && /FQDN_RE/.test(src) && /z122\.ban_release/.test(src),
     'B4 时间护栏 / 孤儿限定 / fqdn 白名单 / 审计来源四处不可绕过');
+  check(/visibleZones\(\)/.test(src) && /z129_orphan_dns_cleanup_v2/.test(src),
+    'B4b v2 先列全量 Zone 再匹配，幂等锁换新 key 保证重跑一轮');
   check(src.replace('z122.ban_release', '') !== src && src.replace('FQDN_RE', '') !== src,
     'B5 反向：撤掉审计来源或白名单，A1 / B4 必失败');
 

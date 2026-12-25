@@ -15,7 +15,10 @@
  *      当前 subdomains 里仍存在同名 fqdn（已被别人重新注册）的一律跳过；
  *   3. CF 侧：按 root 找 zone，列全部 dns_records，只删 name 精确命中清单、
  *      created_on 早于释放时刻、且该 fqdn 当前未被重新注册的记录；
- *   4. 幂等锁 settings.z129_orphan_dns_cleanup_done，重复部署只打印已执行；
+ *   4. 幂等锁 settings.z129_orphan_dns_cleanup_v2，重复部署只打印已执行；
+ *      v2：先分页列一遍账号可见 Zone 再按名字匹配（原版只查 ?name=，
+ *      token 缺 Zone:Read 时 result 恒为空，会把权限问题误报成「没有 Zone」），
+ *      并把用户状态 / 名下域名 / 命中清单的任何 DNS 行一起写进报告兜底核对；
  *   5. 审计 + GITHUB_STEP_SUMMARY + ops/z129-orphan-dns-cleanup.json 三处留痕。
  *
  * 安全护栏：绝不按前缀/模糊匹配；fqdn 严格白名单后才拼进 SQL；只删孤儿行与
@@ -27,7 +30,7 @@
 import fs from 'node:fs';
 
 const TARGET_EMAIL = 'een@muse.ai';
-const MARKER_KEY = 'z129_orphan_dns_cleanup_done';
+const MARKER_KEY = 'z129_orphan_dns_cleanup_v2';
 const REPORT_PATH = 'ops/z129-orphan-dns-cleanup.json';
 const BASE = process.env.CLOUDFLARE_API_BASE || 'https://api.cloudflare.com/client/v4';
 const ACCOUNT = process.env.CLOUDFLARE_ACCOUNT_ID || '';
@@ -82,6 +85,24 @@ const sqlIn = (list: string[]) => list.map((s) => `'${s}'`).join(',');
 
 /** 根域名 = 去掉第一段（与本项目多后缀口径一致） */
 const rootOf = (fqdn: string) => fqdn.split('.').slice(1).join('.');
+
+/** 分页列账号可见 Zone：能列出来说明 token 有 Zone:Read，否则就是权限问题。 */
+async function visibleZones(): Promise<{ names: string[]; ids: Map<string, string>; warnings: string[] }> {
+  const ids = new Map<string, string>();
+  const warnings: string[] = [];
+  for (let page = 1; page <= 10; page++) {
+    try {
+      const rows = await cf(`/zones?per_page=50&page=${page}`);
+      if (!Array.isArray(rows) || !rows.length) break;
+      for (const z of rows) {
+        const name = String(z?.name || '').toLowerCase();
+        if (name && z?.id) ids.set(name, String(z.id));
+      }
+      if (rows.length < 50) break;
+    } catch (e: any) { warnings.push(`列 Zone 清单失败：${e.message}`); break; }
+  }
+  return { names: [...ids.keys()], ids, warnings };
+}
 
 async function pushReport(report: any): Promise<void> {
   const gh = process.env.GITHUB_TOKEN;
@@ -168,13 +189,39 @@ async function main(): Promise<void> {
   }
 
   /* ② CF 侧：按 root 找 zone，只删早于释放时刻的旧记录 */
+  const vz = await visibleZones();
+  warnings.push(...vz.warnings);
+  console.log(`账号可见 Zone ${vz.names.length} 个` + (vz.names.length ? '：' + vz.names.join('、') : '（空 = token 无 Zone:Read 或本账号下没有 Zone）'));
+  /* D1 真相核对：封禁状态、名下残留域名、命中清单的任何 DNS 行 */
+  const urow = await query(`SELECT id,email,status FROM users WHERE lower(email)=lower('${TARGET_EMAIL}')`);
+  const uid = Number(urow?.[0]?.id || 0);
+  const d1Check = {
+    user: urow?.[0] || null,
+    domainsOfUser: uid ? Number((await query(`SELECT COUNT(*) AS n FROM subdomains WHERE user_id=${uid}`))?.[0]?.n || 0) : 0,
+    dnsRowsMatchingTarget: stale.length
+      ? Number((await query(`SELECT COUNT(*) AS n FROM dns_records WHERE name IN (${sqlIn(stale)})`))?.[0]?.n || 0) : 0,
+    orphanDnsRows: stale.length
+      ? Number((await query(`SELECT COUNT(*) AS n FROM dns_records WHERE name IN (${sqlIn(stale)})`
+          + ` AND subdomain_id NOT IN (SELECT id FROM subdomains)`))?.[0]?.n || 0) : 0,
+  };
+  console.log('D1 核对：' + JSON.stringify(d1Check));
+
   let cfRemoved = 0; let cfScanned = 0;
   const roots = [...new Set(stale.map(rootOf))];
+  const zoneLookup: Record<string, string> = {};
   for (const root of roots) {
     try {
-      const zones = await cf(`/zones?name=${encodeURIComponent(root)}&per_page=1`);
-      const zone = zones?.[0]?.id || '';
-      if (!zone) { warnings.push(`找不到 ${root} 的 Zone，跳过该后缀的远端记录`); continue; }
+      /* v2：优先用账号可见清单里的 Zone id，避免 ?name= 在缺 Zone:Read 时恒空 */
+      let zone = vz.ids.get(root.toLowerCase()) || '';
+      if (!zone) {
+        const zones = await cf(`/zones?name=${encodeURIComponent(root)}&per_page=1`);
+        zone = String(zones?.[0]?.id || '');
+      }
+      zoneLookup[root] = zone ? 'found' : 'not-visible';
+      if (!zone) {
+        warnings.push(`找不到 ${root} 的 Zone（${vz.names.length ? '账号可见清单里没有该后缀' : 'token 可能缺 Zone:Read，/zones 返回空'}），跳过该后缀的远端记录`);
+        continue;
+      }
       for (let page = 1; page <= 10; page++) {
         const rows = await cf(`/zones/${zone}/dns_records?per_page=100&page=${page}`);
         if (!Array.isArray(rows) || !rows.length) break;
@@ -212,6 +259,7 @@ async function main(): Promise<void> {
     at: stamp(), target: TARGET_EMAIL, releasedAt,
     targetFqdns: fqdns.length, skippedReRegistered: [...liveSet],
     d1OrphansRemoved: localRemoved, cfScanned, cfRecordsRemoved: cfRemoved,
+    visibleZones: vz.names, zoneLookup, d1Check,
     warnings, db: DB_NAME, dbId: DB_ID,
   };
   await query(`INSERT INTO settings (key,value) VALUES('${MARKER_KEY}','${JSON.stringify(report).replace(/'/g, "''")}')`
@@ -221,6 +269,7 @@ async function main(): Promise<void> {
     '### Z.129 残留 DNS 记录清理报告', '',
     `- 目标：\`${TARGET_EMAIL}\`，按 Z.122 审计重建 ${fqdns.length} 个域名`,
     `- D1 孤儿记录删除 ${localRemoved} 条 · CF 扫描 ${cfScanned} 条、删除 ${cfRemoved} 条`,
+    `- 账号可见 Zone ${vz.names.length} 个${vz.names.length ? '：' + vz.names.join('、') : '（空，可能缺 Zone:Read）'}`,
     `- 已重新注册而跳过 ${liveSet.size} 个 · 告警 ${warnings.length} 条`,
     '', '> 只删名字精确命中、且创建于释放时刻之前的记录；新用户同名记录一律不动。',
   ].join('\n');

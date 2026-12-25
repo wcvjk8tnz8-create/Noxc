@@ -6542,4 +6542,6 @@ Z.103.1 把内容层配色全改完，站长实机又给两张截图：点「域
 - **护栏**：绝不前缀/模糊匹配，fqdn 过 `FQDN_RE` 白名单才拼 SQL；释放后已被别人重新注册的同名域名一律跳过；释放之后新建的 CF 记录（新用户的）不动；单条失败只记 warning；`settings.z129_orphan_dns_cleanup_done` 幂等锁；审计、CI Step Summary、`ops/z129-orphan-dns-cleanup.json` 三处留痕。
 - **边界**：只覆盖 Cloudflare Zone 与本库 D1。Anyns / SEUS / Spaceship / 合作方镜像在**对方**系统的记录本脚本无权清理，报告以告警列出，需在各家后台核对。
 
+**v2 复核**：首轮线上报告显示 5 个后缀的 Zone 全部「找不到」、`cfScanned: 0`、`d1OrphansRemoved: 0` —— 本地 D1 孤儿确实为 0，远端却一条都没扫到。因此 v2 改为先分页列账号可见 Zone 再按名字匹配（原版只查 `?name=`，token 缺 `Zone:Read` 时 result 恒空，会把权限问题误报成「没有 Zone」），并把用户状态、名下域名、命中清单的任何 DNS 行一起写进报告兜底核对；幂等锁换 `z129_orphan_dns_cleanup_v2` 保证重跑一轮。
+
 验收：`z129-orphan-dns-cleanup-regression.ts` 用 mock CF API + node:sqlite 真跑运维脚本四次（D1 孤儿 2 条 / CF 旧记录 3 条真删、新用户同名与清单外不动、幂等零改动、目标不符拒绝执行、Zone 失败只告警），挂 CI 的 Node 24 段；health-check 加防回流断言。
