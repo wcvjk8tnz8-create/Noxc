@@ -1,0 +1,51 @@
+{
+  "at": "2026-12-26 03:31:31 CST",
+  "target": "een@muse.ai",
+  "releasedAt": 1798177046359,
+  "targetFqdns": 60,
+  "cleanable": 60,
+  "skippedReRegistered": [],
+  "credentials": {
+    "spaceship": true,
+    "anyns": true
+  },
+  "roots": {
+    "meoy.top": {
+      "backend": "anyns",
+      "mine": 5,
+      "scanned": 0,
+      "deleted": 0
+    },
+    "nloc.im": {
+      "backend": "spaceship",
+      "mine": 23,
+      "scanned": 82,
+      "deleted": 23
+    },
+    "v-1.top": {
+      "backend": "spaceship",
+      "mine": 10,
+      "scanned": 110,
+      "deleted": 10
+    },
+    "noxc.cc": {
+      "backend": "spaceship",
+      "mine": 17,
+      "scanned": 213,
+      "deleted": 17
+    },
+    "noxc.uk": {
+      "backend": "spaceship",
+      "mine": 5,
+      "scanned": 395,
+      "deleted": 5
+    }
+  },
+  "totalScanned": 800,
+  "totalDeleted": 55,
+  "warnings": [
+    "meoy.top anyns 找不到对应 zone，跳过"
+  ],
+  "db": "subdomain-hub-db",
+  "dbId": "e2838b5d-d9d0-489c-817a-c6e8275ea869"
+}
