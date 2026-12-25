@@ -61,6 +61,7 @@ import { userKeyRoutes, openApiRoutes } from './routes/apiKeys.js';
 import { userQuotaRequestRoutes, adminQuotaRequestRoutes } from './routes/quotaRequests.js';
 import { partnerAdminRoutes, partnerServiceRoutes } from './routes/partner.js';
 import { oauthProviderRoutes, oauthDiscoveryRoutes, oauthAdminRoutes, oauthPublicRoutes } from './routes/oauthProvider.js';
+import { oauthAppsRoutes } from './routes/oauthApps.js';
 import { passkeyRoutes } from './routes/passkey.js';
 import { adsRoutes, adsAdminRoutes } from './routes/ads.js';
 import { sweepExpiredAds } from './lib/ads.js';
@@ -546,6 +547,9 @@ app.use('/api/chat/*', requireAuth);
 app.use('/api/profile/*', requireAuth);
 app.use('/api/tickets/*', requireAuth);
 app.use('/api/transfer/*', requireAuth);
+/* Z.128 · 开放登录：任何登录用户都能申请接入 Noxc OAuth（AI 自动审核） */
+app.use('/api/oauth-apps', requireAuth);
+app.use('/api/oauth-apps/*', requireAuth);
 
 /* Z.104 · 广告到期「必须续期」服务端硬闸门。
    前端的不可关闭弹窗由 /api/ads/renewal-gate 驱动；这里兜住绕过前端直接打
@@ -586,6 +590,8 @@ app.route('/api/admin', adminQuotaRequestRoutes);
 app.route('/api/admin', partnerAdminRoutes);
 /* 站点设置里的「Noxc OAuth 应用」：登记 / 轮换 / 停用，受 /api/admin/* 的 requireAdmin 保护 */
 app.route('/api/admin/oauth', oauthAdminRoutes);
+/* Z.128 · 我的应用 / 我授权过的 / 申请接入（用户端，AI 审核后自动登记） */
+app.route('/api/oauth-apps', oauthAppsRoutes);
 /* 方向 B · 乐子Domain 协议 v2 客户端：管理员联调 / 对账 / 注册 / 改 NS。
    具名导入同 partner.ts，不进 App 契约扫描；key 只从 Worker 环境变量取。 */
 app.route('/api/admin', partnerV2AdminRoutes);

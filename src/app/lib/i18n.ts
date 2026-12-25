@@ -25,6 +25,8 @@ const ATTRS = ['placeholder', 'title', 'aria-label', 'alt'] as const;
 const DICT: Record<string, string> = {
   /* 骨架 / 导航 */
   '控制台': 'Console', '资源管理': 'Resources', '用户中心': 'Account',
+  /* Z.128：侧栏新增「开放登录」入口，导航文本与 title 属性都走词典 */
+  '开放登录': 'Open Login',
   '系统': 'System', '其它': 'More', '首页': 'Home', '返回首页': 'Back to home',
   '站点首页': 'Site Home', '域名管理': 'Domains', '注册域名': 'Register Domain',
   'WHOIS 查询': 'WHOIS Lookup', '域名转移': 'Transfer Domain', '签到地': 'Daily Check-in',

@@ -1330,6 +1330,7 @@ export const SHELL_NAV = [
   { key: 'transfer', name: '域名转移', icon: 'swap', href: '/transfer', group: '资源管理' },
   { key: 'energy', name: '能量兑换', icon: 'spark', href: '/energy', group: '用户中心' },
   { key: 'api-console', name: 'API 控制台', icon: 'key', href: '/api-console', group: '用户中心' },
+  { key: 'open-login', name: '开放登录', icon: 'key', href: '/open-login', group: '用户中心' },
   { key: 'rewards', name: '域名永久化', icon: 'gift', href: '/rewards', group: '用户中心' },
   { key: 'chat', name: '聊天地', icon: 'chat', href: '/chat', group: '用户中心' },
   { key: 'tickets', name: '工单系统', icon: 'ticket', href: '/tickets', group: '用户中心' },

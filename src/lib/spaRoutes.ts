@@ -18,6 +18,7 @@ export const SPA_PAGE_NAMES = [
   'chat', 'tickets', 'transfer', 'profile', 'terms',
   'report', 'abuse', 'showcase', 'docs', 'energy', 'api-console', 'checkout',
   'rewards', 'orders', 'balance', 'coupons', 'invite', 'announcements', 'ads',
+  'open-login',
 ] as const;
 
 /** 所有需要回落到 index.html 的直达路径（含 .html 变体，兼容旧书签）。 */

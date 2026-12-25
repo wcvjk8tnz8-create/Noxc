@@ -465,6 +465,10 @@ jobs:
       - name: DNS 记录类型实拍对齐回归
         run: npx tsx scripts/z110-record-types-regression.ts
 
+      # Z.128：开放登录（所有人可申请接入 Noxc OAuth，AI 自动审核）
+      - name: 开放登录申请与 AI 审核回归
+        run: npx tsx scripts/z128-open-login-regression.ts
+
       # Z.127：被驳回域名释放（不占名、别人可注册）
       - name: 驳回域名释放回归
         run: npx tsx scripts/z127-rejected-release-regression.ts
@@ -539,6 +543,8 @@ jobs:
       # Z.117/118：全站真实页面逐页巡检（25 路由 × 手机/桌面，0 问题才放行）
       - name: 全站真实页面逐页巡检
         run: python3 scripts/z117-fullsite-audit.py
+      - name: 开放登录页真跑验收（Z.128）
+        run: python3 scripts/z128-open-login-audit.py
       - name: 后端对应与注册下拉真跑验收（Z.125）
         run: python3 scripts/z125-backend-types-audit.py
       - name: 注册页后缀菜单遮挡真跑验收（Z.126）

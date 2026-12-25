@@ -42,6 +42,7 @@ ROUTES = [
     '/admin', '/chat', '/tickets', '/transfer', '/rewards', '/profile', '/terms',
     '/report', '/showcase', '/energy', '/api-console',
     '/orders', '/balance', '/coupons', '/invite', '/ads', '/announcements',
+    '/open-login',
 ]
 
 CONFIG = {
@@ -69,6 +70,10 @@ def handler(route):
                    'records': 1240, 'locked': 3, 'rootDomain': 'noxc.uk'})
     if path.startswith('/api/auth/me'):
         return js({'success': True, 'user': USER})
+    if path.startswith('/api/oauth-apps'):
+        return js({'success': True, 'requests': [], 'apps': [], 'consents': [],
+                   'scopes': ['user:read'], 'endpoints': {'discovery': '/.well-known/oauth-authorization-server'},
+                   'pkce': 'S256 强制'})
     if path.startswith('/api/ads/active'):
         return js({'success': True, 'enabled': False, 'items': []})
     # 按真实接口形态补齐，避免把 mock 缺字段误报成页面 bug

@@ -2629,6 +2629,38 @@ check(/CFBundleURLTypes/.test(read('scripts/flutter-platform-patch.py')),
     'Z.126 三视口 × 深浅色浏览器验收挂进 CI');
 }
 
+/* ── Z.128 · 开放登录：所有人可申请接入 + AI 自动审核 防回流 ── */
+{
+  const lib128 = read('src/lib/oauthAppRequests.ts');
+  const ai128 = read('src/lib/aiReview.ts');
+  const page128 = read('src/app/pages/OpenLogin.tsx');
+  const idx128 = read('src/index.ts');
+  check(/aiReviewOAuthApp/.test(ai128) && /buildOAuthAppReviewPrompt/.test(ai128)
+    && /aiReviewOAuthApp/.test(lib128) && /createOAuthApp\(env, userId/.test(lib128),
+    'Z.128 接入申请走 AI 审核，通过后复用协议层登记应用');
+  check(/owner_user_id = \?/.test(lib128) && /MAX_APPS_PER_USER/.test(lib128)
+    && /revokeMyConsent/.test(lib128),
+    'Z.128 owner 隔离 / 每人上限 / 撤销授权都在数据层');
+  check(/oauthAppsRoutes/.test(idx128) && /app\.use\('\/api\/oauth-apps', requireAuth\)/.test(idx128)
+    && /'\/open-login': OpenLoginPage/.test(read('src/app/App.tsx'))
+    && /'open-login'/.test(read('src/lib/spaRoutes.ts'))
+    && /key: 'open-login'/.test(read('src/app/lib/runtime.ts')),
+    'Z.128 页面 / 回落 / 导航 / 用户路由四处接线齐备');
+  check(/openLoginCss/.test(page128) && /clientSecret/.test(page128)
+    && /我授权过的/.test(page128) && /接口地址/.test(page128),
+    'Z.128 独立页含申请 / 授权记录 / 接口地址三块');
+  check(/z128-open-login-regression\.ts/.test(read('.github/workflows/deploy.yml')),
+    'Z.128 专项回归挂进 CI');
+  check(/z128-open-login-audit\.py/.test(read('.github/workflows/deploy.yml'))
+    && /'\/open-login'/.test(read('scripts/z117-fullsite-audit.py')),
+    'Z.128 浏览器验收与全站巡检都覆盖开放登录页');
+  check(/min-height: 44px/.test(read('src/html/openLoginCss.ts')),
+    'Z.128 手机触控目标 ≥44px');
+  check(/'开放登录': 'Open Login'/.test(read('src/app/lib/i18n.ts'))
+    && /data-en/.test(read('src/app/pages/OpenLogin.tsx')),
+    'Z.128 英文模式文案跟语言切换，不留中文残留');
+}
+
 /* ── Z.127 · 被驳回域名释放 防回流 ── */
 {
   const c127 = read('src/routes/subdomains.ts');

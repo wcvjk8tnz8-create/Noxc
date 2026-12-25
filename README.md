@@ -6520,3 +6520,15 @@ Z.103.1 把内容层配色全改完，站长实机又给两张截图：点「域
 - 通知、退款、审计、AI 驳回原因返回照旧；停用（suspended）与管理员动作不受影响。
 
 验收：`z127-rejected-release-regression.ts` 真跑 releaseRejectedRow / sweepRejected（含并发抢锁、失败重试、状态守卫与反向对照），health-check 防回流。
+
+
+#### Z.128 · 开放登录：所有人可申请接入 Noxc OAuth（2026-12-25）
+
+站长给了一张 NodeLoc「开放登录」页实拍，要求「单独写一个类似这样的页面，noxc 的 oauth 可以给所有人申请，然后 ai 审核」。协议层 Z.102 早已完整（授权码 + PKCE S256 / token / userinfo / 自动发现），但应用登记只能在站点设置由管理员手动做。
+
+- **独立页 `/open-login`**：信息架构照实拍 —— 标题 + 双 tab（我的应用 / 我授权过的）+ 说明行右侧「申请接入」+ 应用卡片（客户端编号、状态、授权人数、日期、详情/修改/删除）+ 接口地址面板（OIDC discovery、端点、scope、PKCE）。视觉仍走 Reverie 初版 `--rv-*` 令牌，深色主题自动切换；侧栏「开放登录」入口、SPA 回落清单、ROUTES 三处同步登记。
+- **人人可申请 + AI 审核**：`/api/oauth-apps/*` 挂在 requireAuth 后，任何登录用户可提交（应用名 / 主页 / 回调地址 / 用途说明 / 只读 scope）。`aiReviewOAuthApp` 复用域名审核同一套网关、模型、预算与结果解析，只是提示词换成接入审核口径（钓鱼 / 仿冒 / 恶意 / 违法 / 用途含糊）。通过即复用 `createOAuthApp` 自动登记，client_secret 只回一次给申请人。
+- **诚实降级**：AI 真的给结论才标 `ai-pass` / `ai-reject`；没 Key / binding / 网关抖动时降级免审核放行并明写 `ai-unavailable`，不冒充已审、不卡人工队列。驳回只留申请档案与原因，不生成 client_id，名称与回调地址立即释放（Z.127 同口径）。
+- **自助与隔离**：详情/修改（仅展示资料，回调与 scope 不能绕过审核改）/ 轮换密钥 / 删除（停用 + 作废全部 token + 留审计）/ 撤销授权；owner 校验在数据层单一真源，每人最多 5 个应用、同时 1 个审核中。申请档案、应用、授权记录都只返回本人数据。
+
+验收：`z128-open-login-regression.ts` 真跑 Hono + node:sqlite + stub AI 网关（PASS / REJECT / 不可达三态、owner 隔离、轮换 / 删除 / 撤销授权、视图契约与反向对照），挂 CI；health-check 防回流。

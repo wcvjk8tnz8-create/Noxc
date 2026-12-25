@@ -10,6 +10,9 @@
  * 长句整译优先；短词用于 translateText 的全匹配与「全中文可消费」判定。
  */
 export const EXTRA_DICT: Record<string, string> = {
+  /* Z.128 开放登录页：React 条件渲染后填的文本节点走词典翻译 */
+  'S256 强制': 'S256 required',
+  '还没有接入申请。点右上角「申请接入」，填好用途说明就能交给 AI 审核。': 'No applications yet. Click “Apply for access” and fill in the purpose for AI review.',
   '即将上线': 'Coming soon',
   '第三方域名接入': 'Third-party domain access',
   '前往接入': 'Go to access',

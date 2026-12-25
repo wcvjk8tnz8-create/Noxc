@@ -906,3 +906,96 @@ export async function aiReview(
 ): Promise<{ approve: boolean; reason: string; model?: string } | null> {
   return (await aiReviewDetailed(env, input)).verdict;
 }
+
+/* ──────────────────────────────────────────────────────────────────────
+   Z.128 · 开放登录（第三方 OAuth 应用接入）AI 自动审核
+
+   与域名审核共用同一套网关 / 模型 / 预算 / 结果解析（reviewChat / parseVerdict /
+   loadAiConfig），不另起一套 AI 调用链；**只是提示词换成应用接入口径**：
+   看应用名、主页、回调地址与用途说明，判是否钓鱼 / 仿冒 / 恶意 / 违法。
+   域名审核的 root 名单、forceRoot 短路在这里都不适用，所以独立入口，
+   避免把「不在 ai_review_roots 名单」误判成没审核。
+   ────────────────────────────────────────────────────────────────────── */
+
+export interface OAuthAppReviewInput {
+  name: string;
+  homepage: string;
+  note: string;
+  redirectUris: string[];
+}
+
+export function buildOAuthAppReviewPrompt(input: OAuthAppReviewInput): string {
+  const note = String(input.note || '').trim() || '（申请人未填写）';
+  const urls = (input.redirectUris || []).slice(0, 10).join('、') || '（未填写）';
+  return [
+    `AI，你好，你现在要帮我审核一个「用 Noxc 账号登录第三方站点」的 OAuth 应用接入申请。应用名：${input.name}；主页：${input.homepage || '（未填写）'}；回调地址：${urls}；用途说明：${note}`,
+    '',
+    '请判断是否允许自动开通这个应用（允许它拿到 Noxc 用户的登录授权）。应当拒绝的情形：钓鱼、仿冒 Noxc 或其它品牌、恶意软件分发、垃圾邮件、赌博、色情、违法内容、侵犯他人商标，回调地址明显用于收集凭据，或用途说明含糊敷衍到无法判断。',
+    '仅凭应用名本身不应拒绝；说明简短但用途正常时请批准；判断不确定时倾向批准（误杀比漏放更影响正常接入）。',
+    '',
+    '请只回复一行，格式为「PASS」或「REJECT」，可在后面用中文冒号附一句不超过 40 字的理由。例如：PASS：用途正常',
+  ].join('\n');
+}
+
+/** 与 aiReviewDetailed 同形的诊断结果，供申请页 / 审计说明「有没有真审」。 */
+export async function aiReviewOAuthApp(
+  env: any, input: OAuthAppReviewInput, opts: { budgetMs?: number } = {},
+): Promise<AiReviewOutcome> {
+  let cfg = await loadAiConfig(env).catch(() => null);
+  /* 与免费域名注册同口径：custom 网关没配 Key 但 [ai] binding 挂着时，
+     用 Workers AI 兜底，不让接入审核形同虚设。 */
+  if (cfg && cfg.provider === 'custom' && !cfg.configured && !!env?.AI) {
+    cfg = { ...cfg, provider: 'workers-ai', model: DEFAULT_WORKERS_AI_MODEL,
+      configured: true, workersAiAvailable: true };
+  }
+  if (cfg?.provider === 'workers-ai' && !cfg.model) {
+    cfg = { ...cfg, model: DEFAULT_WORKERS_AI_MODEL };
+  }
+  const diag: AiDiag = {
+    applies: false,
+    endpoint: cfg?.provider === 'workers-ai' ? 'Workers AI · env.AI' : (cfg?.endpoint || cfg?.base || ''),
+    skipReason: null, skipText: '', root: '', roots: [], keySet: !!cfg?.configured,
+    model: cfg?.model || '', attempts: [], enabled: !!cfg?.enabled,
+    provider: cfg?.provider || 'custom', elapsedMs: 0,
+  };
+  let startedAt = 0;
+  const skip = (r: AiSkipReason): AiReviewOutcome => {
+    diag.skipReason = r;
+    const first = diag.attempts.find((x) => x.trim())?.trim();
+    diag.skipText = explainAiSkip(r) + (first ? `（${first.slice(0, 180)}）` : '');
+    return { verdict: null, diag };
+  };
+  if (!cfg) return skip('no-key');
+  if (!cfg.enabled) return skip('disabled');
+  if (!cfg.configured) return skip(cfg.provider === 'workers-ai' ? 'no-binding' : 'no-key');
+  if (cfg.provider !== 'workers-ai' && !cfg.model) return skip('no-model');
+  diag.applies = true;
+  startedAt = Date.now();
+  const ctl = new AbortController();
+  const budget = Number(opts.budgetMs) > 0 ? Number(opts.budgetMs)
+    : cfg.provider === 'workers-ai' ? 48000 : AI_REVIEW_BUDGET_MS;
+  const timer = setTimeout(() => ctl.abort(), budget);
+  try {
+    const r = await reviewChat(env, cfg, buildOAuthAppReviewPrompt(input), ctl.signal, { maxModels: 4 });
+    if (!r.text) {
+      for (const a of r.attempts) {
+        diag.attempts.push(`  ${a.url} → HTTP ${a.status}${a.err ? ' · ' + a.err.slice(0, 80) : ''}`);
+      }
+      diag.model = cfg.model || '';
+      return skip(ctl.signal.aborted ? 'timeout' : 'all-models-failed');
+    }
+    diag.endpoint = r.endpoint; diag.model = r.model;
+    const verdict = parseVerdict(r.text);
+    if (verdict) {
+      diag.attempts.push(`${r.model} → ${verdict.approve ? 'PASS' : 'REJECT'} · ${r.endpoint}`);
+      return { verdict: { ...verdict, model: r.model }, diag };
+    }
+    diag.attempts.push(`${r.model} → 回复无法解析：${r.text.trim().slice(0, 60)}`);
+    return skip('parse-failed');
+  } catch {
+    return skip(ctl.signal.aborted ? 'timeout' : 'all-models-failed');
+  } finally {
+    clearTimeout(timer);
+    if (startedAt) diag.elapsedMs = Date.now() - startedAt;
+  }
+}

@@ -28,6 +28,7 @@ import RewardsPage from './pages/Rewards';
 import { OrdersPage, BalancePage, CouponsPage, InvitePage } from './pages/WorkspacePages';
 import AnnouncementsPage from './pages/Announcements';
 import AdsPage from './pages/Ads';
+import OpenLoginPage from './pages/OpenLogin';
 
 /* 保留旧 URL，书签 / 站内链接 / Worker 重定向全部继续可用 */
 const ROUTES: Record<string, () => JSX.Element> = {
@@ -92,6 +93,9 @@ const ROUTES: Record<string, () => JSX.Element> = {
   '/ads': AdsPage,
   '/ads.html': AdsPage,
   '/announcements': AnnouncementsPage,
+  /* Z.128 · 开放登录：所有人可申请接入 Noxc OAuth，AI 自动审核 */
+  '/open-login': OpenLoginPage,
+  '/open-login.html': OpenLoginPage,
   '/announcements.html': AnnouncementsPage,
 };
 
