@@ -18,6 +18,7 @@ import { mergeRootEnv } from '../lib/rootStore.js';
 import { ensureMigrations } from '../lib/runtimeMigrations.js';
 import { invalidateSettings } from '../lib/settingsCache.js';
 import { applyQuotaGift } from '../lib/quotaGift.js';
+import { sweepRejected } from '../lib/rejectedRelease.js';
 import { spaFallbackPaths } from '../lib/spaRoutes.js';
 import { loadUser, clearSessionCache } from './auth.js';
 
@@ -82,6 +83,10 @@ export async function bootstrap(c: any, next: () => Promise<void>): Promise<any>
     const gift = await applyQuotaGift(c.env);
     if (gift.granted) clearSessionCache();
   } catch { /* 空投失败不阻断任何请求，下个请求会重试 */ }
+
+  /* Z.127 · 一次性释放历史 rejected 行（含 DNS 镜像）：marker 命中后
+     走 settingsCache 零额外 D1；失败撤锁由下个请求重试。 */
+  try { await sweepRejected(c.env); } catch { /* 清理失败不阻断任何请求 */ }
 
   if (needsUser(path)) await loadUser(c);
   else c.set('user', null);

@@ -82,9 +82,10 @@ const readme = read('README.md');
 /* ───────── A2. 形态与结构静态断言 ───────── */
 {
   const ds2 = read('src/app/styles/design-system.css');
-  check(/--nl-r-pill:\s*999px/.test(ds2) && /--nl-r-lg:\s*24px/.test(ds2)
-    && /--nl-r:\s*18px/.test(ds2) && /--zx-radius:\s*var\(--nl-r\)/.test(ds2),
-    'NodeLoc 3.0 圆角阶梯定义在唯一视觉源 design-system.css');
+  /* Z.126：站长要求圆角收小，阶梯由 18/24/999 改为 10/12/8 口径 */
+  check(/--nl-r:\s*10px/.test(ds2) && /--nl-r-lg:\s*12px/.test(ds2)
+    && /--nl-r-sm:\s*8px/.test(ds2) && /--zx-radius:\s*var\(--nl-r\)/.test(ds2),
+    'Z.126 收小后的圆角阶梯定义在唯一视觉源 design-system.css');
   check(/--yn-radius:\s*var\(--nl-r\)/.test(ds2) && /--rv-r:\s*var\(--nl-r\)/.test(ds2),
     'shell.css / Home.tsx 的历史 var() 别名统一指向新阶梯');
   check(/--zx-mono:\s*ui-monospace/.test(skin) && /--rv-mono:\s*var\(--zx-mono\)/.test(skin),

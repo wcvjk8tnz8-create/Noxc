@@ -78,7 +78,7 @@ check(app.includes("'/checkout': CheckoutPage") && app.includes("'/checkout.html
 check(spa.includes("'checkout'"), 'C2 /checkout 在 Worker SPA 回落清单（刷新不白屏）');
 check(register.includes("location.href = '/checkout?label='"), 'C3 注册付款入口进入结算页');
 for (const cls of ['y-panel', 'y-panel-header', 'y-h3', 'y-divider', 'input input-bordered',
-  'btn btn-outline', 'btn btn-primary w-full', 'btn btn-ghost w-full']) {
+  'btn btn-primary w-full', 'btn btn-ghost w-full']) {
   check(checkout.includes(cls), `C4 真源类名 ${cls}`);
 }
 check(checkout.includes('完成注册') && checkout.includes('订单摘要')

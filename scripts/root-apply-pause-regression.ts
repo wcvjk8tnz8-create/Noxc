@@ -241,6 +241,9 @@ function reset(settings: Record<string, string> = {}, vars: Record<string, strin
   env = makeEnv(vars);
   currentUser = user || { id: 1, email: 'u@example.com', role: 'user', quota: 5, status: 'active' };
   S.users.push({ ...currentUser });
+  /* PR2 积分改「条件原子扣减先扣后发」：本回归只测申请开关，
+     给 mock 账户不限量哨兵，避免把积分池 mock 缺字段误报成申请被拦。 */
+  S.user_points.push({ user_id: 1, points: -1, updated_at: 0 });
 }
 async function post(root: string, label = 'demo') {
   const res = await app.fetch(new Request('https://nic.test/api/subdomains', {

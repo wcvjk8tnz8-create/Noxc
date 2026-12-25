@@ -80,19 +80,16 @@ export async function lookupLabel(c, rawLabel, rootOverride) {
       status: row.status, exists: true, row, isAdmin, isMine: myId && row.user_id === myId,
     };
   }
-  // 2) 存在但是被驳回的：只有本人（或管理员）可以重新申请，其他人视为占用
-  //    —— 这里必须与提交申请时的判定保持一致
+  /* Z.127 · 被驳回的名字必须释放：不再区分本人/管理员，任何人都能注册。
+     存量 rejected 行标 reclaimable，提交时由 createDomainCore 真正删除
+     （含 DNS）；bootstrap 另有一次整批 sweep。旧实现只放行本人，
+     别人一律被判占用且提示原申请人正在处理，名字被永久锁死。 */
   if (row && row.status === 'rejected') {
-    const mine = myId && row.user_id === myId;
-    if (mine || isAdmin) {
-      return {
-        ok: true, fqdn, available: true, message: '你此前申请的该名称被驳回，可重新申请', isReserved,
-        status: 'rejected', exists: true, row, isAdmin, isMine: mine, reclaimable: true,
-      };
-    }
     return {
-      ok: true, fqdn, available: false, message: '该子域名暂不可用（原申请人正在处理）', isReserved,
-      status: 'rejected', exists: true, row, isAdmin, isMine: false,
+      ok: true, fqdn, available: true,
+      message: '该名称此前申请被驳回，现已释放，可重新申请', isReserved,
+      status: 'rejected', exists: true, row, isAdmin,
+      isMine: myId && row.user_id === myId, reclaimable: true,
     };
   }
   // 3) 保留域名
@@ -491,7 +488,7 @@ export const createDomainCore = async (c, u, body, opts: any = {}) => {
   // 直接复用 lookupLabel 的判定：一次申请只查一次名单，审计与返回值不再另算
   const isReserved = !!lk.isReserved;
 
-  // 需要清理的旧记录：仅「本人/管理员重新申请此前被驳回的名称」
+  /* Z.127：被驳回同名记录一律回收（含别人来注册），让出 fqdn 唯一约束 */
   const dup = lk.reclaimable && lk.row ? lk.row : null;
 
   /* 单域名队列：同一时间只能有一个待审核申请。
@@ -600,7 +597,8 @@ export const createDomainCore = async (c, u, body, opts: any = {}) => {
     }
     await c.env.DB.prepare('DELETE FROM dns_records WHERE subdomain_id = ?').bind(dup.id).run();
     await c.env.DB.prepare('DELETE FROM subdomains WHERE id = ?').bind(dup.id).run();
-    await audit(c, u.id, 'subdomain.reapply', `${v.label}.${reqRoot}`, '清除此前被驳回的同名记录');
+    await audit(c, u.id, 'subdomain.rejected-release', `${v.label}.${reqRoot}`,
+      '释放此前被驳回的同名记录（含 DNS），名称重新开放注册');
   }
 
   // 多根域名：允许 body.root 指定，必须是已配置的根域名之一
@@ -739,7 +737,10 @@ export const createDomainCore = async (c, u, body, opts: any = {}) => {
     }
   }
 
-  let res;
+  /* Z.127 · AI 驳回不再写 subdomains 行：驳回 = 立即释放名字，
+     不留 status='rejected' 占住 fqdn 唯一约束。审计与结果照常返回。 */
+  let res: any = null;
+  if (!aiRejected) {
   try {
     res = await c.env.DB.prepare(
       `INSERT INTO subdomains (label, root_domain, fqdn, user_id, status, note, reason, expires_at, perpetual, created_at, updated_at, reviewed_at)
@@ -761,12 +762,14 @@ export const createDomainCore = async (c, u, body, opts: any = {}) => {
       return fail(c, '手慢一步，该子域名刚刚被他人注册，请换一个名称', 409);
     throw e;
   }
+  }
+  const createdId = res ? Number(res.meta?.last_row_id) : null;
 
   /* 本地这条只是「镜像」：域名本体在合作方，DNS 记录也归对方管理。
      标记失败不影响已开通的域名（下次进列表会再查一次，按未标记展示）。 */
   if (visiblePartner && partnerResp?.ok) {
     try {
-      await markPartnerDomain(c.env, Number(res.meta?.last_row_id), reqRoot,
+      await markPartnerDomain(c.env, Number(createdId), reqRoot,
         partnerResp.fqdn || fqdn, String(partnerResp.partnerId || ''), String(u.email || ''));
     } catch { /* 镜像标记失败不回滚已成功的注册 */ }
   }
@@ -811,9 +814,11 @@ export const createDomainCore = async (c, u, body, opts: any = {}) => {
      保持与「提交时同步 AI 驳回不扣分」一致的语义。列不存在时静默跳过，
      refundableCost 会自动回退查 point_logs。 */
   try {
-    await c.env.DB.prepare('UPDATE subdomains SET apply_cost = ?, apply_pool = ? WHERE id = ?')
-      .bind(isAdmin || aiRejected ? 0 : payable, pool, res.meta?.last_row_id)
-      .run();
+    if (createdId !== null) {
+      await c.env.DB.prepare('UPDATE subdomains SET apply_cost = ?, apply_pool = ? WHERE id = ?')
+        .bind(isAdmin || aiRejected ? 0 : payable, pool, createdId)
+        .run();
+    }
   } catch { /* 旧库尚未补齐该列：不影响申请 */ }
 
   /* 有新申请时自动审核「所有」待审域名，而不只是这一条：
@@ -825,7 +830,7 @@ export const createDomainCore = async (c, u, body, opts: any = {}) => {
   await audit(c, u.id, 'subdomain.create', fqdn, detail.join(' · '));
   // 注意：创建子域名时不会写入任何 DNS 记录，用户需要时再自行添加
   return ok(c, {
-    id: res.meta?.last_row_id,
+    id: createdId,
     fqdn,
     status,
     created: status !== 'rejected',

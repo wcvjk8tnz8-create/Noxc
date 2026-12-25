@@ -153,8 +153,8 @@ async function main() {
   check(r.success === true && r.status === 'rejected' && r.created === false
     && /AI 审核未通过/.test(r.message || '') && !!r.aiReason,
     'E1 真被 AI 驳回：created=false + 可展示原因，不再是「不知道哪失败」');
-  check(count() === 1 && (raw.prepare('SELECT status FROM subdomains').get() as any).status === 'rejected',
-    'E2 驳回落库可复查');
+  /* Z.127：驳回 = 释放名字，不再落 rejected 行占住 fqdn */
+  check(count() === 0, 'E2 · Z.127 驳回不落库，名称立即重新开放');
   clearDomains();
 
   /* ── F. 超时重试：同名 pending 幂等，不同名仍拦 ── */

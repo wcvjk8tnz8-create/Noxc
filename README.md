@@ -6498,3 +6498,25 @@ Z.103.1 把内容层配色全改完，站长实机又给两张截图：点「域
 - **注册下拉 bug**：Z.111 让 fj.kg 限时免费后，服务端 `partnerNlPrices['fj.kg']=0`，但菜单项仍拼 `0 NL` 并挂「限时 50 NL，12/31 后 150 NL」的促销 title，与 /check、下单、须知不一致。现在优先判 `partnerFreeRoots`（服务端只在窗口内下发）显示「限时免费」，窗口一过自动回到 NL 价，前端不自己算时。
 
 验收：`z125-backend-types-regression.ts`（真跑常量与 buildRecord，含反向对照）+ `z125-backend-types-audit.py`（真实构建产物 × Chromium，注册下拉 7 项与限时免费文案、API 控制台四个后端下拉逐字等于对应实拍，13 项），均挂 CI；health-check 防回流。
+
+
+#### Z.126 · 注册页后缀菜单不再被「用途说明」盖住（2026-12-25）
+
+站长实拍（深色 iPad）：后缀下拉展开后中部被一大块深色卡片压住，只露出头几项与最底一项。真跑 `elementFromPoint` 确认命中 `#note`（用途说明 textarea，`position:static` / `z-index:auto` / 半透明背景），而菜单 `z-index:120` 反而排在它下面：`.reg-card` 的 transform 入场动效建立层叠上下文，原生滚动 textarea 被提升为合成层，绘制顺序压过普通定位浮层；加 z-index、`translateZ(0)`、`will-change`、去掉卡片 transform 都改不动（`elementFromPoint` 五点采样逐项验证过）。留在卡片内改 `position:fixed` 也不行——祖先 transform 会让 fixed 相对卡片定位，实测偏移 +373/+496px。
+
+修复：展开时由 `legacy/register.ts` 把菜单挂到 `body`（`data-portal` 标记）、用 `placeRootMenu()` 按按钮 rect 做 fixed 定位（下方不够自动上翻、边界收敛），关闭/选中/Esc/点外部时移回 `#rootPicker`，随 React 页面卸载；`setupRoots` 先清上一次切页可能留下的孤儿。`reverie.css` 末尾追加 Z.126 收口段：沿用初版 `--rv-*` 纸面令牌、限高可滚、显式 `width:260px`（body 直属后 `width:auto` 会撑到 1000px）、`z-index:9999`；Z.117 段仍接管关闭态。
+
+验收：`z126-root-menu-audit.py` 真实构建产物 × Chromium × 3 视口 × 深浅色，68 项全过——五点命中全在菜单内、13 个后缀与 2 分组完整、点击选项真的切后缀并移回、切页无可见孤儿、零横向溢出、零 JS 错误；health-check 加防回流，CI 挂该步骤。
+
+
+#### Z.127 · 被驳回域名重新释放（2026-12-25）
+
+站长：「rejected 的域名要重新释放 不然别人无法注册」。旧行为把驳回留成 `status='rejected'` 的行，`fqdn` 唯一约束继续占名；`lookupLabel` 只放行本人/管理员，其他人一律「暂不可用（原申请人正在处理）」，名字被永久锁死。
+
+口径改为 **驳回 = 释放名字**：
+- 查名：存量 rejected 行对任何人 `available + reclaimable`，提交时由 `createDomainCore` 的 dup 清理（含 DNS）真正回收。
+- 新驳回不再产生占名行：AI 同步驳回不 INSERT；`aiBatch` 队列驳回与后台审核驳回调用 `releaseRejectedRow`（带 `AND status='rejected'` 守卫）删除。
+- `bootstrap` 挂一次性 `sweepRejected`（settings marker 跨 isolate 原子锁），整批清掉历史积压的 rejected 行及本地 DNS 镜像，审计留痕；稳态走 settingsCache 零额外 D1。
+- 通知、退款、审计、AI 驳回原因返回照旧；停用（suspended）与管理员动作不受影响。
+
+验收：`z127-rejected-release-regression.ts` 真跑 releaseRejectedRow / sweepRejected（含并发抢锁、失败重试、状态守卫与反向对照），health-check 防回流。

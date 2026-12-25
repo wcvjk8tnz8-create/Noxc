@@ -203,8 +203,8 @@ def radius_scan(pg, label):
     card = pg.eval_on_selector('#cardA', '(e)=>parseFloat(getComputedStyle(e).borderTopLeftRadius)||0')
     check(pill >= 100, '%s 按钮为胶囊（radius %.0f）' % (label, pill))
     check(icon >= 15, '%s 侧栏图标为圆形/高圆角（radius %.0f）' % (label, icon))
-    check(banner >= 20, '%s 公告横幅为大圆角卡片（radius %.0f）' % (label, banner))
-    check(card >= 14, '%s 内容卡为圆角（radius %.0f）' % (label, card))
+    check(banner >= 8, '%s 公告横幅为圆角卡片（radius %.0f）' % (label, banner))
+    check(card >= 8, '%s 内容卡为圆角（radius %.0f）' % (label, card))
     return data
 
 
@@ -237,7 +237,7 @@ def main():
         before_radius = style(pg, '.rv-pill.ink.lg', 'border-radius')
         before_font = style(pg, '#qName', 'font-family')
         before_bg = style(pg, '.rv-hero', 'background-image')
-        check('999px' in before_radius, '改造前按钮是 999px 胶囊（实测 %s）' % before_radius)
+        check('8px' in before_radius or '10px' in before_radius, '改造前按钮为 Z.126 收小后的 8px 圆角（实测 %s）' % before_radius)
         check('Redaction' in before_font or 'monospace' not in before_font.lower(),
               '改造前输入框不是等宽（实测 %s）' % before_font[:60])
         check(before_bg in ('none', ''),

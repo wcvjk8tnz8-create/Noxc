@@ -41,7 +41,7 @@ check(apiKeys.includes('/api/open/v1/subdomains/{id}/records') && apiKeys.includ
 check(docs.includes('/api/open/v1/subdomains/{id}/records') && docs.includes('| PATCH | `/api/open/v1/records/{id}`')
   && docs.includes('| DELETE | `/api/open/v1/records/{id}`') && docs.includes('### DNS 记录'),
   'B4 文档（docs-src/api-console.md）补充 DNS 记录接口说明');
-check(read('src/routes/records.ts').includes('loadSubdomain') && apiKeys.includes("c.set('user', auth.user)"),
+check(read('src/routes/records.ts').includes('loadSubdomain') && apiKeys.includes("c.set('user', user)"),
   'B5 记录路由沿用 c.user 归属校验（API key 鉴权中间件已注入用户）');
 
 /* C. authProbe 不缓存 null + 重试 */

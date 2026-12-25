@@ -102,7 +102,17 @@ function makeEnv(opts: { loggedIn?: boolean; announcement?: string;
   const wrap = (sql: string, args: any[]) => ({
     first: async () => exec(sql, args)[0] ?? null,
     all: async () => ({ results: exec(sql, args) }),
-    run: async () => ({ meta: { changes: 0, last_row_id: 0 } }),
+    run: async () => {
+      /* PR2 CAS 口径：只有 used=0 → 1 才返回 changes=1，重复兑换被 400 挡下 */
+      let changes = 0;
+      if (/^UPDATE app_auth_codes SET used = 1/.test(sql.replace(/\s+/g, ' ').trim())) {
+        const row = codes.get(String(args[0]));
+        if (row && Number(row.used) === 0) {
+          codes.set(String(args[0]), { ...row, used: 1 }); changes = 1;
+        }
+      }
+      return { meta: { changes, last_row_id: 0 } };
+    },
   });
   return {
     DB: {

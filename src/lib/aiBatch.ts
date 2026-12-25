@@ -21,6 +21,7 @@ import { aiReviewDetailed, loadAiConfig, rootInAiList } from './aiReview.js';
 import { computeExpiry, expiryRules } from './expiry.js';
 import { normalizePool, refundToPool, POOL_LABEL, ensurePoolSchema } from './pointPools.js';
 import { notify } from './notify.js';
+import { releaseRejectedRow } from './rejectedRelease.js';
 
 /** 单次最多处理多少条，避免 cron 一次跑太久 / 打爆网关 */
 export const BATCH_LIMIT = 20;
@@ -143,7 +144,8 @@ async function approveRow(env: any, row: any, verdict: any): Promise<boolean> {
   return true;
 }
 
-/** 驳回：退还积分（与提交时同步驳回不扣分保持一致），通知并留审计。 */
+/** 驳回：退还积分 + 通知 + 审计，并**释放名字**（Z.127）。
+ *  旧版把行留成 rejected 占住 fqdn，原申请人不回来别人就永远注册不了。 */
 async function rejectRow(env: any, row: any, reason: string): Promise<boolean> {
   const ts = Date.now();
   const why = String(reason || '不符合使用规范').slice(0, 200);
@@ -169,7 +171,9 @@ async function rejectRow(env: any, row: any, reason: string): Promise<boolean> {
     '/dashboard.html'
   );
   await systemAudit(env, row.user_id, 'subdomain.ai-rejected', row.fqdn,
-    `AI 自动审核驳回 · ${why}${cost > 0 ? ` · 退还 ${cost} ${POOL_LABEL[pool]}` : ''}`);
+    `AI 自动审核驳回 · ${why}${cost > 0 ? ` · 退还 ${cost} ${POOL_LABEL[pool]}` : ''} · 名称已释放`);
+  /* Z.127：状态守卫删除，只清驳回行，不会误删同时被管理员批准的行 */
+  await releaseRejectedRow(env, { ...row, status: 'rejected' }).catch(() => false);
   return true;
 }
 

@@ -104,7 +104,7 @@ function run() {
     'D5 · 回归与实拍都进 CI');
 
   /* ── E. 反向对照 ─────────────────────────────────────────────────── */
-  check(app.includes("workspace={key !== '/'}")
+  check(/workspace=\{keyOf\(window\.location\.pathname\) !== '\/'\}/.test(app)
     && !app.includes("workspace ? '1' : undefined"),
     'E1 · Z.114 首页不带 data-workspace 标记，初版真源舞台不被 feok 皮肤改形');
   const selectors = css.split('\n').filter((l) => l.includes('{') && !l.trim().startsWith('/*')

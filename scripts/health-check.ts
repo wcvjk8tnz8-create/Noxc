@@ -164,7 +164,7 @@ check(/:not\(\.side-toggle\)/.test(shellCss), '汉堡按钮被排除出全局按
 /* 8. 官网根路径 = 主页，登录页独立 */
 const appRoutes = read('src/app/App.tsx');
 check(/'\/\s*':\s*HomeReverieInitialPage/.test(appRoutes) && /'\/login':\s*LoginPage/.test(appRoutes), 'Z.114 根路径渲染 Uiverse Reverie 初版主页、/login 独立为登录页');
-check(/ROUTES\[key\]\s*\|\|\s*HomePage/.test(appRoutes), '未知路径回落主页而非登录页');
+check(/ROUTES\[[^\]]*\]\s*\|\|\s*HomePage/.test(appRoutes), '未知路径回落主页而非登录页');
 /* 2026-12-06：用户要求首页背景板用 Cloud Shader 且「要有可见度」，
    云重新挂回，但只在 Home.tsx 按页挂载 / 切页 stop()，App 不重复挂两个 rAF。 */
 check(!/mountCloudShader/.test(appRoutes) && !/cloudShader/.test(appRoutes)
@@ -541,7 +541,7 @@ for (const f of rvAllPages) {
 }
 check(/#toast:empty[\s\S]{0,140}#toast:not\(:has\(> \*\)\)[\s\S]{0,80}display: none/.test(rv), '空 #toast 不参与布局（底部空方块不再出现）');
 check(/#toast > \* \{ pointer-events: auto/.test(rv), '子项提示仍可交互');
-check(/\.lang-switch button \{[\s\S]{0,320}border-radius: 999px/.test(rv), '顶栏语言钮为正圆，不再是方砖');
+check(/html body .lang-switch button[\s\S]{0,260}border-radius: 8px/.test(rv) || /border-radius: 8px !important/.test(rv), 'Z.126 顶栏语言钮收为 8px 小圆角，不再是 999px 胶囊');
 check(/\.lang-switch button \{[\s\S]{0,320}min-height: 44px/.test(rv), '圆形语言钮仍保留 44px 触控目标');
 
 /* 可自定义用户配额：后台可配默认值 → 注册读取 → 首页展示 → 单用户可覆盖 */
@@ -2573,8 +2573,9 @@ check(/紧急止血与「全部退回」/.test(read('docs-src/energy.md')) &&
   '中英文档与 README 记录紧急止血与批量退回及硬限制');
 check(/nl_energy_debt_gate/.test(read('schema.sql')) &&
       /energyDebtGuard/.test(read('src/index.ts')) &&
-      /ENERGY_DEBT_CODE/.test(read('src/middleware/energyDebt.ts')),
-  '欠能量闸门：schema 默认开启 + 服务端中间件挂载');
+      /ENERGY_DEBT_CODE/.test(read('src/lib/energyDebt.ts')) &&
+      /checkAdGate/.test(read('src/index.ts')),
+  '欠能量闸门：schema 默认开启 + 服务端中间件挂载 + 开放 API 复检');
 check(/mountEnergyDebtGate/.test(read('src/app/lib/runtime.ts')) &&
       /noxcDebtOverlay/.test(read('src/app/lib/runtime.ts')) &&
       !/mountEnergyDebtGate/.test(read('src/app/main.tsx')),
@@ -2614,8 +2615,36 @@ check(/CFBundleURLTypes/.test(read('scripts/flutter-platform-patch.py')),
   '两端注册 noxc:// 回跳 scheme');
 
 
-for (const m of ok) console.log('  ✓ ' + m);
-for (const m of errors) console.error('  ✗ ' + m);
+/* ── Z.126 · 注册页后缀菜单不被 textarea 盖住 防回流（PR1 文档流方案） ── */
+{
+  const css126 = read('src/app/styles/reverie.css');
+  check(/Z\.126 · 后缀面板不再遮挡表单/.test(css126)
+    && /\.reg-wrap \.root-picker-menu \{[\s\S]{0,400}position: static !important/.test(css126)
+    && /flex: 1 1 100%/.test(css126)
+    && /max-height: min\(46vh, 320px\) !important/.test(css126),
+    'Z.126 后缀菜单改为文档流内整行块 + 限高滚动，零遮挡');
+  check(/\.root-opt-grid/.test(css126) && /display: none !important/.test(css126),
+    'Z.126 补回网格排布，关闭时不占位');
+  check(/z126-root-menu-audit\.py/.test(read('.github/workflows/deploy.yml')),
+    'Z.126 三视口 × 深浅色浏览器验收挂进 CI');
+}
+
+/* ── Z.127 · 被驳回域名释放 防回流 ── */
+{
+  const c127 = read('src/routes/subdomains.ts');
+  const lib127 = read('src/lib/rejectedRelease.ts');
+  check(/Z\.127/.test(c127) && /reclaimable: true/.test(c127)
+    && /if \(!aiRejected\) \{/.test(c127)
+    && /subdomain\.rejected-release/.test(c127),
+    'Z.127 驳回名称放行、不落 rejected 行、同名回收');
+  check(/sweepRejected/.test(read('src/middleware/bootstrap.ts'))
+    && /releaseRejectedRow/.test(read('src/lib/aiBatch.ts'))
+    && /releaseRejectedRow/.test(read('src/routes/admin.ts'))
+    && /AND status = 'rejected'/.test(lib127),
+    'Z.127 一次性 sweep 与三处释放接线齐备且带状态守卫');
+  check(/z127-rejected-release-regression\.ts/.test(read('.github/workflows/deploy.yml')),
+    'Z.127 专项回归挂进 CI');
+}
 
 /* ── Z.125 · 面板实拍按后端对应 / 注册下拉限时免费 防回流 ── */
 {
@@ -2705,5 +2734,7 @@ check(!/external-domain-flow-regression|d1-read-external-domain|第三方域名�
 check(!/externalDomain|external-domains/.test(read('flutter/assets/endpoints.json') + read('ios/Noxc/Generated/Endpoints.swift')),
   'Flutter / iOS 离线契约同步移除接入端点');
 
+for (const m of ok) console.log('  ✓ ' + m);
+for (const m of errors) console.error('  ✗ ' + m);
 console.log(`健康巡检：${ok.length} 通过，${errors.length} 失败`);
 if (errors.length) process.exit(1);

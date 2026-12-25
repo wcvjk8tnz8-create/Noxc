@@ -52,7 +52,7 @@ function makeEnv() {
        真跑覆盖在 quota-gift-regression.ts 的 G 段。 */
     ['quota_gift_v1_plus50', '1'],
     ['nodeloc_energy_schema_v2', '1'],
-    [ENERGY_DEBT_GATE_KEY, '1'],
+    [ENERGY_DEBT_GATE_KEY, '1'], ['rejected_sweep_v1', '1'],
     ['domain_cost', '60'], ['short_domain_cost', '300'],
     ['short_domain_len', '3'], ['initial_points', '100'],
     ['checkin_points', '30'], ['root_point_costs', ''],

@@ -75,7 +75,7 @@ async function main() {
   check(/import \{ UiProvider \}/.test(app) && /import \{ RouteBoundary \}/.test(app)
     && /<UiProvider><RouteBoundary key=\{key\}><Page key=\{key\} \/><\/RouteBoundary><\/UiProvider>/.test(app),
     'C1 · App 在路由层包一层，切页 key 同时重置错误边界');
-  check(/ROUTES\[key\] \|\| HomePage/.test(app)
+  check(/ROUTES\[[^\]]*\] \|\| HomePage/.test(app)
     && /const ROUTES: Record<string, \(\) => JSX.Element>/.test(app),
     'C2 · 路由表仍是唯一真源，未知路径回落主页不变');
   check(/import App from '\.\/App'/.test(mainTsx) && !/feokSkinCss|demoVisualCss/.test(mainTsx)

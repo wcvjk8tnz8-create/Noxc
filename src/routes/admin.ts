@@ -44,6 +44,7 @@ import { invalidateSettings } from '../lib/settingsCache.js';
 import { FREE_REGISTER_KEY, freeRegisterEnabled } from '../lib/freeRegister.js';
 import { clearAnynsConfigCache, anynsTokenSource,
          anynsAdminFetchDomains, anynsAdminAddRoots } from '../lib/anynsBackend.js';
+import { releaseRejectedRow } from '../lib/rejectedRelease.js';
 
 const app = new Hono();
 
@@ -165,7 +166,9 @@ async function review(c, id, status, reason) {
         )
           .bind(msg, now(), u.id, now(), o.id)
           .run();
-        await audit(c, u.id, 'subdomain.rejected', o.fqdn, msg);
+        /* Z.127：同批自动驳回直接释放名字，不再留 rejected 行占住 fqdn */
+        await releaseRejectedRow(c.env, o);
+        await audit(c, u.id, 'subdomain.rejected', o.fqdn, msg + ' · 名称已释放');
       }
       extra += (extra ? ' · ' : '') + `自动驳回同批 ${list.length} 个申请`;
     }
@@ -175,6 +178,8 @@ async function review(c, id, status, reason) {
     )
       .bind(status, reason || null, now(), u.id, now(), id)
       .run();
+    /* Z.127：驳回 = 释放名字；停用（suspended）仍保留行，属管理动作 */
+    if (status === 'rejected') await releaseRejectedRow(c.env, sub);
 
     // 驳回 / 停用 → 通知申请人并说明原因
     await notify(
