@@ -2636,8 +2636,8 @@ check(/CFBundleURLTypes/.test(read('scripts/flutter-platform-patch.py')),
   check(/z122\.ban_release/.test(src) && /FQDN_RE/.test(src)
     && /created >= releasedAt/.test(src)
     && /subdomain_id NOT IN \(SELECT id FROM subdomains\)/.test(src)
-    && /z129_orphan_dns_cleanup_v2/.test(src)
-    && /visibleZones\(\)/.test(src),
+    && /z129_orphan_dns_cleanup_v3/.test(src)
+    && /configuredZones\(\)/.test(src),
     'Z.129 残留 DNS 清理：审计清单 / 白名单 / 时间护栏 / 孤儿限定 / 幂等锁齐备');
   check(/z129-orphan-dns-cleanup\.ts/.test(ci) && /z129-orphan-dns-cleanup-regression\.ts/.test(ci),
     'Z.129 清理与真跑回归都挂进 CI');

@@ -718,6 +718,8 @@ jobs:
           D1_DATABASE_NAME: ${{ vars.D1_DATABASE_NAME || 'subdomain-hub-db' }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
+          CF_ZONE_ID: ${{ secrets.CF_ZONE_ID }}
+          CF_ZONE_IDS: ${{ vars.CF_ZONE_IDS }}
 
       # Z.123：合作方通道线上只读诊断，确认 feok 支付回调是不是我们这侧接口问题
       - name: 合作方通道线上诊断（Z.123 只读）

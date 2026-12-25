@@ -6544,4 +6544,6 @@ Z.103.1 把内容层配色全改完，站长实机又给两张截图：点「域
 
 **v2 复核**：首轮线上报告显示 5 个后缀的 Zone 全部「找不到」、`cfScanned: 0`、`d1OrphansRemoved: 0` —— 本地 D1 孤儿确实为 0，远端却一条都没扫到。因此 v2 改为先分页列账号可见 Zone 再按名字匹配（原版只查 `?name=`，token 缺 `Zone:Read` 时 result 恒空，会把权限问题误报成「没有 Zone」），并把用户状态、名下域名、命中清单的任何 DNS 行一起写进报告兜底核对；幂等锁换 `z129_orphan_dns_cleanup_v2` 保证重跑一轮。
 
+**v3 直连**：v2 报告确认 token 有 `Zone:Read`（可见 22 个 Zone），但这 5 个后缀**不在该账号的可见清单里**，所以 `?name=` 永远查不到；同时 D1 真相核对显示用户已 `banned`、名下域名 0、命中清单的 DNS 行 0、孤儿 0 —— 本地确实删干净了，残留只可能在远端。v3 改为复用站点**已配置**的 Zone ID（`settings.cf_zone_ids_extra`、`vars.CF_ZONE_IDS`、`secrets.CF_ZONE_ID`），按 id 直连 `/zones/{id}/dns_records` 读写，不再依赖 Zone 列表权限；报告写明每个后缀的 Zone 来源与 `root_dns_backends` 后端标注。若某后缀走 AnyNS / SEUS / Spaceship，CF 直连删不到，报告会逐条列 warning，需按对应服务商后台/凭据处理。
+
 验收：`z129-orphan-dns-cleanup-regression.ts` 用 mock CF API + node:sqlite 真跑运维脚本四次（D1 孤儿 2 条 / CF 旧记录 3 条真删、新用户同名与清单外不动、幂等零改动、目标不符拒绝执行、Zone 失败只告警），挂 CI 的 Node 24 段；health-check 加防回流断言。
