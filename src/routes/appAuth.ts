@@ -92,7 +92,8 @@ app.post('/exchange', async (c) => {
   if (Number(row.exp) < now()) return fail(c, '授权码已过期，请重新授权', 400);
 
   // 先标记消费，避免并发重复兑换；后面校验失败也不回滚（宁可让用户重发一次）
-  await c.env.DB.prepare('UPDATE app_auth_codes SET used = 1 WHERE code = ?').bind(code).run();
+  const claimed = await c.env.DB.prepare('UPDATE app_auth_codes SET used = 1 WHERE code = ? AND used = 0').bind(code).run();
+  if (Number(claimed.meta?.changes ?? 0) === 0) return fail(c, '授权码已使用，请重新授权', 400);
 
   const sess: any = await c.env.DB.prepare(
     'SELECT user_id, expires_at FROM sessions WHERE token = ?'

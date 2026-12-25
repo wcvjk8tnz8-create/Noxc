@@ -426,7 +426,7 @@ async function main() {
   /* U17~U19：静态防回流 + 反向对照 */
   const eRoute = read('src/routes/energy.ts');
   const eAdmin = read('src/app/legacy/admin.ts');
-  check(/isReserved \? 'redeeming' : 'completed'/.test(eRoute)
+  check(/isReserved \? 'redeeming' : 'settling'/.test(eRoute)
     && /async function finishReserved/.test(eRoute)
     && /WHERE order_id = \? AND status = 'redeeming'/.test(eRoute),
     'U17 · 付款确认只占位 redeeming，发货成功后才 completed，并发有 CAS 锁');
@@ -436,8 +436,8 @@ async function main() {
   check(/o\.kind !== 'in' && o\.kind !== 'reserved'/.test(eRoute)
     && /kind === 'reserved' && await reservedDelivered/.test(eRoute),
     'U19 · 后台退款放行 reserved，但域名已开通时拒绝重复退款');
-  const brokenE = eRoute.replace("isReserved ? 'redeeming' : 'completed'", "'completed'");
-  check(/SET status = \?, paid_at/.test(eRoute) && /bind\(\n    'completed'/.test(brokenE),
+  const brokenE = eRoute.replace("isReserved ? 'redeeming' : 'settling'", "'completed'");
+  check(/SET status = \?, paid_at/.test(eRoute) && brokenE !== eRoute && /claimStatus/.test(eRoute),
     'U20 · 反向对照：把占位改回直接 completed，U1/U17 会真的失败');
   const brokenGuard = eRoute.replace('|| REFUND_GUARD_RE.test(String(o?.detail || \'\'));',
     '|| false;');

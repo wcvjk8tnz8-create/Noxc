@@ -39,8 +39,8 @@
   --rv-d1: 160ms;
   --rv-d2: 280ms;
   --rv-d3: 420ms;
-  --rv-r: 18px;
-  --rv-r-lg: 30px;
+  --rv-r: 10px;
+  --rv-r-lg: 14px;
 
   /* 收口前六层的色板：玻璃结构不动，只把材质换成羊皮纸 + 蕨绿 */
   --lg-green: #2f5d45;
@@ -72,14 +72,14 @@
   --td-accent-soft: #e6efe6;
   --td-serif: var(--rv-serif);
   --td-shadow: none;
-  --td-radius: 18px;
+  --td-radius: 10px;
   --primary: 145 32% 27%;
   --ring: 145 32% 27%;
   --blue: #2f5d45;
   --blue2: #4c7f61;
   --blue-soft: #e6efe6;
   --c1: #2f5d45;
-  --radius: 18px;
+  --radius: 10px;
   --shadow: none;
 }
 
@@ -171,7 +171,7 @@ input:not([type="checkbox"]):not([type="radio"]),
 textarea, select, .input, .textarea {
   background: rgba(255, 253, 247, .5) !important;
   border: 1px solid var(--rv-hair) !important;
-  border-radius: 12px !important;
+  border-radius: 10px !important;
   color: var(--rv-ink) !important;
   outline: none !important;
   box-shadow: none !important;
@@ -192,7 +192,7 @@ button, .btn, a.btn, .iconbtn, .tab, .root-picker-btn {
   justify-content: center !important;
   gap: 7px;
   font-family: var(--rv-sans) !important;
-  border-radius: 999px !important;
+  border-radius: 8px !important;
   transition: transform var(--rv-d2) var(--rv-ease),
               background var(--rv-d2) var(--rv-ease),
               border-color var(--rv-d2) var(--rv-ease),
@@ -222,7 +222,7 @@ button:disabled, .btn:disabled { opacity: .45; transform: none !important; curso
 table { border-collapse: collapse; }
 th, td { border-bottom: 1px solid var(--rv-hair-2) !important; }
 th { font-family: var(--rv-mono); font-weight: 500; color: var(--rv-muted); }
-.badge, .tag, .nk-tag, .pill { border-radius: 999px !important; border: 1px solid var(--rv-hair) !important; }
+.badge, .tag, .nk-tag, .pill { border-radius: 8px !important; border: 1px solid var(--rv-hair) !important; }
 
 /* 统一细线图标：currentColor，不随按钮色变脏 */
 .td-ico { flex: 0 0 auto; display: inline-block; vertical-align: -.16em; }
@@ -282,7 +282,7 @@ th { font-family: var(--rv-mono); font-weight: 500; color: var(--rv-muted); }
 /* ── 墨黑药丸按钮（Uiverse ink pill 范式） ── */
 .rv-pill {
   display: inline-flex; align-items: center; justify-content: center; gap: 9px;
-  border-radius: 999px; border: 1px solid transparent; white-space: nowrap;
+  border-radius: 8px; border: 1px solid transparent; white-space: nowrap;
   font-size: 13.5px; font-weight: 600; line-height: 1;
   padding: 12px 20px; min-height: 44px; cursor: pointer;
   transition: transform var(--rv-d2) var(--rv-ease), background var(--rv-d2) var(--rv-ease),
@@ -361,14 +361,14 @@ th { font-family: var(--rv-mono); font-weight: 500; color: var(--rv-muted); }
   font-family: var(--rv-mono); font-size: 11px; letter-spacing: .18em;
   text-transform: uppercase; color: var(--rv-ink);
   background: rgba(255, 253, 247, .72); border: 1px solid var(--rv-hair);
-  padding: 8px 13px; border-radius: 999px; backdrop-filter: blur(10px);
+  padding: 8px 13px; border-radius: 8px; backdrop-filter: blur(10px);
 }
 [data-theme="dark"] .rv-art-cap { background: rgba(28, 36, 29, .72); }
 .rv-ask {
   position: relative; z-index: 2; width: min(100%, 760px);
   display: flex; align-items: center; gap: 10px;
   background: rgba(255, 253, 247, .88); border: 1px solid var(--rv-hair);
-  border-radius: 999px; padding: 9px 9px 9px 20px;
+  border-radius: 8px; padding: 9px 9px 9px 20px;
   backdrop-filter: blur(18px) saturate(140%);
   box-shadow: 0 14px 40px rgba(38, 58, 44, .10);
 }
@@ -415,7 +415,7 @@ th { font-family: var(--rv-mono); font-weight: 500; color: var(--rv-muted); }
 .rv-suffix .nk-suf { padding: 24px; border-radius: var(--rv-r); }
 .rv-suffix .nk-suf-name { font-family: var(--rv-serif); font-size: 25px; letter-spacing: -.02em; }
 .rv-suffix .nk-suf-desc, .rv-suffix .nk-suf-tip { font-size: 12.5px; color: var(--rv-muted); line-height: 1.7; }
-.rv-suffix .nk-hot { background: var(--rv-fern); color: var(--rv-paper); border-radius: 999px; font-family: var(--rv-mono); }
+.rv-suffix .nk-hot { background: var(--rv-fern); color: var(--rv-paper); border-radius: 8px; font-family: var(--rv-mono); }
 
 /* 特性三栏 */
 .rv-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 40px; }
@@ -447,7 +447,7 @@ th { font-family: var(--rv-mono); font-weight: 500; color: var(--rv-muted); }
 .rv-tool-list .rv-col h3 { font-size: 15px; margin-bottom: 6px; }
 .rv-tool-list .rv-col p { font-size: 12.5px; }
 .rv-tags { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 30px; }
-.rv-tags .nk-tag, .rv-tags .nk-tag-hidden { font-family: var(--rv-mono); font-size: 11.5px; padding: 7px 13px; border: 1px solid var(--rv-hair); border-radius: 999px; color: var(--rv-body); }
+.rv-tags .nk-tag, .rv-tags .nk-tag-hidden { font-family: var(--rv-mono); font-size: 11.5px; padding: 7px 13px; border: 1px solid var(--rv-hair); border-radius: 8px; color: var(--rv-body); }
 .rv-more { margin-top: 18px; }
 
 /* 片尾 */
@@ -495,10 +495,10 @@ th { font-family: var(--rv-mono); font-weight: 500; color: var(--rv-muted); }
   .rv-pill.lg { width: 100%; min-height: 50px; }
   .rv-hero-foot { margin-top: 30px; }
 
-  .rv-frame { min-height: 340px; padding: 14px; border-radius: 24px; }
+  .rv-frame { min-height: 340px; padding: 14px; border-radius: 10px; }
   .rv-art-cap { top: 14px; left: 14px; font-size: 9.5px; padding: 6px 10px; }
   /* 手机上查询条竖排：输入 + 后缀一行，按钮整行，触控目标 ≥44px */
-  .rv-ask { flex-wrap: wrap; border-radius: 22px; padding: 12px; gap: 8px; }
+  .rv-ask { flex-wrap: wrap; border-radius: 10px; padding: 12px; gap: 8px; }
   .rv-ask input { flex: 1 1 calc(100% - 40px); min-height: 44px; font-size: 16px; }
   .rv-ask-ico { order: 0; }
   .rv-root-wrap { order: 1; border-left: 0; padding-left: 0; border-top: 1px solid var(--rv-hair-2); padding-top: 8px; width: 100%; }
@@ -646,7 +646,7 @@ html body button.primary {
   background-image: none !important;
   color: var(--rv-paper) !important;
   border-color: var(--rv-ink) !important;
-  border-radius: 999px !important;
+  border-radius: 8px !important;
 }
 html body .rv-pill.ink:hover, html body .zx-nav-cta:hover {
   background: var(--rv-fern-deep) !important;
@@ -879,3 +879,120 @@ html body .reverie-shell .admin-pager .pg-btn:disabled {
     align-items: stretch;
   }
 }
+
+
+/* ══════════════════════════════════════════════════════════════════════
+   Z.126 · 后缀面板不再遮挡表单 + 全站圆角收小（站长截图复发）
+
+   截图问题根因（Z.117 只限高到 340px 仍盖住用途说明）：
+     1) 面板是 absolute 浮层，展开必然压住下方 textarea，限高只是少盖一点；
+     2) .root-opt-grid 的网格样式只在未加载的 shell.css 里，生效层没有，
+        合作方后缀排成单列长条，面板被拉得极高。
+   修法：展开时面板改为文档流内整行块（把下方表单往下推，零遮挡），
+   补回网格排布并限高滚动；关闭时 display:none 不占位。
+   点外部 / Esc / 选中关闭的既有逻辑不变（legacy/register.ts）。
+
+   圆角：令牌已收小（--rv-r 18→10、--rv-r-lg 30→14 等），这里再把
+   写死的胶囊/大圆角压到克制量级：按钮/输入/页签 8px，卡片/面板/菜单
+   10px，徽章/标签 6px。头像、圆点、开关滑块等真圆形（50%）不动。
+   ══════════════════════════════════════════════════════════════════════ */
+html body .reg-wrap .reg-domain-box { flex-wrap: wrap; }
+html body .reg-wrap .root-picker { display: contents; }
+html body .reg-wrap .root-picker-menu {
+  display: none !important;
+  position: static !important;
+  order: 10;
+  flex: 1 1 100%;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  max-height: min(46vh, 320px) !important;
+  margin-top: 8px;
+  transform: none !important;
+}
+html body .reg-wrap .root-picker-menu.show {
+  display: block !important;
+  opacity: 1 !important;
+  visibility: visible !important;
+}
+html body .reg-wrap .root-picker-menu .root-group-label {
+  padding: 8px 8px 5px;
+  font-size: 11px;
+  letter-spacing: .04em;
+  color: var(--rv-muted);
+  border-top: 1px dashed var(--rv-hair);
+  margin-top: 6px;
+}
+html body .reg-wrap .root-picker-menu .root-group-label:first-child {
+  border-top: none;
+  margin-top: 0;
+}
+html body .reg-wrap .root-picker-menu .root-opt-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  padding: 2px 2px 8px;
+}
+html body .reg-wrap .root-picker-menu .root-opt-grid .root-opt {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 9px 4px !important;
+  text-align: center;
+  font-size: 11.5px !important;
+  min-width: 0;
+}
+html body .reg-wrap .root-picker-menu .root-opt-name {
+  white-space: normal;
+  word-break: break-all;
+  line-height: 1.25;
+}
+html body .reg-wrap .root-picker-menu .root-opt-free { font-size: 10px; opacity: .82; }
+@media (max-width: 640px) {
+  html body .reg-wrap .root-picker-menu .root-opt-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 380px) {
+  html body .reg-wrap .root-picker-menu .root-opt-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ── 圆角收口（生效层最后一层，高特异性压写死值） ── */
+html body button, html body .btn, html body a.btn, html body .iconbtn,
+html body .tab, html body .root-picker-btn, html body .rv-pill,
+html body .zx-nav-btn, html body .zx-nav-cta, html body .rv-ask-btn,
+html body .seg button, html body .lang-switch, html body .lang-switch button,
+html body input:not([type="checkbox"]):not([type="radio"]),
+html body textarea, html body select, html body .input, html body .textarea {
+  border-radius: 8px !important;
+}
+html body .card, html body .pane, html body .reg-card, html body .auth-card,
+html body .notice, html body .modal-card, html body .welcome,
+html body .nk-svc-card, html body .nk-res, html body .nk-suf, html body .rv-col,
+html body .reg-domain-box, html body .reg-steps, html body .alert,
+html body .notif-panel, html body .user-menu, html body .root-picker-menu,
+html body .tablewrap, html body .stat-card, html body .quick, html body .box,
+html body .detail, html body .checks, html body .reg-summary,
+html body .reg-notice, html body .rv-frame, html body .rv-term,
+html body .admin-pager, html body .toast {
+  border-radius: 10px !important;
+}
+html body .badge, html body .tag, html body .nk-tag, html body .pill,
+html body .root-opt, html body .np-item, html body .side-item {
+  border-radius: 6px !important;
+}
+html body .rv-ask { border-radius: 10px !important; }
+@media (max-width: 900px) {
+  html body .rv-frame { border-radius: 10px !important; }
+  html body .rv-ask { border-radius: 10px !important; }
+}
+html body .reg-wrap .reg-domain-box .reg-label-input {
+  width: auto !important;
+  flex: 1 1 120px;
+  min-width: 0;
+}
+html body .reg-wrap .reg-domain-box .reg-count,
+html body .reg-wrap .reg-domain-box .root-picker-btn { flex: 0 0 auto; }

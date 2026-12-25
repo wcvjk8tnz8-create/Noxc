@@ -135,7 +135,7 @@ export default function TicketsPage() {
       </div>
 
       {/* 图片放大 */}
-      <div className="tk-lightbox" id="tkLightbox">
+      <div className="tk-lightbox" id="tkLightbox" role="dialog" aria-modal="true" aria-label="图片预览">
         <button className="btn sm tk-lightbox-x" id="tkLightboxClose" data-en="Close">关闭 ✕</button>
         <img id="tkLightboxImg" alt="" />
       </div>

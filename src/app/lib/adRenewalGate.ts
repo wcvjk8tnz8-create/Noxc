@@ -12,7 +12,10 @@
  *     确认成功后才重查，全部到期广告决策完遮罩才移除。
  */
 /* 刻意不 import runtime 的 api：那会形成 runtime ↔ gate 的循环依赖。
-   这里用原生 fetch 保证每次都是真查（不走 sharedGet 缓存），决策后立刻见效。 */
+   这里用原生 fetch 保证每次都是真查（不走 sharedGet 缓存），决策后立刻见效。
+   焦点陷阱走独立的 modalTrap 模块，同样避开循环依赖。 */
+import { trapModal } from './modalTrap';
+
 const gateGet = async (p: string): Promise<any> => {
   const r = await fetch(p, { credentials: 'same-origin', headers: { 'X-Lang': 'zh' } });
   return r.json().catch(() => null);
@@ -40,10 +43,15 @@ type GateView = { blocked: boolean; ads: GateAd[]; priceNL: number; periodDays: 
 
 let bound = false;
 
+let gateTrapRelease: ((opts?: { restoreFocus?: boolean }) => void) | null = null;
+let gateTrigger: HTMLElement | null = null;
 function removeOverlay(): void {
   const el = document.getElementById(OVERLAY_ID);
   if (el) el.remove();
   document.body.style.overflow = '';
+  if (gateTrapRelease) gateTrapRelease();
+  gateTrapRelease = null;
+  gateTrigger = null;
 }
 
 /** 吞掉一切试图关掉弹窗的键盘/鼠标路径（只留刷新 F5 / Cmd+R 之类给浏览器）。 */
@@ -83,18 +91,18 @@ function renderOverlay(d: GateView): void {
   const price = Number(d.priceNL || 500);
   const rows = (d.ads || []).map((a) =>
     '<div style="display:flex;gap:12px;align-items:flex-start;padding:12px;border:1px solid #2b3550;' +
-    'border-radius:14px;margin-top:10px;background:#101725">' +
+    'border-radius:10px;margin-top:10px;background:#101725">' +
     (a.logoUrl ? '<img src="' + esc(a.logoUrl) + '" alt="" style="width:38px;height:38px;border-radius:9px;' +
       'object-fit:cover;flex:none;background:#1b2438">' : '') +
     '<div style="min-width:0;flex:1"><div style="font-size:13px;font-weight:700;color:#eef3ff">' +
     esc(a.title) + ' <span style="font-size:10px;color:#f2c14e;border:1px solid #6b5a2a;' +
-    'border-radius:999px;padding:1px 6px;margin-left:4px">广告推广</span></div>' +
+    'border-radius:8px;padding:1px 6px;margin-left:4px">广告推广</span></div>' +
     '<div style="font-size:11.5px;color:#9aa8c2;margin-top:4px;line-height:1.6">' + esc(a.copy) + '</div>' +
     '<div style="font-size:11px;color:#7f8da8;margin-top:4px">已于 ' +
     esc(new Date(Number(a.expiresAt)).toLocaleString('zh-CN')) + ' 到期，展示已暂停</div></div></div>').join('');
 
   el.innerHTML = '<div style="width:min(560px,100%);background:#141b2b;color:#eef3ff;' +
-    'border:1px solid #2b3550;border-radius:22px;padding:22px;' +
+    'border:1px solid #2b3550;border-radius:10px;padding:22px;' +
     'box-shadow:0 24px 80px rgba(0,0,0,.6)">' +
     '<div style="font-size:11px;letter-spacing:.12em;color:#8b9ab8">NOXC · 广告推广位</div>' +
     '<h2 style="margin:8px 0 6px;font-size:21px;color:#eef3ff">广告已到期，请选择续期</h2>' +
@@ -108,8 +116,8 @@ function renderOverlay(d: GateView): void {
     '<div id="adGateMsg" style="font-size:12.5px;color:#f0b4b4;min-height:18px;margin-top:8px"></div>' +
     '<div style="margin-top:6px;max-height:40vh;overflow:auto">' + rows + '</div>' +
     '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px">' +
-    '<button class="btn primary" id="adGateRenewAll" style="border-radius:999px">续期（' + price + ' NL）→</button>' +
-    '<button class="btn ghost" id="adGateDeclineAll" style="border-radius:999px">不续期，下架广告</button>' +
+    '<button class="btn primary" id="adGateRenewAll" style="border-radius:8px">续期（' + price + ' NL）→</button>' +
+    '<button class="btn ghost" id="adGateDeclineAll" style="border-radius:8px">不续期，下架广告</button>' +
     '</div>' +
     '<p style="margin:14px 0 0;font-size:12px;line-height:1.7;color:#8b9ab8">' +
     '余额不足？<a href="/balance" target="_blank" rel="noopener" style="color:#8bb6ff">在新标签打开「余额」页充值</a>，' +
@@ -137,6 +145,12 @@ function renderOverlay(d: GateView): void {
     if (r?.success && r.blocked) renderOverlay(r);
     else removeOverlay();
   };
+  /* 强制闸门：只加焦点陷阱，不给 Esc 关闭（故意不可关闭，勿改） */
+  if (gateTrapRelease) gateTrapRelease({ restoreFocus: false });
+  gateTrapRelease = trapModal(el, {
+    trigger: gateTrigger || undefined,
+    onTrigger: (t) => { gateTrigger = t; },
+  });
   (el.querySelector('#adGateRenewAll') as HTMLElement | null)!.onclick = () => void act('renew');
   (el.querySelector('#adGateDeclineAll') as HTMLElement | null)!.onclick = () => void act('decline');
 }

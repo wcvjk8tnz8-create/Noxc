@@ -2,7 +2,7 @@
  * Admin 页面控制器（由 admin.html 内联脚本平移）
  * 外部符号由 runtime 提供；DOM 查询作用于当前挂载的页面。
  */
-import { api, esc, fmtTime, openModal, closeModal, loadBranding, resetBranding, applyBranding, statusBadge, mountShell, showDialog } from '../lib/runtime';
+import { api, esc, fmtTime, openModal, closeModal, loadBranding, resetBranding, applyBranding, statusBadge, mountShell, showDialog, trapModal, onCleanup } from '../lib/runtime';
 
 import type { LegacyCtx } from '../lib/types';
 
@@ -13,6 +13,49 @@ function pick(v, d) { return (v === undefined || v === null || v === '') ? d : v
 /** 站点设置页的操作反馈：统一用弹窗，不再弹底部黑色药丸。 */
 function settingsFeedback(msg: string, type: 'ok' | 'err' = 'ok') {
   showDialog({ message: msg, tone: type === 'err' ? 'err' : 'ok' });
+}
+
+/**
+ * 防重复提交：入口同步 disabled + aria-busy，已禁用直接返回（双击 / 连按
+ * Enter 只发一次请求）；finally 只恢复仍在文档中的按钮——动作成功后整表
+ * load() 重建或弹窗被反馈覆盖时旧按钮已卸载，不去碰它。
+ * also：同组一起禁用的按钮（如弹窗的取消键）。
+ */
+async function busy(btn: any, fn: () => Promise<any> | any, also: any[] = []): Promise<any> {
+  if (!btn || btn.disabled || btn.getAttribute?.('aria-busy') === 'true') return;
+  const btns = [btn, ...also].filter((b, i, a) => b && a.indexOf(b) === i);
+  const prev = btns.map((b) => [b, !!b.disabled] as const);
+  btns.forEach((b) => { b.disabled = true; b.setAttribute?.('aria-busy', 'true'); });
+  try { return await fn(); }
+  finally {
+    prev.forEach(([b, was]) => {
+      if (b.isConnected) { b.disabled = was; b.removeAttribute?.('aria-busy'); }
+    });
+  }
+}
+
+/** 弹窗内联错误：提交失败不走 showDialog 覆盖表单（备注等已填内容保留）。 */
+function modalError(msg: string) {
+  const box = document.querySelector('#modal .modal-card, #modal .box');
+  if (!box) { settingsFeedback(msg, 'err'); return; }
+  let el = box.querySelector('[data-modal-error]') as HTMLElement | null;
+  if (!el) {
+    el = document.createElement('div');
+    el.className = 'alert danger';
+    el.setAttribute('data-modal-error', '1');
+    el.setAttribute('role', 'alert');
+    el.style.marginBottom = '12px';
+    const foot = box.querySelector('.row.end');
+    if (foot) box.insertBefore(el, foot); else box.appendChild(el);
+  }
+  el.textContent = msg;
+}
+
+/** 弹窗确认按钮的 busy：连同弹窗内其它按钮（取消等）一起禁用。 */
+function modalBusy(btn: any, fn: () => Promise<any> | any): Promise<any> {
+  const box = btn?.closest?.('.modal-card, .box');
+  const others = box ? Array.from(box.querySelectorAll('button')).filter((b: any) => b !== btn) : [];
+  return busy(btn, fn, others);
 }
 
 /* ── 合作方深度接入（nic.fj.kg / zerexa）· 独立卡片，不塞进大设置 payload ──
@@ -90,31 +133,35 @@ async function mountOAuthCard(): Promise<void> {
         + '" type="button">' + (a.enabled ? '停用' : '启用') + '</button></div></td></tr>').join('')
       + '</tbody></table>';
     Array.from(listBox.querySelectorAll('[data-ox-rotate]')).forEach((b: any) => {
-      b.onclick = async () => {
+      b.onclick = () => busy(b, async () => {
         try {
           const r: any = await api.post('/api/admin/oauth/apps/' + b.getAttribute('data-ox-rotate') + '/rotate', {});
           const a: any = apps.find((x: any) => String(x.id) === b.getAttribute('data-ox-rotate'));
           showSecret('已轮换（旧 secret 与已发 token 立即失效）', a?.clientId || '', r.clientSecret || '');
         } catch (e: any) { settingsFeedback(e?.message || '轮换失败', 'err'); }
-      };
+      });
     });
     Array.from(listBox.querySelectorAll('[data-ox-toggle]')).forEach((b: any) => {
-      b.onclick = async () => {
+      b.onclick = () => busy(b, async () => {
         try {
           const id = b.getAttribute('data-ox-toggle');
           await api.post('/api/admin/oauth/apps/' + id + '/toggle', { enabled: b.getAttribute('data-ox-enabled') !== '1' });
           settingsFeedback('应用状态已更新');
           await load();
         } catch (e: any) { settingsFeedback(e?.message || '操作失败', 'err'); }
-      };
+      });
     });
   };
+  let oauthSeq = 0;
   const load = async () => {
-    try { paint(await api.get('/api/admin/oauth/apps')); }
-    catch (e: any) { if ($('oxEndpoints')) $('oxEndpoints').textContent = '读取失败：' + (e?.message || e); }
+    const seq = ++oauthSeq;
+    try {
+      const d = await api.get('/api/admin/oauth/apps');
+      if (seq === oauthSeq) paint(d);
+    } catch (e: any) { if (seq === oauthSeq && $('oxEndpoints')) $('oxEndpoints').textContent = '读取失败：' + (e?.message || e); }
   };
   const btn = $('oxCreate');
-  if (btn) btn.onclick = async () => {
+  if (btn) btn.onclick = () => busy(btn, async () => {
     const scopes: string[] = [];
     if ($('oxScopeUser')?.checked) scopes.push('user:read');
     if ($('oxScopeDomains')?.checked) scopes.push('domains:read');
@@ -128,7 +175,7 @@ async function mountOAuthCard(): Promise<void> {
       settingsFeedback('已登记，请把 client_id / client_secret 交给对方站点');
       await load();
     } catch (e: any) { settingsFeedback(e?.message || '登记失败', 'err'); }
-  };
+  });
   await load();
 }
 
@@ -144,28 +191,52 @@ async function mountPartnerCard(): Promise<void> {
   const val = (id: string) => (document.getElementById(id) as HTMLInputElement | null)?.value || '';
   const chk = (id: string) => !!(document.getElementById(id) as HTMLInputElement | null)?.checked;
 
-  const paint = (d: any) => {
+  /* 未保存编辑保护：paint 默认只更新状态区与未编辑字段，已编辑（dirty）
+     字段不回填——联调测试 / 同步等动作后的 refresh 不冲掉草稿（含 pToken）。
+     只有首次进入与保存成功才整表回填并清 dirty。 */
+  const dirty = new Set<string>();
+  let partnerFilled = false;
+  const markDirty = (e: Event) => {
+    const id = (e.target as HTMLElement)?.id;
+    if (id) dirty.add(id);
+  };
+  box.addEventListener('input', markDirty);
+  box.addEventListener('change', markDirty);
+
+  const paint = (d: any, opts?: { fillForm?: boolean }) => {
     const c = d.config || {};
     const st = c.status || {};
-    (document.getElementById('pBase') as HTMLInputElement).value = c.baseUrl || '';
-    (document.getElementById('pToken') as HTMLInputElement).value = '';
-    (document.getElementById('pRoots') as HTMLInputElement).value = (c.roots || []).join(', ');
-    (document.getElementById('pProtocol') as HTMLSelectElement).value = c.protocol || 'zerexa-noxc-v1';
-    (document.getElementById('pName') as HTMLInputElement).value = c.partnerName || '';
-    (document.getElementById('pConsole') as HTMLInputElement).value = c.consoleUrl || '';
-    (document.getElementById('pEpQuota') as HTMLInputElement).value = c.endpoints?.quota || '';
-    (document.getElementById('pEpRegister') as HTMLInputElement).value = c.endpoints?.register || '';
-    (document.getElementById('pEpDelete') as HTMLInputElement).value = c.endpoints?.deleteDomain || '';
-    (document.getElementById('pWhoisLookup') as HTMLInputElement).value = c.whoisLookup || '';
-    (document.getElementById('pWhoisParam') as HTMLInputElement).value = c.whoisParam || 'domain';
+    const fill = opts?.fillForm ?? !partnerFilled;
+    /* 保存成功后的整表回填才清 dirty；首次异步载入期间已敲入的编辑同样保留 */
+    if (opts?.fillForm && partnerFilled) dirty.clear();
+    const setVal = (id: string, v: string) => {
+      const el = document.getElementById(id) as HTMLInputElement | null;
+      if (el && !dirty.has(id)) el.value = v;
+    };
+    const setChk = (id: string, v: boolean) => {
+      const el = document.getElementById(id) as HTMLInputElement | null;
+      if (el && !dirty.has(id)) el.checked = v;
+    };
+    setVal('pBase', c.baseUrl || '');
+    setVal('pToken', '');
+    setVal('pRoots', (c.roots || []).join(', '));
+    setVal('pProtocol', c.protocol || 'zerexa-noxc-v1');
+    setVal('pName', c.partnerName || '');
+    setVal('pConsole', c.consoleUrl || '');
+    setVal('pEpQuota', c.endpoints?.quota || '');
+    setVal('pEpRegister', c.endpoints?.register || '');
+    setVal('pEpDelete', c.endpoints?.deleteDomain || '');
+    setVal('pWhoisLookup', c.whoisLookup || '');
+    setVal('pWhoisParam', c.whoisParam || 'domain');
     const wh = document.getElementById('pWhoisApiHint');
     if (wh) wh.textContent = c.openapiSyncedAt
       ? `已同步 OpenAPI（${new Date(c.openapiSyncedAt).toLocaleString()}）· ${c.openapiPathCount || 0} 个端点 · WHOIS：${c.whoisLookup || '未识别'}`
       : '尚未同步 OpenAPI：公开 WHOIS 端点为空时，查询会回退到 /api/noxc/domain 代查（仅限本站注册过的域名）';
-    (document.getElementById('pNs') as HTMLInputElement).value = (c.nameservers || []).join(', ');
-    (document.getElementById('pWhois') as HTMLInputElement).checked = c.whoisPrivacy !== false;
-    (document.getElementById('pEnabled') as HTMLInputElement).checked = !!c.enabled;
-    (document.getElementById('pDisplay') as HTMLInputElement).checked = !!c.displayRoots;
+    setVal('pNs', (c.nameservers || []).join(', '));
+    setChk('pWhois', c.whoisPrivacy !== false);
+    setChk('pEnabled', !!c.enabled);
+    setChk('pDisplay', !!c.displayRoots);
+    if (fill) partnerFilled = true;
     const tokenHint = document.getElementById('pTokenHint');
     if (tokenHint) tokenHint.textContent = c.tokenMasked
       ? '已保存：' + c.tokenMasked + '（留空 = 不修改）' : '尚未填写（留空 = 不修改）';
@@ -175,7 +246,7 @@ async function mountPartnerCard(): Promise<void> {
       : st.ready ? '接口已就绪，但尚未显示可注册（勾「显示可注册」后保存）'
         : '尚未显示可注册 · 待完成：' + (missing || '联调测试'), !st.visible);
     const svc = document.getElementById('pSvcBox') as HTMLElement | null;
-    if (svc) {
+    if (svc && !(d.serviceAccount == null && svc.innerHTML.trim())) {
       const a = d.serviceAccount;
       svc.innerHTML = a
         ? '<div class="hint">服务账号 <span class="mono">#' + esc(String(a.userId)) + ' ' + esc(a.email)
@@ -205,13 +276,13 @@ async function mountPartnerCard(): Promise<void> {
           };
         });
         const lezi = document.getElementById('pSvcLezi');
-        if (lezi) (lezi as HTMLElement).onclick = async () => {
+        if (lezi) (lezi as HTMLElement).onclick = () => busy(lezi, async () => {
           try {
             await api.post('/api/admin/partner/service-account', { partnerId: 'lezidomains' });
             settingsFeedback('乐子Domain 专属账号已就绪，key 已可复制');
           } catch (e: any) { settingsFeedback(e?.message || '创建失败', 'err'); }
           await refresh();
-        };
+        });
       }
       const cp = document.getElementById('pCopyKey');
       if (cp) cp.onclick = async () => {
@@ -221,13 +292,17 @@ async function mountPartnerCard(): Promise<void> {
     }
   };
 
+  let partnerSeq = 0;
   const refresh = async () => {
-    try { paint(await api.get('/api/admin/partner')); }
-    catch (e: any) { setHint('读取配置失败：' + (e?.message || e), true); }
+    const seq = ++partnerSeq;
+    try {
+      const d = await api.get('/api/admin/partner');
+      if (seq === partnerSeq) paint(d);
+    } catch (e: any) { if (seq === partnerSeq) setHint('读取配置失败：' + (e?.message || e), true); }
   };
 
   const saveBtn = document.getElementById('pSave');
-  if (saveBtn) saveBtn.onclick = async () => {
+  if (saveBtn) saveBtn.onclick = () => busy(saveBtn, async () => {
     try {
       const r = await api.post('/api/admin/partner/config', {
         enabled: chk('pEnabled'),
@@ -248,13 +323,13 @@ async function mountPartnerCard(): Promise<void> {
         displayRoots: chk('pDisplay'),
       });
       settingsFeedback('已保存。接口字段变更会清空联调结论，请重新点「联调测试」。');
-      paint({ config: r.config, serviceAccount: null });
+      paint({ config: r.config, serviceAccount: null }, { fillForm: true });
       await refresh();
     } catch (e: any) { settingsFeedback(e?.message || '保存失败', 'err'); }
-  };
+  });
 
   const openapiBtn = document.getElementById('pOpenapi');
-  if (openapiBtn) openapiBtn.onclick = async () => {
+  if (openapiBtn) openapiBtn.onclick = () => busy(openapiBtn, async () => {
     setHint('正在从对方 /openapi.json 同步规范…（Worker 直接读取，不需要我这边能访问）');
     try {
       const r = await api.post('/api/admin/partner/openapi', {});
@@ -262,36 +337,38 @@ async function mountPartnerCard(): Promise<void> {
       paint({ config: r.config, serviceAccount: null });
     } catch (e: any) { settingsFeedback(e?.message || '同步失败', 'err'); }
     await refresh();
-  };
+  });
 
   const testBtn = document.getElementById('pTest');
-  if (testBtn) testBtn.onclick = async () => {
+  if (testBtn) testBtn.onclick = () => busy(testBtn, async () => {
     setHint('联调测试中…（只查后缀与可用性，不真注册）');
     try {
       const r = await api.post('/api/admin/partner/test', {});
       settingsFeedback(r.message || '联调通过');
     } catch (e: any) { settingsFeedback(e?.message || '联调失败', 'err'); }
     await refresh();
-  };
+  });
 
   const visBtn = document.getElementById('pVisible');
-  if (visBtn) visBtn.onclick = async () => {
+  if (visBtn) visBtn.onclick = () => busy(visBtn, async () => {
     const want = chk('pDisplay');
     try {
       await api.post('/api/admin/partner/visibility', { visible: want });
       settingsFeedback(want ? '已显示：fj.kg / awa.bz 现在可注册' : '已隐藏：两个合作后缀立即从注册页消失');
     } catch (e: any) { settingsFeedback(e?.message || '操作失败', 'err'); }
+    /* 显示开关以服务端结果为准（失败时勾选态回退），其余草稿保留 */
+    dirty.delete('pDisplay');
     await refresh();
-  };
+  });
 
   const svcBtn = document.getElementById('pSvc');
-  if (svcBtn) svcBtn.onclick = async () => {
+  if (svcBtn) svcBtn.onclick = () => busy(svcBtn, async () => {
     try {
       await api.post('/api/admin/partner/service-account', {});
       settingsFeedback('专用服务账号已就绪，key 已可复制');
     } catch (e: any) { settingsFeedback(e?.message || '创建失败', 'err'); }
     await refresh();
-  };
+  });
 
   /* ── 从 Zerexa 加载可注册后缀 → 勾选 → 写回 roots 并保存 ──
      GET /api/domains 是对方公开端点，不需要 token；只拉取不自动开放，
@@ -304,7 +381,7 @@ async function mountPartnerCard(): Promise<void> {
   };
   const rootsList = document.getElementById('pRootsList') as HTMLElement | null;
   const rootsFetchBtn = document.getElementById('pRootsFetch');
-  if (rootsFetchBtn) rootsFetchBtn.onclick = async () => {
+  if (rootsFetchBtn) rootsFetchBtn.onclick = () => busy(rootsFetchBtn, async () => {
     setHint('正在从 Zerexa 拉取可注册后缀清单…');
     try {
       const r: any = await api.post('/api/admin/partner/roots', {});
@@ -355,7 +432,7 @@ async function mountPartnerCard(): Promise<void> {
       setHint((r.message || '后缀清单已加载')
         + (ownN ? `；⚠ 对方单方面上架了 ${ownN} 个本站自有后缀，已禁用勾选` : ''), !!ownN);
     } catch (e: any) { setHint(e?.message || '加载后缀失败', true); }
-  };
+  });
 
   const rootsApplyBtn = document.getElementById('pRootsApply');
   if (rootsApplyBtn) rootsApplyBtn.onclick = () => {
@@ -374,7 +451,7 @@ async function mountPartnerCard(): Promise<void> {
     const hidden = document.getElementById('pRootPrices') as HTMLInputElement | null;
     if (hidden) hidden.value = priceStr;
     const input = document.getElementById('pRoots') as HTMLInputElement | null;
-    if (input) input.value = picked.join(', ');
+    if (input) { input.value = picked.join(', '); dirty.add('pRoots'); }
     if (saveBtn) (saveBtn as HTMLElement).click();
   };
 
@@ -456,12 +533,32 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
   };
   
   
+  /* 根域名选择器（Spaceship / AnyNS）共用焦点陷阱 release */
+  let pickerRelease: ((opts?: { restoreFocus?: boolean }) => void) | null = null;
+  const pickerClose = (mask: HTMLElement) => () => {
+    if (pickerRelease) pickerRelease();
+    pickerRelease = null;
+    mask.remove();
+  };
+  const pickerError = (mask: HTMLElement, msg: string) => {
+    let el = mask.querySelector('[data-picker-error]') as HTMLElement | null;
+    if (!el) {
+      el = document.createElement('div');
+      el.className = 'alert danger';
+      el.setAttribute('data-picker-error', '1');
+      el.setAttribute('role', 'alert');
+      el.style.margin = '0 20px 12px';
+      mask.firstElementChild?.appendChild(el);
+    }
+    el.textContent = msg;
+  };
+
   /* ---------- Spaceship 域名选择弹窗 ----------
      拉取后不直接添加，先把账号下所有域名列出来让管理员勾选，
      并可顺手填 Cloudflare Zone ID（做 DNS 解析时需要）。 */
   function openSpaceshipPicker(items, showRoots) {
     let mask = document.getElementById('spMask');
-    if (mask) mask.remove();
+    if (mask) { if (pickerRelease) pickerRelease({ restoreFocus: false }); pickerRelease = null; mask.remove(); }
     mask = document.createElement('div');
     mask.id = 'spMask';
     mask.style.cssText = 'position:fixed;inset:0;z-index:200;background:rgba(20,28,50,.45);display:grid;place-items:center;padding:16px';
@@ -476,7 +573,7 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
         ${it.alreadyAdded ? '' : `<input class="input sp-zone" data-i="${i}" placeholder="CF Zone ID（可选）" style="width:170px;padding:6px 9px;font-size:12px">`}
       </label>`).join('');
     mask.innerHTML = `
-      <div style="background:#fff;border-radius:18px;width:min(640px,96vw);max-height:86vh;display:flex;flex-direction:column;box-shadow:0 18px 50px rgba(20,28,50,.25);overflow:hidden">
+      <div role="dialog" aria-modal="true" aria-label="从 Spaceship 添加根域名" style="background:#fff;border-radius:10px;width:min(640px,96vw);max-height:86vh;display:flex;flex-direction:column;box-shadow:0 18px 50px rgba(20,28,50,.25);overflow:hidden">
         <div style="padding:16px 20px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px">
           <b style="font-size:16px">从 Spaceship 添加根域名</b>
           <span class="dim" style="margin-left:auto;font-size:12px">共 ${items.length} 个</span>
@@ -491,30 +588,32 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
         </div>
       </div>`;
     document.body.appendChild(mask);
-  
-    const close = () => mask.remove();
+
+    const close = pickerClose(mask);
+    pickerRelease = trapModal(mask.firstElementChild as HTMLElement, { onEscape: close });
+    onCleanup(() => { if (document.getElementById('spMask') === mask) close(); });
     mask.addEventListener('click', (e) => { if (e.target === mask) close(); });
     document.getElementById('spCancel').onclick = close;
-    document.getElementById('spAdd').onclick = async () => {
+    document.getElementById('spAdd').onclick = () => busy(document.getElementById('spAdd'), async () => {
       const picked = [];
       mask.querySelectorAll('.sp-chk:checked').forEach((cb) => {
         const i = Number(cb.dataset.i);
         const z = mask.querySelector('.sp-zone[data-i="' + i + '"]');
         picked.push({ domain: items[i].domain, zoneId: z ? z.value.trim() : '' });
       });
-      if (!picked.length) return settingsFeedback('请先勾选要添加的域名', 'err');
+      if (!picked.length) return pickerError(mask, '请先勾选要添加的域名');
       const btn = document.getElementById('spAdd');
-      btn.disabled = true; btn.textContent = '添加中…';
+      btn.textContent = '添加中…';
       try {
         const r = await api.post('/api/admin/spaceship/add', { domains: picked });
-        settingsFeedback('已添加：' + r.added.join('、') + (r.skipped.length ? '（跳过已存在 ' + r.skipped.length + ' 个）' : ''));
         if (showRoots) showRoots(r.rootDomains);
         close();
+        settingsFeedback('已添加：' + r.added.join('、') + (r.skipped.length ? '（跳过已存在 ' + r.skipped.length + ' 个）' : ''));
       } catch (e) {
-        btn.disabled = false; btn.textContent = '添加选中';
-        settingsFeedback(e.message, 'err');
+        btn.textContent = '添加选中';
+        pickerError(mask, e.message);
       }
-    };
+    }, [document.getElementById('spCancel')]);
   }
   
   /* ---------- AnyNS 解析区域选择弹窗 ----------
@@ -523,7 +622,7 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
      （截图里 meoy.top 显示 CLOUDFLARE DNS 的场景就是这么切过来的）。 */
   function openAnynsPicker(items, showRoots, renderRoots) {
     let mask = document.getElementById('anMask');
-    if (mask) mask.remove();
+    if (mask) { if (pickerRelease) pickerRelease({ restoreFocus: false }); pickerRelease = null; mask.remove(); }
     mask = document.createElement('div');
     mask.id = 'anMask';
     mask.style.cssText = 'position:fixed;inset:0;z-index:200;background:rgba(20,28,50,.45);display:grid;place-items:center;padding:16px';
@@ -538,7 +637,7 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
         </span>
       </label>`).join('');
     mask.innerHTML = `
-      <div style="background:#fff;border-radius:18px;width:min(640px,96vw);max-height:86vh;display:flex;flex-direction:column;box-shadow:0 18px 50px rgba(20,28,50,.25);overflow:hidden">
+      <div role="dialog" aria-modal="true" aria-label="从 AnyNS 添加根域名" style="background:#fff;border-radius:10px;width:min(640px,96vw);max-height:86vh;display:flex;flex-direction:column;box-shadow:0 18px 50px rgba(20,28,50,.25);overflow:hidden">
         <div style="padding:16px 20px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px">
           <b style="font-size:16px">从 AnyNS 添加根域名</b>
           <span class="dim" style="margin-left:auto;font-size:12px">共 ${items.length} 个解析区域</span>
@@ -553,33 +652,35 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
         </div>
       </div>`;
     document.body.appendChild(mask);
-    const close = () => mask.remove();
+    const close = pickerClose(mask);
+    pickerRelease = trapModal(mask.firstElementChild as HTMLElement, { onEscape: close });
+    onCleanup(() => { if (document.getElementById('anMask') === mask) close(); });
     mask.addEventListener('click', (e) => { if (e.target === mask) close(); });
     document.getElementById('anCancel').onclick = close;
-    document.getElementById('anAdd').onclick = async () => {
+    document.getElementById('anAdd').onclick = () => busy(document.getElementById('anAdd'), async () => {
       const picked = [];
       mask.querySelectorAll('.an-chk:checked').forEach((cb) => {
         const i = Number(cb.dataset.i);
         picked.push({ domain: items[i].domain, zoneId: items[i].zoneId });
       });
-      if (!picked.length) return settingsFeedback('请先勾选要添加的域名', 'err');
+      if (!picked.length) return pickerError(mask, '请先勾选要添加的域名');
       const btn = document.getElementById('anAdd');
-      btn.disabled = true; btn.textContent = '处理中…';
+      btn.textContent = '处理中…';
       try {
         const r = await api.post('/api/admin/anyns/add', { domains: picked });
         const parts = [];
         if (r.added && r.added.length) parts.push('已添加 ' + r.added.join('、'));
         if (r.switched && r.switched.length) parts.push('已切换为 AnyNS ' + r.switched.join('、'));
         if (r.invalid && r.invalid.length) parts.push('跳过 ' + r.invalid.join('、'));
-        settingsFeedback(parts.join('；') || '已完成');
         if (showRoots) showRoots(r.rootDomains);
         if (renderRoots) renderRoots();
         close();
+        settingsFeedback(parts.join('；') || '已完成');
       } catch (e) {
-        btn.disabled = false; btn.textContent = '添加选中 / 切换为 AnyNS';
-        settingsFeedback(e.message, 'err');
+        btn.textContent = '添加选中 / 切换为 AnyNS';
+        pickerError(mask, e.message);
       }
-    };
+    }, [document.getElementById('anCancel')]);
   }
 
 
@@ -621,10 +722,12 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
     });
   }
 
-  async function adminList(path: string): Promise<any> {
+  async function adminList(path: string, stale?: () => boolean): Promise<any> {
     const offset = adminPage * ADMIN_PAGE_SIZE;
     const sep = path.includes('?') ? '&' : '?';
     const d: any = await api.get(path + sep + 'limit=' + ADMIN_PAGE_SIZE + '&offset=' + offset);
+    /* 快速切 tab 时旧请求迟到：不渲染分页器，调用方随即按序号丢弃整页 */
+    if (stale && stale()) return { ...d, items: [] };
     const items = Array.isArray(d.items) ? d.items : [];
     /* 只有服务端明确回了 total / hasMore 才算真分页：/ips 的 limit 是
        「每 IP 最大账号数」配置，不能拿来当分页标志。 */
@@ -650,9 +753,16 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
     };
   }
 
+  /* load 序号守卫：入口快照 tab，快速切 tab 时旧 load 的迟到响应
+     不许覆盖新 tab 的表头 / 表体 / 分页器。 */
+  let loadSeq = 0;
   async function load() {
+    const seq = ++loadSeq;
+    const curTab = tab;
+    const stale = () => seq !== loadSeq || tab !== curTab;
     document.getElementById('adminPager')?.remove();
     const s = await api.get('/api/admin/stats');
+    if (stale()) return;
     document.getElementById('stats').innerHTML = [
       ['用户', s.users], ['已开通域名', s.subdomains], ['待审核', s.pending], ['DNS 记录', s.records], ['验证锁定', s.locked],
     ].map(([l, v]) => `<div class="stat"><div class="v">${v}</div><div class="l">${l}</div></div>`).join('')
@@ -665,7 +775,8 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
     const tb = document.getElementById('tbody');
   
     if (tab === 'pending' || tab === 'subs') {
-      const d = await adminList('/api/admin/subdomains' + (tab === 'pending' ? '?status=pending' : ''));
+      const d = await adminList('/api/admin/subdomains' + (tab === 'pending' ? '?status=pending' : ''), stale);
+      if (stale()) return;
       if (!d.items.length) return tb.innerHTML = `<tr><td colspan="6" class="empty">暂无数据</td></tr>`;
       tb.innerHTML = d.items.map((s) => `
         <tr>
@@ -689,7 +800,8 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
        批准 = users.quota 置 -1（与「配额/角色」里手填 -1 同一语义），
        此后该账号网页注册与开放 API 注册都不再受数量上限约束。 */
     if (tab === 'quotareq') {
-      const d = await adminList('/api/admin/quota-requests');
+      const d = await adminList('/api/admin/quota-requests', stale);
+      if (stale()) return;
       if (!d.items.length) return tb.innerHTML = '<tr><td colspan="7" class="empty">还没有配额申请</td></tr>';
       const badge = (x) => x.status === 'pending'
         ? '<span class="badge">待审核</span>'
@@ -718,30 +830,33 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
           但积分、审核、暂停开关等规则照旧。</div>
           <div class="field"><label>备注（选填，会显示给用户）</label><input id="qrNote" placeholder="如：合作站点，已核实用途"></div>
           <div class="row end"><button class="btn" onclick="closeModal()">取消</button><button class="btn primary" id="qrOk">确认批准</button></div>`);
-        document.getElementById('qrOk').onclick = async () => {
+        const qrOkBtn = document.getElementById('qrOk');
+        qrOkBtn.onclick = () => modalBusy(qrOkBtn, async () => {
           try {
             await api.post('/api/admin/quota-requests/' + b.dataset.qrApprove + '/approve',
               { note: document.getElementById('qrNote')?.value || '' });
-            settingsFeedback('已批准，配额改为不限量'); closeModal(); load();
-          } catch (e) { settingsFeedback(e.message, 'err'); }
-        };
+            closeModal(); settingsFeedback('已批准，配额改为不限量'); load();
+          } catch (e) { modalError(e.message); }
+        });
       });
       tb.querySelectorAll('[data-qr-reject]').forEach((b) => b.onclick = () => {
         openModal('驳回申请 · ' + b.dataset.email, `
           <div class="field"><label>驳回理由（会显示给用户）</label><input id="qrNote" placeholder="如：请先说明预计域名数量"></div>
           <div class="row end"><button class="btn" onclick="closeModal()">取消</button><button class="btn danger" id="qrOk">确认驳回</button></div>`);
-        document.getElementById('qrOk').onclick = async () => {
+        const qrOkBtn = document.getElementById('qrOk');
+        qrOkBtn.onclick = () => modalBusy(qrOkBtn, async () => {
           try {
             await api.post('/api/admin/quota-requests/' + b.dataset.qrReject + '/reject',
               { note: document.getElementById('qrNote')?.value || '' });
-            settingsFeedback('已驳回'); closeModal(); load();
-          } catch (e) { settingsFeedback(e.message, 'err'); }
-        };
+            closeModal(); settingsFeedback('已驳回'); load();
+          } catch (e) { modalError(e.message); }
+        });
       });
     }
 
     if (tab === 'users') {
-      const d = await adminList('/api/admin/users');
+      const d = await adminList('/api/admin/users', stale);
+      if (stale()) return;
       tb.innerHTML = d.items.map((u) => `
         <tr>
           <td class="mono">${esc(u.email)}</td>
@@ -762,18 +877,20 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
           <div class="field"><label>角色</label><select id="r"><option value="user" ${b.dataset.role === 'user' ? 'selected' : ''}>user</option><option value="admin" ${b.dataset.role === 'admin' ? 'selected' : ''}>admin</option></select></div>
           <div class="field"><button class="btn sm" type="button" id="qUseDefault">填入全局默认</button> <span class="dim" id="qDefaultHint"></span></div>
           <div class="row end"><button class="btn" onclick="closeModal()">取消</button><button class="btn primary" id="ok">保存</button></div>`);
-        document.getElementById('qUseDefault').onclick = async () => {
+        const qDefBtn = document.getElementById('qUseDefault');
+        qDefBtn.onclick = () => busy(qDefBtn, async () => {
           try {
             const s = await api.get('/api/admin/settings');
             const q = s.items?.default_quota ?? 5;
             document.getElementById('q').value = q;
             document.getElementById('qDefaultHint').textContent = String(q);
-          } catch (e) { settingsFeedback(e.message, 'err'); }
-        };
-        document.getElementById('ok').onclick = async () => {
-          try { await api.post('/api/admin/users/' + b.dataset.quota + '/quota', { quota: Number(document.getElementById('q').value), role: document.getElementById('r').value }); settingsFeedback('已保存'); closeModal(); load(); }
-          catch (e) { settingsFeedback(e.message, 'err'); }
-        };
+          } catch (e) { modalError(e.message); }
+        });
+        const okBtn = document.getElementById('ok');
+        okBtn.onclick = () => modalBusy(okBtn, async () => {
+          try { await api.post('/api/admin/users/' + b.dataset.quota + '/quota', { quota: Number(document.getElementById('q').value), role: document.getElementById('r').value }); closeModal(); settingsFeedback('已保存'); load(); }
+          catch (e) { modalError(e.message); }
+        });
       });
       tb.querySelectorAll('[data-ban]').forEach((b) => b.onclick = () => {
         openModal('封禁 ' + b.dataset.email, `
@@ -781,18 +898,20 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
           <div class="field"><label>封禁原因</label><input id="rs" placeholder="违规使用"></div>
           <label class="check" style="margin-bottom:12px"><input type="checkbox" id="pg"> 同时清空其在 Cloudflare 上的全部 DNS 记录</label>
           <div class="row end"><button class="btn" onclick="closeModal()">取消</button><button class="btn danger" id="ok">确认封禁</button></div>`);
-        document.getElementById('ok').onclick = async () => {
-          try { await api.post('/api/admin/users/' + b.dataset.ban + '/ban', { reason: document.getElementById('rs').value, purgeDns: document.getElementById('pg').checked }); settingsFeedback('已封禁'); closeModal(); load(); }
-          catch (e) { settingsFeedback(e.message, 'err'); }
-        };
+        const okBtn = document.getElementById('ok');
+        okBtn.onclick = () => modalBusy(okBtn, async () => {
+          try { await api.post('/api/admin/users/' + b.dataset.ban + '/ban', { reason: document.getElementById('rs').value, purgeDns: document.getElementById('pg').checked }); closeModal(); settingsFeedback('已封禁'); load(); }
+          catch (e) { modalError(e.message); }
+        });
       });
-      tb.querySelectorAll('[data-unban]').forEach((b) => b.onclick = async () => {
+      tb.querySelectorAll('[data-unban]').forEach((b) => b.onclick = () => busy(b, async () => {
         try { await api.post('/api/admin/users/' + b.dataset.unban + '/unban', {}); settingsFeedback('已解封'); load(); } catch (e) { settingsFeedback(e.message, 'err'); }
-      });
+      }));
     }
   
     if (tab === 'locks') {
-      const d = await adminList('/api/admin/locks');
+      const d = await adminList('/api/admin/locks', stale);
+      if (stale()) return;
       if (!d.items.length) return tb.innerHTML = `<tr><td colspan="5" class="empty">当前没有处于锁定状态的验证记录</td></tr>`;
       tb.innerHTML = d.items.map((r) => `
         <tr class="locked">
@@ -805,14 +924,15 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
             <button class="btn sm danger" data-unlock="${r.id}" data-keep="0">解锁并删除</button>
           </td>
         </tr>`).join('');
-      tb.querySelectorAll('[data-unlock]').forEach((b) => b.onclick = async () => {
+      tb.querySelectorAll('[data-unlock]').forEach((b) => b.onclick = () => busy(b, async () => {
         try { await api.post('/api/records/' + b.dataset.unlock + '/force-unlock', { delete: b.dataset.keep !== '1' }); settingsFeedback('已强制解锁'); load(); }
         catch (e) { settingsFeedback(e.message, 'err'); }
-      });
+      }));
     }
   
     if (tab === 'ips') {
-      const d = await adminList('/api/admin/ips');
+      const d = await adminList('/api/admin/ips', stale);
+      if (stale()) return;
       if (!d.items.length) {
         tb.innerHTML = `<tr><td colspan="6" class="empty">暂无注册 IP 记录</td></tr>`;
         return;
@@ -851,7 +971,8 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
             <button class="btn" onclick="closeModal()">取消</button>
             <button class="btn danger" id="ok">确认封禁</button>
           </div>`);
-        document.getElementById('ok').onclick = async () => {
+        const okBtn = document.getElementById('ok');
+        okBtn.onclick = () => modalBusy(okBtn, async () => {
           try {
             const r = await api.post('/api/admin/ips/ban', {
               ip,
@@ -859,15 +980,16 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
               banIp: document.getElementById('ipb').checked,
               purgeDns: document.getElementById('ipp').checked,
             });
+            closeModal();
             settingsFeedback(`已封禁 ${r.banned} 个账号` + (r.purged ? `，清空 ${r.purged} 条 DNS` : ''));
-            closeModal(); load();
-          } catch (e) { settingsFeedback(e.message, 'err'); }
-        };
+            load();
+          } catch (e) { modalError(e.message); }
+        });
       });
-      tb.querySelectorAll('[data-ipunban]').forEach((b) => b.onclick = async () => {
+      tb.querySelectorAll('[data-ipunban]').forEach((b) => b.onclick = () => busy(b, async () => {
         try { await api.post('/api/admin/ips/unban', { ip: b.dataset.ipunban }); settingsFeedback('已解除 IP 封禁'); load(); }
         catch (e) { settingsFeedback(e.message, 'err'); }
-      });
+      }));
       return;
     }
   
@@ -1023,6 +1145,7 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
 
     if (tab === 'settings') {
       const d = await api.get('/api/admin/settings');
+      if (stale()) return;
       const s = d.items;
       tb.innerHTML = `
         <tr>
@@ -1251,7 +1374,7 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
                 并把应用回调地址设为下方显示的 <span class="mono">/api/energy/callback</span>。
                 <b>只在这里填，不用环境变量、不用 Worker Secret、保存即生效</b>；令牌只回掩码，绝不进公开配置。
               </div>
-              <div id="sNlPayModeHint" class="hint" style="margin:0 0 8px;padding:8px 10px;border-radius:12px"></div>
+              <div id="sNlPayModeHint" class="hint" style="margin:0 0 8px;padding:8px 10px;border-radius:10px"></div>
               <div class="hint" style="margin:0 0 10px">
                 <b>只填这四个</b> —— 对应 NodeLoc「应用详情」里的
                 <b>商户号 / 密钥 / 应用编号 / 原生接口令牌</b>。
@@ -1280,7 +1403,7 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
                 <button class="btn sm ghost" id="btnEnergyRefresh" type="button">刷新订单</button>
               </div>
               <div class="hint" id="energyHint" style="margin-top:8px">载入中…</div>
-              <div id="sNlEmergencyBar" class="hint" style="margin:10px 0 8px;padding:8px 10px;border-radius:12px"></div>
+              <div id="sNlEmergencyBar" class="hint" style="margin:10px 0 8px;padding:8px 10px;border-radius:10px"></div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
                 <button class="btn sm ghost" id="btnEnergyPause" type="button">紧急止血（关闭转出）</button>
                 <button class="btn sm" id="btnEnergyBatchRefund" type="button">全部退回（生成付回单）</button>
@@ -1295,7 +1418,7 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
                 三个按钮都会先<b>关闭转出</b>止血，避免边退边被继续拿走。
               </div>
 
-              <details id="sNlAdvanced" style="margin:12px 0 10px;border:1px solid var(--zx-hair);border-radius:14px;padding:8px 12px">
+              <details id="sNlAdvanced" style="margin:12px 0 10px;border:1px solid var(--zx-hair);border-radius:10px;padding:8px 12px">
                 <summary style="cursor:pointer;font-size:13px">高级设置（一般不用改 · 已配好默认值）</summary>
                 <div class="hint" style="margin:8px 0">
                   <b>官方流程</b>：能量星球点「新建应用」→ 填<b>一个回调地址</b> → <b>等管理员审核通过</b> →
@@ -1613,6 +1736,11 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
         aiProviderSel.onchange = () => { syncAiProvider(); };
       }
 
+      /* 手填 / 改选的模型名是未保存编辑：探测与自检同步都不许覆盖，
+         保存成功后才清 dirty，允许探测自动选定。 */
+      let aiModelDirty = false;
+      if (aiModelInput) aiModelInput.addEventListener('input', () => { aiModelDirty = true; });
+
       const probeModels = async (useTyped: boolean) => {
         const payload: Record<string, string> = {};
         // 带上「刚在下拉里选、还没保存」的 provider，让探测即时按新模式走
@@ -1630,7 +1758,9 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
           // 网关 /models 挂了也照样给内置官方清单，不让下拉变空
           const list: string[] = (r.models && r.models.length ? r.models : (r.chatModels || []));
           const cur = (aiModelInput?.value || '').trim();
-          const chosen = String(r.selected || '') || cur || (r.chatModels || [])[0] || '';
+          const preserve = aiModelDirty && !!cur;
+          const chosen = preserve ? cur
+            : String(r.selected || '') || cur || (r.chatModels || [])[0] || '';
           aiModelList.innerHTML = '<option value="">— 手动填写 —</option>'
             + list.map((m: string) => `<option value="${esc(m)}"${m === chosen ? ' selected' : ''}>${esc(m)}</option>`).join('');
           if (aiModelInput && chosen && !cur) aiModelInput.value = chosen;
@@ -1653,8 +1783,9 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
         }
       };
       const aiProbeBtn = document.getElementById('aiProbeBtn');
-      if (aiProbeBtn) aiProbeBtn.onclick = () => probeModels(true);
+      if (aiProbeBtn) aiProbeBtn.onclick = () => busy(aiProbeBtn, () => probeModels(true));
       if (aiModelList) aiModelList.onchange = () => {
+        aiModelDirty = true;
         if (aiModelInput) aiModelInput.value = aiModelList.value;
         if (aiModelHint) aiModelHint.textContent = aiModelList.value
           ? `已选 ${aiModelList.value}，点「保存」后生效。`
@@ -1670,7 +1801,8 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
       };
       document.getElementById('sLogo').addEventListener('input', preview);
       document.getElementById('reloadLogo').onclick = preview;
-      document.getElementById('saveSet').onclick = async () => {
+      const saveSetBtn = document.getElementById('saveSet');
+      saveSetBtn.onclick = () => busy(saveSetBtn, async () => {
         // 只有「写入设置」这一步决定保存成败。模型探测 / Logo 刷新是附带动作，
         // 以前和它共用一个 try，刷新一抛错就把已保存的设置报成「保存失败」。
         try {
@@ -1766,6 +1898,7 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
           showDialog({ title: '保存失败', message: (e as any).message || String(e), tone: 'err' });
           return;
         }
+        aiModelDirty = false;   // 已落库，后续探测可自动选定
         showDialog({
           title: '设置已保存',
           message: '已保存，刷新页面后生效',
@@ -1780,21 +1913,27 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
           resetBranding();
           applyBranding(await loadBranding());
         } catch { /* 即时刷新失败只影响预览，设置已落库 */ }
-      };
-      document.getElementById('resetLogo').onclick = async () => {
+      });
+      const resetLogoBtn = document.getElementById('resetLogo');
+      resetLogoBtn.onclick = () => busy(resetLogoBtn, async () => {
         try {
           await api.post('/api/admin/settings/reset-logo', {});
           resetBranding();
           applyBranding(await loadBranding());
-          settingsFeedback('已恢复默认 Logo'); load();
+          /* 只更新 Logo 预览与输入框，不整表 load() 重建丢掉其它未保存编辑 */
+          const logoInput = document.getElementById('sLogo') as HTMLInputElement | null;
+          if (logoInput) logoInput.value = '';
+          const img = tb.querySelector('.logo-preview') as HTMLImageElement | null;
+          if (img) img.src = '/img/logo.jpg';
+          settingsFeedback('已恢复默认 Logo');
         } catch (e) { settingsFeedback((e as any).message || String(e), 'err'); }
-      };
+      });
 
       /* 自检 / 诊断打通后，把「实际生效的模型」同步回输入框。
          否则页面仍显示旧模型名，用户随后点保存会把它写回去，
          又把刚打通的模型覆盖成无效值。 */
       const syncAiModel = (model: string) => {
-        if (!model) return;
+        if (!model || aiModelDirty) return;   // 手填未保存值不被自检结果覆盖
         const mi = document.getElementById('sAiModel') as HTMLInputElement | null;
         if (mi) mi.value = model;
         const ml = document.getElementById('sAiModelList') as HTMLSelectElement | null;
@@ -1811,7 +1950,7 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
 
       /* AI 连接自检：真实调用 chat/completions，回报每个候选模型的具体失败点 */
       const aiTestBtn = document.getElementById('aiTestBtn');
-      if (aiTestBtn) aiTestBtn.onclick = async () => {
+      if (aiTestBtn) aiTestBtn.onclick = () => busy(aiTestBtn, async () => {
         const out = document.getElementById('aiTestResult');
         if (out) { out.textContent = '测试中…'; out.className = 'hint'; }
         try {
@@ -1828,11 +1967,11 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
           }
           settingsFeedback(r.ok ? 'AI 审核可用' : 'AI 审核不可用：' + (r.message || ''), r.ok ? 'ok' : 'err');
         } catch (e) { if (out) out.textContent = '测试失败：' + (e.message || e); }
-      };
+      });
 
       /* 一键诊断：Key / 地址 / /models / chat 各自状态一次列清 */
       const aiDiagBtn = document.getElementById('aiDiagBtn');
-      if (aiDiagBtn) aiDiagBtn.onclick = async () => {
+      if (aiDiagBtn) aiDiagBtn.onclick = () => busy(aiDiagBtn, async () => {
         const box = document.getElementById('aiDiagOut');
         if (!box) return;
         box.style.display = '';
@@ -1843,7 +1982,7 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
           box.textContent = (r.lines || []).join('\n');
           settingsFeedback(r.ok ? 'AI 审核链路可用' : '诊断完成，请查看下方明细', r.ok ? 'ok' : 'err');
         } catch (e) { box.textContent = '诊断失败：' + ((e as any).message || e); }
-      };
+      });
 
       /* AI 批量审核：手动立即处理全部待审域名 / 查看队列状态。
          与整点 cron、新申请触发共用同一套后端批处理，靠领取锁互斥。 */
@@ -1876,9 +2015,9 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
         } catch (e) { if (aiBatchHint) aiBatchHint.textContent = '批量审核失败：' + ((e as any).message || e); }
       };
       const aiBatchBtn = document.getElementById('aiBatchBtn');
-      if (aiBatchBtn) aiBatchBtn.onclick = () => runAiBatch(false);
       const aiBatchResetBtn = document.getElementById('aiBatchResetBtn');
-      if (aiBatchResetBtn) aiBatchResetBtn.onclick = () => runAiBatch(true);
+      if (aiBatchBtn) aiBatchBtn.onclick = () => busy(aiBatchBtn, () => runAiBatch(false), [aiBatchResetBtn]);
+      if (aiBatchResetBtn) aiBatchResetBtn.onclick = () => busy(aiBatchResetBtn, () => runAiBatch(true), [aiBatchBtn]);
 
       // 有效期规则（expiry 已从 secrets 提到顶层，这里才真正读得到）
       {
@@ -2021,12 +2160,14 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
         pending: '待支付 / 处理中', completed: '已完成', failed: '失败',
         refunded: '已退款', cancelled: '已撤销', disputed: '争议冻结（待追回）',
         expired: '已过期', redeeming: '付款已确认 · 开通中',
+        processing: '转账处理中', settling: '入账处理中', refunding: '退款处理中',
       } as Record<string, string>)[s] || s;
       async function loadEnergyOrders() {
         const box = document.getElementById('energyOrderBox');
         if (!box) return;
         try {
-          const d = await adminList('/api/admin/energy/orders');
+          const d = await adminList('/api/admin/energy/orders', stale);
+          if (stale()) return;
           const stuck = await api.get('/api/admin/energy/orders/stuck').catch(() => ({ count: 0, items: [] }));
           const items = d.items || [];
           const stuckNote = Number(stuck?.count || 0) > 0
@@ -2136,40 +2277,66 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
         setGroup('sNlEpayExtra', epayActive);
       }
 
-      async function loadEnergyConfig() {
+      /* 能量配置未保存编辑保护：与合作方卡同口径——首次载入 / 订单动作后
+         只更新状态区与未编辑字段，保存成功才整表回填。 */
+      const energyDirty = new Set<string>();
+      let energyFilled = false;
+      let energySeq = 0;
+      const energyCard = document.getElementById('energySettingsCard');
+      if (energyCard) {
+        const mark = (e: Event) => {
+          const id = (e.target as HTMLElement)?.id;
+          if (id) energyDirty.add(id);
+        };
+        energyCard.addEventListener('input', mark);
+        energyCard.addEventListener('change', mark);
+      }
+      async function loadEnergyConfig(opts?: { fillForm?: boolean }) {
+        const seq = ++energySeq;
+        const fill = opts?.fillForm ?? !energyFilled;
+        if (opts?.fillForm) energyDirty.clear();
         try {
           const a = await api.get('/api/admin/energy/config');
+          if (seq !== energySeq) return;
           lastEnergyCfg = a;
+          const setVal = (id: string, v: string) => {
+            const el = $e(id);
+            if (el && !energyDirty.has(id)) el.value = v;
+          };
+          const setChk = (id: string, v: boolean) => {
+            const el = $e(id);
+            if (el && !energyDirty.has(id)) el.checked = v;
+          };
           const $sel = (id) => document.getElementById(id) as HTMLSelectElement | null;
-          if ($sel('sNlPayProtocol')) $sel('sNlPayProtocol').value = a.protocolMode || 'auto';
-          if ($sel('sNlPaySignType')) $sel('sNlPaySignType').value = a.signType || 'MD5';
-          if ($sel('sNlPayEpayEndpoint')) $sel('sNlPayEpayEndpoint').value = a.epayEndpoint || 'create';
+          setVal('sNlPayProtocol', a.protocolMode || 'auto');
+          setVal('sNlPaySignType', a.signType || 'MD5');
+          setVal('sNlPayEpayEndpoint', a.epayEndpoint || 'create');
           if ($sel('sNlPayProtocol')) $sel('sNlPayProtocol').onchange = syncNlPayMode;
           syncNlPayMode();
           if ($e('sNlSetupCbHint')) $e('sNlSetupCbHint').textContent = a.setupCallbackUrl || '/api/energy/callback';
-          if ($e('sNlPayEpayPid')) $e('sNlPayEpayPid').value = a.epayPid || '';
-          if ($e('sNlPayPlatformPub')) $e('sNlPayPlatformPub').value = a.platformPublicKeySet ? (a.platformPublicKey || '') : '';
-          if ($e('sNlPayEnergyPerMoney')) $e('sNlPayEnergyPerMoney').value = String(a.energyPerMoney || 100);
-          if ($e('sNlPayOutDailyCap')) $e('sNlPayOutDailyCap').value = String(a.outDailyCap ?? 1000);
-          if ($e('sNlDebtGate')) ($e('sNlDebtGate') as HTMLInputElement).checked = a.debtGate !== false;
-          if ($e('sNlPayNotifyUrl')) $e('sNlPayNotifyUrl').value = a.notifyUrlExplicit ? (a.notifyUrl || '') : '';
-          if ($e('sNlPayClearEpayKey')) $e('sNlPayClearEpayKey').checked = false;
+          setVal('sNlPayEpayPid', a.epayPid || '');
+          setVal('sNlPayPlatformPub', a.platformPublicKeySet ? (a.platformPublicKey || '') : '');
+          setVal('sNlPayEnergyPerMoney', String(a.energyPerMoney || 100));
+          setVal('sNlPayOutDailyCap', String(a.outDailyCap ?? 1000));
+          setChk('sNlDebtGate', a.debtGate !== false);
+          setVal('sNlPayNotifyUrl', a.notifyUrlExplicit ? (a.notifyUrl || '') : '');
+          setChk('sNlPayClearEpayKey', false);
           if ($e('sNlPayEpayKey')) {
-            $e('sNlPayEpayKey').value = '';
+            if (!energyDirty.has('sNlPayEpayKey')) $e('sNlPayEpayKey').value = '';
             $e('sNlPayEpayKey').placeholder = a.epayKeySet ? (a.epayKeyMasked + '（留空不修改）') : 'MD5 密钥 / PEM 私钥';
           }
-          if ($e('sNlPayAppId')) $e('sNlPayAppId').value = a.appId || '';
-          if ($e('sNlPayPointsPer100')) $e('sNlPayPointsPer100').value = String(a.pointsPer100);
-          if ($e('sNlPayOutPointsPerEnergy')) $e('sNlPayOutPointsPerEnergy').value = String(a.outPointsPerEnergy);
-          if ($e('sNlPayOutMin')) $e('sNlPayOutMin').value = String(a.outMin);
-          if ($e('sNlPayOutMax')) $e('sNlPayOutMax').value = String(a.outMax);
-          if ($e('sNlPayPackages')) $e('sNlPayPackages').value = a.packages || '';
-          if ($e('sNlPayCallbackUrl')) $e('sNlPayCallbackUrl').value = a.callbackUrlExplicit ? (a.callbackUrl || '') : '';
-          if ($e('sNlPayEnabled')) $e('sNlPayEnabled').checked = !!a.enabled;
-          if ($e('sNlPayOutEnabled')) $e('sNlPayOutEnabled').checked = !!a.outEnabled;
-          if ($e('sNlPayClearToken')) $e('sNlPayClearToken').checked = false;
+          setVal('sNlPayAppId', a.appId || '');
+          setVal('sNlPayPointsPer100', String(a.pointsPer100));
+          setVal('sNlPayOutPointsPerEnergy', String(a.outPointsPerEnergy));
+          setVal('sNlPayOutMin', String(a.outMin));
+          setVal('sNlPayOutMax', String(a.outMax));
+          setVal('sNlPayPackages', a.packages || '');
+          setVal('sNlPayCallbackUrl', a.callbackUrlExplicit ? (a.callbackUrl || '') : '');
+          setChk('sNlPayEnabled', !!a.enabled);
+          setChk('sNlPayOutEnabled', !!a.outEnabled);
+          setChk('sNlPayClearToken', false);
           if ($e('sNlPayToken')) {
-            $e('sNlPayToken').value = '';
+            if (!energyDirty.has('sNlPayToken')) $e('sNlPayToken').value = '';
             $e('sNlPayToken').placeholder = a.tokenSet ? (a.tokenMasked + '（留空不修改）') : 'tk_...（必填）';
           }
           const ebar = document.getElementById('sNlEmergencyBar');
@@ -2212,7 +2379,11 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
             const btn = document.getElementById(
               mode === 'pause' ? 'btnEnergyPause' : mode === 'payback' ? 'btnEnergyBatchRefund' : 'btnEnergyDispute'
             ) as HTMLButtonElement | null;
-            if (btn) btn.disabled = true;
+            const batchBtns = ['btnEnergyPause', 'btnEnergyBatchRefund', 'btnEnergyDispute']
+              .map((id) => document.getElementById(id) as HTMLButtonElement | null)
+              .filter(Boolean) as HTMLButtonElement[];
+            if (btn?.disabled) return;
+            batchBtns.forEach((b) => { b.disabled = true; b.setAttribute('aria-busy', 'true'); });
             try {
               const r = await api.post('/api/admin/energy/orders/batch-refund', { mode, limit: 200 });
               settingsFeedback(
@@ -2225,7 +2396,11 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
               await loadEnergyOrders();
             } catch (e: any) {
               settingsFeedback(e?.message || '操作失败', 'err');
-            } finally { if (btn) btn.disabled = false; }
+            } finally {
+              batchBtns.forEach((b) => {
+                if (b.isConnected) { b.disabled = false; b.removeAttribute('aria-busy'); }
+              });
+            }
           };
           const bp = document.getElementById('btnEnergyPause') as HTMLButtonElement | null;
           if (bp) bp.onclick = () => void batch('pause',
@@ -2266,12 +2441,13 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
                 callbackUrl: $e('sNlPayCallbackUrl')?.value || '',
               });
               settingsFeedback('能量兑换配置已保存，立即生效');
-              await loadEnergyConfig();
+              await loadEnergyConfig({ fillForm: true });
             } catch (e) { settingsFeedback(e.message || '保存失败', 'err'); }
             finally { save.disabled = false; }
           };
           const refresh = document.getElementById('btnEnergyRefresh');
           if (refresh) (refresh as HTMLButtonElement).onclick = () => { void loadEnergyOrders(); };
+          if (fill) energyFilled = true;
           await loadEnergyOrders();
         } catch (e) {
           const hintEl = document.getElementById('energyHint');
@@ -2350,7 +2526,8 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
           const box = document.getElementById('rootAdmin');
           if (!box) return;
           try {
-            const r = await adminList('/api/admin/roots');
+            const r = await adminList('/api/admin/roots', stale);
+            if (stale()) return;
             const items = r.items || [];
             const removed = r.disabled || [];
             const line = (x, gone) => `<div class="row" style="gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line);flex-wrap:wrap">
@@ -2466,7 +2643,8 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
   
     /* 第三方邮箱注册申请：通过即写入精确白名单，任何规则模式下都放行 */
     if (tab === 'emailreq') {
-      const d = await adminList('/api/admin/email-requests');
+      const d = await adminList('/api/admin/email-requests', stale);
+      if (stale()) return;
       const allow: any[] = d.allowlist || [];
       const items: any[] = d.items || [];
       const stateText: Record<string, string> = { pending: '待审核', approved: '已通过', rejected: '已驳回' };
@@ -2508,6 +2686,17 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
         </tr>`).join('');
       tb.innerHTML = manage + (rows || `<tr><td colspan="5" class="empty">${d.unavailable ? '数据表尚未初始化，请稍后重试' : '暂无邮箱注册申请'}</td></tr>`);
 
+      /* 行动作后整表 load() 重建：快照保留上方未提交的白名单表单 */
+      const snapForm = () => ({
+        email: (document.getElementById('erNewEmail') as HTMLInputElement | null)?.value || '',
+        note: (document.getElementById('erNewNote') as HTMLInputElement | null)?.value || '',
+      });
+      const restoreForm = (snap: { email: string; note: string }) => {
+        const em = document.getElementById('erNewEmail') as HTMLInputElement | null;
+        const nt = document.getElementById('erNewNote') as HTMLInputElement | null;
+        if (em) em.value = snap.email;
+        if (nt) nt.value = snap.note;
+      };
       tb.querySelectorAll('[data-eract]').forEach((b: any) => {
         b.onclick = async () => {
           const id = b.dataset.id, act = b.dataset.eract;
@@ -2517,22 +2706,27 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
             if (v === null) return;
             note = v;
           }
-          b.disabled = true;
-          try {
-            await api.post(`/api/admin/email-requests/${id}/${act}`, { note });
-            settingsFeedback(act === 'approve' ? '已通过并加入白名单' : '已驳回申请');
-            load();
-          } catch (e) { b.disabled = false; settingsFeedback(e.message, 'err'); }
+          const snap = snapForm();
+          await busy(b, async () => {
+            try {
+              await api.post(`/api/admin/email-requests/${id}/${act}`, { note });
+              settingsFeedback(act === 'approve' ? '已通过并加入白名单' : '已驳回申请');
+              await load();
+              restoreForm(snap);
+            } catch (e) { settingsFeedback(e.message, 'err'); }
+          });
         };
       });
       tb.querySelectorAll('[data-erremove]').forEach((b: any) => {
-        b.onclick = async () => {
+        b.onclick = () => busy(b, async () => {
+          const snap = snapForm();
           try {
             await api.del('/api/admin/email-allowlist/' + encodeURIComponent(b.dataset.erremove));
             settingsFeedback('已移除白名单');
-            load();
+            await load();
+            restoreForm(snap);
           } catch (e) { settingsFeedback(e.message, 'err'); }
-        };
+        });
       });
       const addBtn = document.getElementById('erAdd') as HTMLButtonElement | null;
       if (addBtn) addBtn.onclick = async () => {
@@ -2551,7 +2745,8 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
 
     /* Z.104 · 广告管理：定价 / 开关 + 全部广告与强制下架 / 删除 */
     if (tab === 'ads') {
-      const d = await adminList('/api/admin/ads');
+      const d = await adminList('/api/admin/ads', stale);
+      if (stale()) return;
       const items = d.items || [];
       const stateText = { active: '展示中', expired: '已到期', off: '已下架' };
       const cfg = `<tr><td colspan="5" style="padding:12px">
@@ -2576,8 +2771,19 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
           <button class="btn sm danger" data-ad-del="${a.id}">删除</button>
         </td></tr>`).join('');
       tb.innerHTML = cfg + (rows || `<tr><td colspan="5" class="empty">暂无广告</td></tr>`);
+      /* 行动作后整表 load() 重建：快照保留未保存的定价 / 开关编辑 */
+      const snapCfg = () => ({
+        price: (document.getElementById('adPrice') as HTMLInputElement | null)?.value || '',
+        enabled: !!(document.getElementById('adEnabled') as HTMLInputElement | null)?.checked,
+      });
+      const restoreCfg = (snap: { price: string; enabled: boolean }) => {
+        const pr = document.getElementById('adPrice') as HTMLInputElement | null;
+        const en = document.getElementById('adEnabled') as HTMLInputElement | null;
+        if (pr) pr.value = snap.price;
+        if (en) en.checked = snap.enabled;
+      };
       const save = document.getElementById('adSaveCfg');
-      if (save) save.onclick = async () => {
+      if (save) save.onclick = () => busy(save, async () => {
         try {
           await api.post('/api/admin/ads/settings', {
             priceNL: Number((document.getElementById('adPrice') as HTMLInputElement).value),
@@ -2585,22 +2791,37 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
           });
           settingsFeedback('广告设置已保存'); load();
         } catch (e) { settingsFeedback(e.message, 'err'); }
-      };
+      });
       tb.querySelectorAll('[data-ad-off]').forEach((b) => b.onclick = async () => {
         if (!confirm('强制下架这条广告？用户仍可自行重新开通。')) return;
-        try { await api.post('/api/admin/ads/' + b.dataset.adOff + '/off', {}); settingsFeedback('已下架'); load(); }
-        catch (e) { settingsFeedback(e.message, 'err'); }
+        const snap = snapCfg();
+        await busy(b, async () => {
+          try {
+            await api.post('/api/admin/ads/' + b.dataset.adOff + '/off', {});
+            settingsFeedback('已下架');
+            await load();
+            restoreCfg(snap);
+          } catch (e) { settingsFeedback(e.message, 'err'); }
+        });
       });
       tb.querySelectorAll('[data-ad-del]').forEach((b) => b.onclick = async () => {
         if (!confirm('删除这条广告及其续期流水？不可恢复。')) return;
-        try { await api.del('/api/admin/ads/' + b.dataset.adDel); settingsFeedback('已删除'); load(); }
-        catch (e) { settingsFeedback(e.message, 'err'); }
+        const snap = snapCfg();
+        await busy(b, async () => {
+          try {
+            await api.del('/api/admin/ads/' + b.dataset.adDel);
+            settingsFeedback('已删除');
+            await load();
+            restoreCfg(snap);
+          } catch (e) { settingsFeedback(e.message, 'err'); }
+        });
       });
       return;
     }
 
     if (tab === 'audit') {
-      const d = await adminList('/api/admin/audit');
+      const d = await adminList('/api/admin/audit', stale);
+      if (stale()) return;
       tb.innerHTML = d.items.map((a) => `
         <tr>
           <td class="nowrap" style="color:var(--muted)">${fmtTime(a.created_at)}</td>
@@ -2613,20 +2834,25 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
   }
   
   function bindSubActions(tb) {
-    const call = async (id, act, body = {}) => {
+    const call = async (btn, id, act, body = {}) => {
       if (act === 'reject' || act === 'suspend') {
         const reason = prompt(act === 'reject' ? '驳回原因：' : '停用原因：');
         if (reason === null) return;
         body.reason = reason;
       }
       if (act === 'del' && !confirm('删除该子域名并清空其 DNS 记录？')) return;
-      try {
-        if (act === 'del') await api.del('/api/admin/subdomains/' + id);
-        else await api.post(`/api/admin/subdomains/${id}/${act}`, body);
-        settingsFeedback('操作成功'); load();
-      } catch (e) { settingsFeedback(e.message, 'err'); }
+      /* prompt / confirm 之后才禁用（同行其它动作一并禁用，防并发改同一域名） */
+      const rowBtns = Array.from(btn.closest('tr')?.querySelectorAll('button') || [])
+        .filter((x: any) => x !== btn);
+      await busy(btn, async () => {
+        try {
+          if (act === 'del') await api.del('/api/admin/subdomains/' + id);
+          else await api.post(`/api/admin/subdomains/${id}/${act}`, body);
+          settingsFeedback('操作成功'); load();
+        } catch (e) { settingsFeedback(e.message, 'err'); }
+      }, rowBtns);
     };
-    tb.querySelectorAll('[data-act]').forEach((b) => b.onclick = () => call(b.dataset.id, b.dataset.act));
+    tb.querySelectorAll('[data-act]').forEach((b) => b.onclick = () => call(b, b.dataset.id, b.dataset.act));
   }
   
   document.querySelectorAll('.tab').forEach((t) => {

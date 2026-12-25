@@ -24,7 +24,7 @@
   --td-ok: #1d7a53;
   --td-warn: #9a6a1b;
   --td-bad: #a63a43;
-  --td-radius: 14px;
+  --td-radius: 10px;
   --td-mono: "Redaction 35", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --td-serif: Georgia, "Songti SC", "Noto Serif SC", serif;
   --td-shadow: 0 1px 2px rgba(20, 25, 28, .04);
@@ -125,7 +125,7 @@ body.page-login canvas { display: none !important; }
   border: 1px solid var(--td-line) !important;
   background: transparent !important;
   color: var(--td-muted) !important;
-  border-radius: 999px !important;
+  border-radius: 8px !important;
 }
 .zx-pills a.on, .zx-pills a:hover { border-color: var(--td-accent) !important; color: var(--td-accent) !important; background: var(--td-accent-soft) !important; }
 .zx-metrics {
@@ -412,7 +412,7 @@ button:not(.root-opt):not(.op-btn):not(.iconbtn):not(.side-toggle),
   padding: 4px !important;
   margin-bottom: 20px !important;
   border: 0 !important;
-  border-radius: 12px !important;
+  border-radius: 10px !important;
   background: var(--td-side) !important;
   overflow-x: auto !important;
 }

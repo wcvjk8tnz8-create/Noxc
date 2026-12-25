@@ -70,7 +70,7 @@ app.post('/posts', async (c) => {
 app.get('/posts/:id', async (c) => {
   const id = Number(c.req.param('id'));
   const post = await c.env.DB.prepare(
-    `SELECT p.*, ${DISPLAY_NAME} AS author, u.email AS author_email, u.role AS author_role
+    `SELECT p.*, ${DISPLAY_NAME} AS author, u.role AS author_role
        FROM chat_posts p JOIN users u ON u.id = p.user_id WHERE p.id = ?`
   ).bind(id).first();
   if (!post) return fail(c, '帖子不存在', 404);

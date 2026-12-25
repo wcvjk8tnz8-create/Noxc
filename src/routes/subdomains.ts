@@ -4,7 +4,7 @@ import { validateLabel } from '../lib/records.js';
 import { reservedLabelsOf } from '../lib/reserved.js';
 import { nlOfferOf, freeRegistrationRoot } from '../lib/reservedNl.js';
 import { cfDelete, cfErrorMessage } from '../lib/cf.js';
-import { UNLIMITED_POINTS, ensurePoints, addPoints, domainCost } from '../lib/points.js';
+import { UNLIMITED_POINTS, ensurePoints, addPoints, domainCost, isPointsInsufficient } from '../lib/points.js';
 import { pointRules } from './points.js';
 import { singleCharRegBlocked, SINGLE_CHAR_BLOCK_MESSAGE } from '../lib/singleChar.js';
 import { expiryRules, computeExpiry, expiryState, renewExpiry, migrateLegacyPerpetual, ensureExpiryColumns } from '../lib/expiry.js';
@@ -677,13 +677,48 @@ export const createDomainCore = async (c, u, body, opts: any = {}) => {
      先写 log（本人去重凭据）再条件累加用量，并发下不会超发；
      域名唯一约束撞车时下面会完整回滚，绝不出现「券没了域名也没拿到」。 */
   const useDiscount = !!dc.row && !isAdmin && !freeReg && !aiRejected;
+  let dcLogId = 0;
   if (useDiscount) {
     try {
-      await consumeDiscountCode(c.env.DB, dc.row, u.id, dc.discount, now());
-    } catch {
+      dcLogId = (await consumeDiscountCode(c.env.DB, dc.row, u.id, dc.discount, now())).logId;
+    } catch (e: any) {
+      if (String(e?.message || '') === 'coupon_used_by_user') {
+        return fail(c, '你已经使用过这个优惠码了', 409, { discountInvalid: true });
+      }
       return fail(c, '优惠码已被用完，请换一张或去掉优惠码重试', 409, { discountExhausted: true });
     }
   }
+
+  /* 积分改为「先扣后发」：条件原子扣减在域名写入 / 合作方创建之前完成。
+     旧版先写域名再 clamp 扣分，并发下余额被另一笔花掉时域名已开通却少扣。
+     现在扣减失败直接拒绝（域名未写、券回滚）；后续任一步失败原额退分。 */
+  let pointsAfter = UNLIMITED_POINTS;
+  let pointsCharged = 0;
+  if (!isAdmin && !paidNl && !aiRejected && payable > 0) {
+    try {
+      pointsAfter = await addPoolPoints(
+        c.env.DB, u.id, pool, -payable, 'apply',
+        `${fqdn}${short ? '（单字域名 · 单字积分池）' : ''}${dc.discount > 0 ? ` · DC 码 ${dc.code} 抵扣 ${dc.discount} 分` : ''}`,
+        { isAdmin: false },
+      );
+      pointsCharged = payable;
+    } catch (e: any) {
+      if (useDiscount) await rollbackDiscountCode(c.env.DB, dc.row, u.id, dcLogId);
+      if (isPointsInsufficient(e)) {
+        return fail(c, `${POOL_LABEL[pool]}不足，请刷新余额后重试`, 402,
+          { need: payable, pool });
+      }
+      throw e;
+    }
+  }
+  const refundCharge = async () => {
+    if (pointsCharged > 0) {
+      await addPoolPoints(c.env.DB, u.id, pool, pointsCharged, 'refund',
+        `${fqdn} 注册未完成，退回积分`).catch(() => null);
+      pointsCharged = 0;
+    }
+    if (useDiscount) await rollbackDiscountCode(c.env.DB, dc.row, u.id, dcLogId);
+  };
 
   /* ★ 合作后缀：先在对方站点真正创建，成功后才写本地镜像。
      AI 已判定驳回就不再打扰对方；任何失败都不写库、不扣分，券原额回滚。 */
@@ -694,7 +729,7 @@ export const createDomainCore = async (c, u, body, opts: any = {}) => {
       note: String(note || ''),
     });
     if (!partnerResp.ok) {
-      if (useDiscount) await rollbackDiscountCode(c.env.DB, dc.row, u.id);
+      await refundCharge();
       return fail(c,
         `合作方注册失败：${partnerResp.message || '请稍后重试'}${partnerResp.code ? ` [${partnerResp.code}]` : ''}`,
         502, {
@@ -719,7 +754,7 @@ export const createDomainCore = async (c, u, body, opts: any = {}) => {
       )
       .run();
   } catch (e) {
-    if (useDiscount) await rollbackDiscountCode(c.env.DB, dc.row, u.id);
+    await refundCharge();
     // 并发：同一瞬间被别人抢先注册（label / fqdn 唯一约束兜底）
     const msg = String(e && e.message ? e.message : e);
     if (/UNIQUE|constraint/i.test(msg))
@@ -742,19 +777,7 @@ export const createDomainCore = async (c, u, body, opts: any = {}) => {
     await bumpRootRegCount(c.env.DB, u.id, reqRoot, now());
   }
 
-  // 扣除积分（管理员不扣；AI 驳回视为未受理，不扣）
-  let pointsAfter = UNLIMITED_POINTS;
-  if (!isAdmin && !paidNl && !aiRejected && payable > 0) {
-    pointsAfter = await addPoolPoints(
-      c.env.DB,
-      u.id,
-      pool,
-      -payable,
-      'apply',
-      `${fqdn}${short ? '（单字域名 · 单字积分池）' : ''}${dc.discount > 0 ? ` · DC 码 ${dc.code} 抵扣 ${dc.discount} 分` : ''}`,
-      { isAdmin: false }
-    );
-  }
+  /* 积分已在域名写入前原子扣减（见上方 pointsCharged），这里不再扣第二次 */
 
   const detail = [status, `来源 ${approvalSource}`,
     opts.source === 'api' ? `API key ${String(opts.keyPrefix || '').slice(0, 24)} 代注册`

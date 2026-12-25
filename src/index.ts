@@ -30,6 +30,8 @@ import { requireAuth, requireAdmin, clearSessionCache } from './middleware/auth.
 import { bootstrap } from './middleware/bootstrap.js';
 import { d1Saver } from './middleware/d1Saver.js';
 import { energyDebtGuard } from './middleware/energyDebt.js';
+import { csrfGuard } from './middleware/csrf.js';
+import { checkAdGate } from './middleware/gates.js';
 import { ok, fail, defaultQuotaOf } from './lib/util.js';
 import { RECORD_TYPES, TTL_CHOICES, VERIFY_PRESETS, HOSTING_NS_PRESETS, TYPE_NAMES } from './lib/records.js';
 import authRoutes from './routes/auth.js';
@@ -61,7 +63,7 @@ import { partnerAdminRoutes, partnerServiceRoutes } from './routes/partner.js';
 import { oauthProviderRoutes, oauthDiscoveryRoutes, oauthAdminRoutes, oauthPublicRoutes } from './routes/oauthProvider.js';
 import { passkeyRoutes } from './routes/passkey.js';
 import { adsRoutes, adsAdminRoutes } from './routes/ads.js';
-import { hasPendingRenewal, AD_RENEWAL_CODE, sweepExpiredAds } from './lib/ads.js';
+import { sweepExpiredAds } from './lib/ads.js';
 import { freeRegisterEnabled } from './lib/freeRegister.js';
 import { partnerV2AdminRoutes } from './routes/partnerV2.js';
 import { partnerVisibleRoots, loadPartnerConfig } from './lib/partnerApi.js';
@@ -154,6 +156,11 @@ app.use('*', d1Saver);
 
 app.use('*', bootstrap);
 
+/* CSRF：cookie 会话写请求必须同源（Origin / Sec-Fetch-Site 判定，
+   Bearer 与平台回调路径豁免）。挂在 bootstrap 后（登录态已就绪）、
+   欠能量闸门前。详见 middleware/csrf.ts。 */
+app.use('*', csrfGuard);
+
 /* 欠能量闸门：用积分兑换过能量但没付回的账号，除「付回能量」所需接口外，
    所有功能 API 一律 403。前端另有全屏遮挡层；这里是绕过前端也躲不掉的硬保证。
    静态资源 / 公开探针 / 管理员整段跳过，债务状态带 30 秒 isolate 缓存。 */
@@ -174,6 +181,9 @@ app.get('/api/health', (c) =>
 app.get('/api/avatar/:key', async (c) => {
   const key = String(c.req.param('key') || '');
   if (!/^[A-Za-z0-9._-]{1,120}$/.test(key)) return c.text('bad key', 400);
+  /* 工单图片与头像同桶：tk- 前缀是鉴权读取的工单图，公开代理必须拒绝，
+     否则拿到 key 就能绕过工单归属校验读截图。 */
+  if (key.startsWith('tk-')) return c.text('not found', 404);
   // 与上传一致：绑定存在即启用（R2 由 CI 自动绑定）
   if (!c.env.AVATARS) {
     return c.text('avatar storage not configured', 404);
@@ -542,23 +552,14 @@ app.use('/api/transfer/*', requireAuth);
    功能 API 的情况：名下有 expired 且 decision_pending 的广告时，所有非白名单
    接口统一 403 + ADS_RENEWAL_REQUIRED，前端 api.req 见到就强制重挂遮罩。
    白名单只放行弹窗自身、充值（余额不足时要能充 500 NL）、欠能量闸门与配置探针。 */
-const AD_GATE_PUBLIC = [
-  '/api/ads', '/api/ads/', '/api/energy/', '/api/admin/ads',
-  '/api/config', '/api/stats',
-  '/api/health', '/api/avatar/', '/api/auth/', '/api/oauth/', '/.well-known/',
-  /* Z.109：公开 WHOIS 只读，不能被广告到期闸门当成功能接口挡住 */
-  '/api/whois', '/api/public/whois',
-];
+/* 判定本体在 middleware/gates.ts，与 Bearer 通道共用（open API 注入
+   user 后复检同一份口径，广告到期不能拿 API key 绕过）。 */
 app.use('/api/*', async (c, next) => {
   let p = '/';
   try { p = new URL(c.req.url).pathname; } catch { return next(); }
-  if (AD_GATE_PUBLIC.some((x) => p === x || p.startsWith(x))) return next();
-  const u = c.get('user');
-  if (!u) return next();
-  let blocked = false;
-  try { blocked = await hasPendingRenewal(c.env, u.id); } catch { return next(); }
-  if (!blocked) return next();
-  return fail(c, '广告已到期，请先完成续期选择', 403, { code: AD_RENEWAL_CODE });
+  const blocked = await checkAdGate(c, c.get('user'), p);
+  if (blocked) return blocked;
+  return next();
 });
 
 // 独立前缀，且必须早于 recordRoutes 的 /subdomains/:id/verify：

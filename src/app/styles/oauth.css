@@ -28,7 +28,7 @@ button.td-oauth-btn {
   min-height: 44px;
   padding: 10px 18px;
   border: 1px solid var(--zx-blue-a30);
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--zx-paper);
   color: var(--zx-blue-deep);
   font: inherit;

@@ -213,6 +213,8 @@ export async function mountRegister(_root: HTMLElement | null): Promise<void> {
       if (el) (el as HTMLButtonElement).disabled = false;
     });
     unlockApplyButton(document.getElementById('btnApply'), !nlOnlyNow);
+    var ab = document.getElementById('btnApply');
+    if (ab && (ab.textContent === '申请已暂停' || ab.textContent === '待审核中')) ab.textContent = '提交注册';
     try { loadPending(); } catch (e) {}
   }
 
@@ -477,7 +479,13 @@ export async function mountRegister(_root: HTMLElement | null): Promise<void> {
       onDoc('click', function(e){
         if (!(e.target as HTMLElement)?.closest?.('#rootPicker')) closeRootMenu();
       });
-      onDoc('keydown', function(e){ if (e.key === 'Escape') closeRootMenu(); });
+      onDoc('keydown', function(e){
+        if (e.key !== 'Escape') return;
+        var wasOpen = document.getElementById('rootPickerMenu')?.classList.contains('show');
+        closeRootMenu();
+        // Esc 关闭后焦点回到触发按钮，键盘用户不会丢位置
+        if (wasOpen) document.getElementById('rootPickerBtn')?.focus();
+      });
     } catch (e) {}
   }
   
@@ -642,6 +650,7 @@ export async function mountRegister(_root: HTMLElement | null): Promise<void> {
   
   document.getElementById('label').addEventListener('input', function(e){
     var v = e.target.value.trim();
+    checkSeq++;   // 输入已变：在飞的旧检查响应一律作废，不许绑定旧名称
     clearTimeout(checkTimer);
     if (!v) {
       document.getElementById('checkTip').innerHTML = '输入前缀后自动检查是否可用，仅支持字母、数字与连字符。';
@@ -656,17 +665,23 @@ export async function mountRegister(_root: HTMLElement | null): Promise<void> {
   var dcEl = document.getElementById('discountCode');
   if (dcEl) dcEl.addEventListener('input', function(){
     var v = (document.getElementById('label') as HTMLInputElement).value.trim();
+    checkSeq++;
     clearTimeout(checkTimer);
     if (!v) return;
     checkTimer = setTimeout(function(){ runCheck(v, true); }, 450);
   });
   
   /* 真正的注册提交：弹窗验证通过后由回调调用，票据从持久对象读取 */
+  var submitting = false;
   async function doSubmit(){
+    if (submitting) return;   // 双击 / 连按 Enter 不许并发注册
     /* 弹窗已打开时管理员中途暂停 / 用户切到暂停后缀，这里再拦一次：
        验证通过回调也绝不能把请求发出去。 */
     var lk = applyLockNow();
     if (lk.paused) { toast(lk.message, 'err'); return; }
+    submitting = true;
+    var applyBtn = document.getElementById('btnApply') as HTMLButtonElement | null;
+    if (applyBtn) applyBtn.disabled = true;
     var label = document.getElementById('label').value.trim();
     var note = document.getElementById('note').value.trim();
     var cap = window.__TD_CAPTCHA_TICKET__ || window.__TD_CAPTCHA__;
@@ -712,6 +727,8 @@ export async function mountRegister(_root: HTMLElement | null): Promise<void> {
         document.getElementById('checkTip').innerHTML = '<span style="color:var(--danger)">'
           + esc(r.aiReason || '用途说明未通过自动审核') + '</span>';
         document.getElementById('costBox').style.display = 'none';
+        submitting = false;
+        if (applyBtn && !applyLockNow().paused) applyBtn.disabled = false;
         return;
       }
       document.getElementById('label').value = '';
@@ -729,6 +746,7 @@ export async function mountRegister(_root: HTMLElement | null): Promise<void> {
             + '</span>'
           : '';
       document.getElementById('costBox').style.display = 'none';
+      submitting = false;   // 按钮解锁交给 loadPending（待审核时保持锁定）
       loadPending();
       // 新版四步向导存在时停在第四步展示结果；没有时才沿用旧的自动跳转
       if (typeof (window as any).__TD_WIZARD_DONE === 'function') {
@@ -739,6 +757,8 @@ export async function mountRegister(_root: HTMLElement | null): Promise<void> {
     } catch (e: any) {
       var cap = window.__TD_CAPTCHA_TICKET__ || window.__TD_CAPTCHA__;
       if (e && e.data && e.data.captchaRequired && cap && typeof cap.reset === 'function') cap.reset();
+      submitting = false;
+      if (applyBtn && !applyLockNow().paused) applyBtn.disabled = false;
       toast(e.message, 'err');
     }
   };
@@ -764,6 +784,7 @@ export async function mountRegister(_root: HTMLElement | null): Promise<void> {
     if (lk.paused) { toast(lk.message, 'err'); setApplyPaused(lk.message); return; }
     var label = document.getElementById('label').value.trim();
     if (!label) return toast('请输入子域名', 'err');
+    if (!document.getElementById('note').value.trim()) return toast('请填写用途说明', 'err');
     var agree = document.getElementById('agreeUse');
     if (agree && !agree.checked) return toast('请先勾选免责与使用承诺', 'err');
     var cap = window.__TD_CAPTCHA_TICKET__ || window.__TD_CAPTCHA__;

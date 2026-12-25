@@ -26,25 +26,18 @@ export default function CheckoutPage() {
   const label = (params.get('label') || '').trim().toLowerCase();
   const root = (params.get('root') || '').trim().toLowerCase();
   const [price, setPrice] = useState<Price | null>(null);
-  const [coupon, setCoupon] = useState('');
-  const [couponNote, setCouponNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [paying, setPaying] = useState(false);
   const [error, setError] = useState('');
 
-  const quote = async (code = '') => {
+  const quote = async () => {
     if (!label) { setError(T('缺少域名信息，请返回搜索', 'Missing domain info')); return; }
     setBusy(true); setError('');
     try {
-      const body: any = { label, root };
-      if (code) body.discountCode = code;
-      const r: any = await api.post('/api/check', body);
+      /* DC 优惠码抵的是已取消的积分，NL 下单接口不应用它；
+         旧版把积分折扣当 NL 减掉展示、实际按原价下单，是假折扣。 */
+      const r: any = await api.post('/api/check', { label, root });
       setPrice(r);
-      if (code) {
-        setCouponNote(r?.discountValid
-          ? T('优惠码已生效，合计已更新', 'Coupon applied')
-          : String(r?.discountReason || T('该优惠码本次未生效', 'Coupon not applicable')));
-      }
     } catch (e: any) {
       setError(String(e?.message || T('价格查询失败', 'Price lookup failed')));
     } finally { setBusy(false); }
@@ -58,8 +51,7 @@ export default function CheckoutPage() {
 
   const amount = Number(price?.nlReserve?.price ?? price?.price ?? 0);
   const fqdn = price?.fqdn || (label && root ? label + '.' + root : label || '—');
-  const discount = Number(price?.discount || 0);
-  const total = Math.max(0, amount - discount);
+  const total = amount;
 
   const pay = async () => {
     setPaying(true); setError('');
@@ -90,13 +82,13 @@ export default function CheckoutPage() {
         .checkout-body{padding:20px}
         .checkout-domain{display:flex;align-items:center;gap:14px}
         .checkout-globe{width:46px;height:46px;flex:0 0 46px;display:grid;place-items:center;
-          border-radius:14px;background:rgba(var(--y-mint),.12);border:1px solid rgb(var(--y-line));
+          border-radius:10px;background:rgba(var(--y-mint),.12);border:1px solid rgb(var(--y-line));
           color:rgb(var(--y-mint-text));font-size:20px}
         .checkout-domain b{display:block;font-family:"Geist Mono",ui-monospace,monospace;
           font-size:20px;letter-spacing:-.02em;color:rgb(var(--y-text))}
         .checkout-domain small{color:rgb(var(--y-muted));font-size:12.5px}
         .checkout-term{display:flex;align-items:center;justify-content:space-between;gap:12px;
-          padding:14px 16px;border:1px solid rgb(var(--y-line));border-radius:12px;
+          padding:14px 16px;border:1px solid rgb(var(--y-line));border-radius:10px;
           background:rgb(var(--y-bg))}
         .checkout-term b{font-size:15px;color:rgb(var(--y-text))}
         .checkout-term span{font-family:"Geist Mono",ui-monospace,monospace;font-size:13px;color:rgb(var(--y-muted))}
@@ -160,25 +152,6 @@ export default function CheckoutPage() {
             </div>
           </section>
 
-          {/* 卡 3：优惠码 —— 真源 input input-bordered / btn btn-outline / alert */}
-          <section className="y-panel">
-            <div className="y-panel-header">
-              <h2 className="y-h3">{T('优惠码', 'Coupon')}</h2>
-              <span className="text-xs text-y-faint">{T('可选', 'Optional')}</span>
-            </div>
-            <div className="checkout-body">
-              <div className="checkout-coupon">
-                <input className="input input-bordered" aria-label={T('优惠码', 'Coupon')}
-                  placeholder={T('输入优惠码', 'Enter coupon code')} autoComplete="off" spellCheck={false}
-                  value={coupon} onChange={e => { setCoupon(e.target.value); setCouponNote(''); }} />
-                <button type="button" className="btn btn-outline px-6" disabled={busy}
-                  onClick={() => quote(coupon.trim())}>{T('应用', 'Apply')}</button>
-              </div>
-              {couponNote && <div className="alert alert-success text-sm" style={{marginTop: 10}}>{couponNote}</div>}
-              <p className="checkout-note">{T('本站已取消积分制度、统一 NL 价；优惠码仅在站点启用时生效，不可用时原样提示。',
-                'Points are retired and pricing is flat; a coupon only applies when enabled by the site.')}</p>
-            </div>
-          </section>
         </div>
 
         {/* 右侧：订单摘要 —— 真源 y-divider / btn btn-primary w-full / btn btn-ghost w-full */}
@@ -188,7 +161,6 @@ export default function CheckoutPage() {
             <div className="checkout-row"><span>{T('域名', 'Domain')}</span><span>{fqdn}</span></div>
             <div className="checkout-row"><span>{T('期限', 'Term')}</span><span>1 {T('年', 'year')}</span></div>
             <div className="checkout-row"><span>{T('原价', 'Base price')}</span><span>NL {amount.toFixed(2)}</span></div>
-            {discount > 0 && <div className="checkout-row"><span>{T('优惠', 'Discount')}</span><span>−NL {discount.toFixed(2)}</span></div>}
             <div className="checkout-total"><span>{T('合计', 'Total')}</span><b>NL {total.toFixed(2)}</b></div>
             <p className="checkout-per">{T('每年 NL', 'NL')} {total.toFixed(2)} / {T('年', 'year')}</p>
           </div>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { MorphIcon } from 'morphicons/react';
 import {
   api, refreshRuntime, cleanupPage, authProbe, readUserCache, toast,
@@ -112,14 +112,24 @@ export default function ApiConsolePage() {
       setSelId((cur) => cur || (d.items && d.items[0] ? d.items[0].id : 0));
     } catch { setDomains([]); }
   };
+  const opsSeq = useRef(0);
   const loadDomainOps = async (id: number) => {
     if (!id) return;
-    try { const r = await api.get(`/api/subdomains/${id}/records`); setRecs(r.records || []); }
-    catch { setRecs([]); }
-    try { const d = await api.get(`/api/delegation/${id}/delegation`); setDeleg(d); }
-    catch { setDeleg(null); }
+    const seq = ++opsSeq.current;
+    try { const r = await api.get(`/api/subdomains/${id}/records`); if (seq === opsSeq.current) setRecs(r.records || []); }
+    catch { if (seq === opsSeq.current) setRecs([]); }
+    try { const d = await api.get(`/api/delegation/${id}/delegation`); if (seq === opsSeq.current) setDeleg(d); }
+    catch { if (seq === opsSeq.current) setDeleg(null); }
+    if (seq !== opsSeq.current) return;
     const dom = domains.find((x) => x.id === id);
     if (dom) setNoteText(dom.note || '');
+  };
+  /* 切域名必须同步清掉上一域名的编辑态，否则界面是 B、PATCH 的是 A 的记录 */
+  const switchDomain = (id: number) => {
+    opsSeq.current++;
+    setSelId(id); setOpsMsg(null);
+    setEditId(null); setRContent(''); setRHost('@'); setRType('A');
+    setRecs([]); setDeleg(null); setNoteText(''); setReleaseText(''); setNsText('');
   };
   const opsRun = async (fn: () => Promise<any>, okText: string) => {
     setOpsBusy(true); setOpsMsg(null);
@@ -473,7 +483,7 @@ export default function ApiConsolePage() {
                 <>
                   <div className="ak-ops-bar">
                     <select className="ak-input ak-mono ak-ops-sel" value={selId}
-                      onChange={(e) => { setSelId(Number(e.target.value)); setOpsMsg(null); }}>
+                      onChange={(e) => switchDomain(Number(e.target.value))}>
                       {domains.length === 0 && <option value={0}>暂无域名</option>}
                       {domains.map((d) => (
                         <option key={d.id} value={d.id}>{d.fqdn} · {d.status}</option>

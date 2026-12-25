@@ -13,7 +13,7 @@
   --sb-w: 264px;
   --sb-w-mini: 72px;
   --top-h: 64px;
-  --radius: 16px;
+  --radius: 10px;
   --shadow: 0 10px 30px rgba(79, 155, 255, .12), 0 2px 6px rgba(79, 155, 255, .06);
 }
 
@@ -53,7 +53,7 @@
   background: linear-gradient(135deg, #4f9bff, #7cb8ff) !important;
   color: #fff !important;
   border: none !important;
-  border-radius: 999px !important;
+  border-radius: 8px !important;
   box-shadow: 0 6px 16px rgba(79, 155, 255, .28) !important;
   font-weight: 700 !important;
 }
@@ -74,8 +74,8 @@
   border-color: hsl(var(--primary)) !important;
   box-shadow: 0 0 0 3px hsl(var(--primary) / .14) !important;
 }
-.tab { border-radius: 999px !important; border-bottom: 0 !important; }
-.pill, .badge, .tag { border-radius: 999px !important; }
+.tab { border-radius: 8px !important; border-bottom: 0 !important; }
+.pill, .badge, .tag { border-radius: 8px !important; }
 
 /* ── 具体问题修复 ── */
 /* 1. 统计卡白字白底：此前 .stat-card 写死 color:#fff 但背景是白色 */

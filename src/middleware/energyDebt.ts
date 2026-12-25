@@ -7,47 +7,19 @@
  *
  * 必须挂在唯一 bootstrap 之后：那时 c.get('user') 已经就绪，
  * 且静态资源 / 公开接口已被 bootstrap 判定过，这里再跳过一次零成本。
+ *
+ * 判定本体在 middleware/gates.ts（与 Bearer 通道共用同一份口径，
+ * 避免 cookie 拦、API key 放行的绕过面）。
  */
-import { getEnergyDebt, ENERGY_DEBT_CODE } from '../lib/energyDebt.js';
-import { isStaticAsset } from './bootstrap.js';
+import { checkEnergyGate } from './gates.js';
 
-/** 放行：登录/登出/注册、能量兑换整套（含回调、通知、查单、付回）、公开探针。 */
-const ALLOW_EXACT = new Set([
-  '/api/health', '/api/config', '/api/stats',
-  '/api/auth', '/api/energy',
-  /* Z.109：公开 WHOIS 是只读公开接口，登录态欠能量也不该被功能闸门拦住 */
-  '/api/whois', '/api/public/whois',
-]);
-const ALLOW_PREFIX = [
-  /^\/api\/auth\//,
-  /^\/api\/energy\//,
-  /^\/api\/app\/v1\/auth\//,
-  /^\/api\/avatar\//,
-  /^\/oauth\//,
-];
-
-export function isEnergyDebtAllowed(path: string): boolean {
-  return ALLOW_EXACT.has(path) || ALLOW_PREFIX.some((r) => r.test(path));
-}
+export { isEnergyDebtAllowed } from './gates.js';
 
 export async function energyDebtGuard(c: any, next: () => Promise<void>): Promise<any> {
   let path = '/';
   try { path = new URL(c.req.url).pathname; } catch { return next(); }
-
-  // HTML 页面 / 静态资源不拦（前端遮挡层负责），只管 API
-  if (!path.startsWith('/api/') || isStaticAsset(path)) return next();
-  if (isEnergyDebtAllowed(path)) return next();
-
-  const u: any = c.get('user');
-  if (!u || !u.id || String(u.role) === 'admin') return next();
-
-  const debt = await getEnergyDebt(c.env, Number(u.id), String(u.role || ''));
-  if (!debt.blocked) return next();
-
-  return c.json({
-    success: false,
-    code: ENERGY_DEBT_CODE,
-    message: `你还有 ${debt.totalEnergy} 能量尚未付回，付回前暂时无法使用任何功能。`,
-    debt,
-  }, 403);
+  // HTML 页面 / 静态资源不拦（前端遮挡层负责），只管 API —— checkEnergyGate 内判定
+  const blocked = await checkEnergyGate(c, c.get('user'), path);
+  if (blocked) return blocked;
+  return next();
 }

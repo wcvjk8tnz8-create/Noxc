@@ -19,10 +19,11 @@ import { ok, fail, audit } from '../lib/util.js';
 import {
   ensureDefaultApiKey, listApiKeys, createApiKey, revokeApiKey,
   toggleApiKey, verifyApiKey, extractApiKey, apiCorsHeaders,
-  API_KEY_SCOPES,
+  API_KEY_SCOPES, requiredScopeFor, normalizeScopeInput,
 } from '../lib/apiKeys.js';
+import { checkGates } from '../middleware/gates.js';
 import { defaultRoot, listRoots } from '../lib/roots.js';
-import { partnerVisibleRoots } from '../lib/partnerApi.js';
+import { partnerVisibleRoots, loadPartnerConfig } from '../lib/partnerApi.js';
 import {
   createDomainCore, checkLabelFor, renewDomainCore, patchDomainCore,
   deleteDomainCore, loadSubdomain,
@@ -90,15 +91,19 @@ userKeyRoutes.get('/', async (c) => {
   });
 });
 
-userKeyRoutes.post('/', async (c) => {
+userKeyRoutes.post('/', async (c: any) => {
   const u = c.get('user');
   const b: any = await c.req.json().catch(() => ({}));
   const existing = await listApiKeys(c.env, u.id);
   const active = existing.filter((k) => k.enabled && !k.revoked).length;
   if (active >= 10) return fail(c, '每个账号最多同时保留 10 个有效 key，请先撤销不用的', 409);
-  const made = await createApiKey(c.env, u.id, b.name, b.allowedOrigins);
+  /* scopes 可选子集：不传 = 全集（兼容旧客户端）；传了必须是词表子集 */
+  if (normalizeScopeInput(b.scopes) === null) {
+    return fail(c, `scopes 不合法，可选：${API_KEY_SCOPES.join(', ')}`, 400);
+  }
+  const made: any = await createApiKey(c.env, u.id, b.name, b.allowedOrigins, b.scopes);
   await audit(c, u.id, 'api-key.create', String(made.record.id),
-    `站点「${made.record.name}」· ${made.record.prefix} · 来源白名单 ${made.record.allowedOrigins.join(',') || '不限'}`);
+    `站点「${made.record.name}」· ${made.record.prefix} · scopes ${made.record.scopes} · 来源白名单 ${made.record.allowedOrigins.join(',') || '不限'}`);
   return ok(c, {
     /* 明文已持久化：创建后回到列表仍能复制，不再「只此一次」。 */
     key: made.key,
@@ -142,8 +147,59 @@ openApiRoutes.use('*', async (c, next) => {
       needApiKey: true,
     }), { status: 401, headers });
   }
+  /* partner 服务账号的 key 不许走 open 通道（方向不串，与 partner 侧
+     拒绝普通 key 对称）：服务账号有跨用户代注册能力，open 面含删域名/
+     转移/工单等个人操作，混用会放大泄露面。 */
+  try {
+    const cfg = await loadPartnerConfig(c.env);
+    const serviceIds = new Set<number>([
+      Number(cfg.serviceUserId) || 0,
+      ...(cfg.accounts || []).map((a: any) => Number(a.serviceUserId) || 0),
+    ]);
+    if (serviceIds.has(Number(auth.user.id))) {
+      const headers = { ...apiCorsHeaders(c, []), 'Content-Type': 'application/json' };
+      return new Response(JSON.stringify({
+        success: false,
+        message: '合作方专用服务账号的 key 不能调用开放 API，请使用 /api/partner/v1',
+        partnerKeyMismatch: true,
+      }), { status: 403, headers });
+    }
+  } catch { /* 配置读取失败不阻断普通 key（partner 通道自身会再校验） */ }
+
+  /* 管理员 key 在 open 上下文降为普通 user：key 泄露不应等于管理员
+     跨用户面（删任意域名、绕配额/审核）。配额按账号真实 quota，
+     不再因 admin 身份恒无限。网页登录态不受影响。 */
+  const user = { ...auth.user };
+  if (String(user.role) === 'admin') {
+    user.role = 'user';
+    user.quota = Number(auth.user.raw?.quota ?? user.quota);
+    user.quotaUnlimited = user.quota < 0;
+  }
   c.set('apiAuth', auth);
-  c.set('user', auth.user);
+  c.set('user', user);
+
+  /* scope 校验：按路由映射，未映射默认拒绝 */
+  let pathname = '/';
+  try { pathname = new URL(c.req.url).pathname; } catch { /* 保持默认 */ }
+  const rel = pathname.replace(/^\/api\/open\/v1/, '') || '/';
+  const need = requiredScopeFor(c.req.method, rel);
+  if (!need || !auth.scopes.includes(need)) {
+    const headers = { ...apiCorsHeaders(c, auth.allowedOrigins), 'Content-Type': 'application/json' };
+    return new Response(JSON.stringify({
+      success: false,
+      message: need
+        ? `该 API key 没有 ${need} 权限`
+        : '该接口未开放给 API key 调用',
+      code: 'INSUFFICIENT_SCOPE',
+      requiredScope: need,
+      scopes: auth.scopes,
+    }), { status: 403, headers });
+  }
+
+  /* 闸门复检：欠能量 / 广告到期与网页同口径，Bearer 不能绕过 */
+  const gateBlocked = await checkGates(c, user, pathname);
+  if (gateBlocked) return gateBlocked;
+
   await next();
   /* 成功响应也带 CORS：按该 key 配置的来源白名单回显，不会给 * 通配
      配合 Bearer 造成误用。 */
@@ -164,7 +220,7 @@ openApiRoutes.get('/me', async (c) => {
     quota: u.quotaUnlimited ? -1 : u.quota,
     used: Number(used?.n || 0),
     keyPrefix: a.prefix,
-    scopes: API_KEY_SCOPES,
+    scopes: a.scopes,
     allowedOrigins: a.allowedOrigins,
   });
 });

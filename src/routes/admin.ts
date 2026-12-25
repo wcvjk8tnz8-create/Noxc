@@ -9,7 +9,7 @@ import { ok, fail, now, audit, defaultQuotaOf, parseDefaultQuota } from '../lib/
 import { notify } from '../lib/notify.js';
 import { cfDelete, cfErrorMessage } from '../lib/cf.js';
 import { UNLIMITED } from '../middleware/auth.js';
-import { ensurePoints, addPoints } from '../lib/points.js';
+import { ensurePoints, addPoints, isPointsInsufficient } from '../lib/points.js';
 import { pointRules } from './points.js';
 import { COMBO_REWARD_CAP } from '../lib/pointDefaults.js';
 import { expiryRules, computeExpiry, expiryState, renewExpiry, ensureExpiryColumns, migrateLegacyPerpetual } from '../lib/expiry.js';
@@ -243,7 +243,7 @@ app.get('/users', async (c) => {
 });
 
 // 调整用户积分（delta 为增减，或设置 setPoints；-1 表示无限）
-app.post('/users/:id/points', async (c) => {
+app.post('/users/:id/points', async (c: any) => {
   const me = c.get('user');
   const id = Number(c.req.param('id'));
   const { delta, set: setValue, reason, pool: rawPool } = await c.req.json().catch(() => ({}));
@@ -261,16 +261,22 @@ app.post('/users/:id/points', async (c) => {
     ? await getShortPoints(c.env.DB, id, rules.shortInitial)
     : await ensurePoints(c.env.DB, id, rules);
   let after;
-  if (setValue !== undefined && setValue !== null && setValue !== '') {
-    const n = Number(setValue);
-    if (!Number.isFinite(n) || n < 0) return fail(c, '积分数值不合法（需为 0 或正整数）');
-    after = await addPoolPoints(c.env.DB, id, pool, Math.trunc(n) - cur, 'admin_set',
-      String(reason || `管理员设置${POOL_LABEL[pool]}`));
-  } else {
-    const d = Number(delta);
-    if (!Number.isFinite(d)) return fail(c, '请提供 delta 或 set');
-    after = await addPoolPoints(c.env.DB, id, pool, Math.trunc(d), 'admin_adjust',
-      String(reason || `管理员调整${POOL_LABEL[pool]}`));
+  try {
+    if (setValue !== undefined && setValue !== null && setValue !== '') {
+      const n = Number(setValue);
+      if (!Number.isFinite(n) || n < 0) return fail(c, '积分数值不合法（需为 0 或正整数）');
+      after = await addPoolPoints(c.env.DB, id, pool, Math.trunc(n) - cur, 'admin_set',
+        String(reason || `管理员设置${POOL_LABEL[pool]}`));
+    } else {
+      const d = Number(delta);
+      if (!Number.isFinite(d)) return fail(c, '请提供 delta 或 set');
+      after = await addPoolPoints(c.env.DB, id, pool, Math.trunc(d), 'admin_adjust',
+        String(reason || `管理员调整${POOL_LABEL[pool]}`));
+    }
+  } catch (e: any) {
+    /* 负向调整超过余额：显式失败，不再 clamp 到 0 静默少扣 */
+    if (isPointsInsufficient(e)) return fail(c, `${POOL_LABEL[pool]}不足，无法扣减到负数（当前 ${cur}）`, 409);
+    throw e;
   }
   await audit(c, me.id, 'admin.points', target.email,
     `调整${POOL_LABEL[pool]}为 ${after}（pool=${pool}）`);
@@ -292,7 +298,7 @@ app.post('/users/:id/ban', async (c) => {
   // 踢下线
   await c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(id).run();
   // 停用其全部子域名
-  await c.env.DB.prepare("UPDATE subdomains SET status = 'suspended', reason = ?, updated_at = ? WHERE user_id = ?")
+  await c.env.DB.prepare("UPDATE subdomains SET status = 'suspended', reason = ?, updated_at = ? WHERE user_id = ? AND status = 'approved'")
     .bind(String(reason || '账号已封禁').slice(0, 200), now(), id)
     .run();
 
@@ -468,7 +474,7 @@ app.post('/ips/ban', async (c) => {
     // 踢下线
     await c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(row.id).run();
     // 停用其全部子域名
-    await c.env.DB.prepare("UPDATE subdomains SET status = 'suspended', reason = ? WHERE user_id = ?")
+    await c.env.DB.prepare("UPDATE subdomains SET status = 'suspended', reason = ? WHERE user_id = ? AND status = 'approved'")
       .bind(why, row.id)
       .run();
 

@@ -401,6 +401,9 @@ partnerServiceRoutes.use('*', async (c, next) => {
     return fail(c, '该 key 不是合作方专用服务账号的密钥（普通 open key 不能调合作接口）',
       403, { partnerKeyMismatch: true });
   }
+  /* 闸门豁免（显式）：partner 服务账号是 B2B 代注册通道，不套个人
+     欠能量 / 广告续期闸门（middleware/gates.ts checkGates exempt 口径）；
+     普通用户 key 已在上面被 partnerKeyMismatch 挡住，进不到这里。 */
   c.set('user', a.user);
   c.set('partnerAuth', a);
   c.set('partnerAccount', acc);

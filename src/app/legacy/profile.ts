@@ -2,7 +2,7 @@
  * Profile 页面控制器（由 profile.html 内联脚本平移）
  * 外部符号由 runtime 提供；DOM 查询作用于当前挂载的页面。
  */
-import { api, esc, fmtTime, toast, openModal, closeModal, loadBranding, applyBranding, mountShell, MeoyRenderAvatars, refreshRuntime } from '../lib/runtime';
+import { api, esc, fmtTime, toast, openModal, closeModal, loadBranding, applyBranding, mountShell, MeoyRenderAvatars, refreshRuntime, onDoc } from '../lib/runtime';
 import { nodelocStartUrl, githubStartUrl } from '../lib/oauthUrl';
 import { openPasswordChangeModal } from '../lib/passwordChange';
 
@@ -436,7 +436,7 @@ export async function mountProfile(_root: HTMLElement | null): Promise<void> {
       if (el && m) el.src = m[1];
     };
     setTimeout(apply, 600);
-    document.addEventListener('click', (e) => {
+    onDoc('click', (e) => {
       if (e.target.closest?.('.bgswitch button')) setTimeout(apply, 100);
     });
   })();

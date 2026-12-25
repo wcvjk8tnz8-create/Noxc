@@ -11,7 +11,8 @@
  * 这里 toast 明确提示，纯文字工单照常可提交。
  */
 import {
-  api, esc, fmtTime, toast, loadBranding, applyBranding, mountShell,
+  api, esc, fmtTime, toast, loadBranding, applyBranding, mountShell, onCleanup, pageInterval,
+  trapModal,
 } from '../lib/runtime';
 import { currentLang } from '../lib/i18n';
 
@@ -273,34 +274,57 @@ export async function mountTickets(_root: HTMLElement | null): Promise<void> {
     }
   };
 
+  let lightboxRelease: ((opts?: { restoreFocus?: boolean }) => void) | null = null;
   function openLightbox(url: string) {
     $('tkLightboxImg').src = url;
     $('tkLightbox').classList.add('show');
+    if (lightboxRelease) lightboxRelease({ restoreFocus: false });
+    lightboxRelease = trapModal($('tkLightbox'), {
+      onEscape: () => closeLightbox(),
+      initialFocus: '#tkLightboxClose',
+    });
   }
   function closeLightbox() {
+    if (!$('tkLightbox')?.classList.contains('show')) return;
     $('tkLightbox').classList.remove('show');
     $('tkLightboxImg').removeAttribute('src');
+    if (lightboxRelease) lightboxRelease();
+    lightboxRelease = null;
   }
   $('tkLightbox').onclick = (ev: any) => { if (ev.target !== $('tkLightboxImg')) closeLightbox(); };
   $('tkLightboxClose').onclick = closeLightbox;
 
-  /* ── 新建工单覆盖层 ───────────────────────────────────────────────── */
+  /* ── 新建工单覆盖层 ─────────────────────────────────────────────────
+     Esc 只在弹窗打开时由焦点陷阱处理：弹窗未开时按 Esc 绝不清草稿；
+     Esc / 点遮罩关闭保留草稿（重开继续写），取消 / 提交成功才清空。 */
+  let newRelease: ((opts?: { restoreFocus?: boolean }) => void) | null = null;
   function openNew() {
     $('tkNew').classList.add('show');
-    $('tkNewSubject').focus();
+    if (newRelease) newRelease({ restoreFocus: false });
+    newRelease = trapModal($('tkNew').querySelector('.tk-new') || $('tkNew'), {
+      onEscape: () => closeNew(false),
+      initialFocus: '#tkNewSubject',
+    });
   }
-  function closeNew() {
+  function closeNew(clear = true) {
+    if (!$('tkNew')?.classList.contains('show')) return;
     $('tkNew').classList.remove('show');
-    $('tkNewSubject').value = '';
-    $('tkNewBody').value = '';
-    clearPending('new');
+    if (newRelease) newRelease();
+    newRelease = null;
+    if (clear) {
+      $('tkNewSubject').value = '';
+      $('tkNewBody').value = '';
+      clearPending('new');
+    }
   }
   $('btnNew').onclick = openNew;
-  $('tkNewCancel').onclick = closeNew;
-  $('tkNew').onclick = (ev: any) => { if (ev.target === $('tkNew')) closeNew(); };
-  if (w.__tkEsc) document.removeEventListener('keydown', w.__tkEsc);
-  w.__tkEsc = (ev: KeyboardEvent) => { if (ev.key === 'Escape') { closeNew(); closeLightbox(); } };
-  document.addEventListener('keydown', w.__tkEsc);
+  $('tkNewCancel').onclick = () => closeNew(true);
+  $('tkNew').onclick = (ev: any) => { if (ev.target === $('tkNew')) closeNew(false); };
+  onCleanup(() => {
+    if (newRelease) newRelease({ restoreFocus: false });
+    if (lightboxRelease) lightboxRelease({ restoreFocus: false });
+    newRelease = null; lightboxRelease = null;
+  });
   $('tkNewSubmit').onclick = async () => {
     if (sending || uploading) return;
     const subject = String($('tkNewSubject').value || '').trim();
@@ -337,7 +361,7 @@ export async function mountTickets(_root: HTMLElement | null): Promise<void> {
 
   /* 轻量轮询：只在「没在打字 / 没传图 / 页面可见」时刷新，绝不打断输入。
      用户没在输入框里写字才拉，对方回复 20 秒内会出现。 */
-  w.__tkPoll = setInterval(() => {
+  pageInterval(() => {
     if (!activeId || document.hidden || sending || uploading) return;
     const input = $('tkInput') as HTMLTextAreaElement | null;
     if (input && (String(input.value || '').trim() || composerImgs.length)) return;

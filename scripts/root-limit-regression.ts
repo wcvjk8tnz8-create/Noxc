@@ -175,6 +175,13 @@ function exec(sql: string, args: any[]): { rows: Row[]; lastRowId: number; chang
     if (r) rows.push({ points: r.points });
   } else if (/^INSERT INTO user_points /.test(s)) {
     S.user_points.push({ user_id: Number(args[0]), points: args[1], updated_at: args[2] }); changes = 1;
+  } else if (/^UPDATE user_points SET points = CASE/.test(s)) {
+    /* addPoints 条件原子更新：args=[allowOverdraft,delta,delta,ts,userId,allowOverdraft,delta] */
+    const r = S.user_points.find((x) => x.user_id === Number(args[4]));
+    if (r && (r.points === -1 || args[0] === 1 || r.points + Number(args[1]) >= 0)) {
+      r.points = r.points === -1 ? -1 : args[0] === 1 ? Math.max(0, r.points + Number(args[1])) : r.points + Number(args[1]);
+      rows.push({ points: r.points }); changes = 1;
+    }
   } else if (/^UPDATE user_points SET points = points \+ \? WHERE user_id = \?$/.test(s)) {
     const r = S.user_points.find((x) => x.user_id === Number(args[1]));
     if (r) { r.points += Number(args[0]); changes = 1; }

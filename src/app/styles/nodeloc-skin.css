@@ -1238,7 +1238,7 @@ html body.page-store .yn-motion-float {
   right: auto !important;
   top: auto !important;
   border: 1px solid var(--zx-hair) !important;
-  border-radius: 999px !important;
+  border-radius: 8px !important;
   background: transparent !important;
   color: var(--zx-body) !important;
   font-size: .8rem !important;
@@ -1267,7 +1267,7 @@ html body.page-store .st-badge {
   color: var(--zx-blue) !important;
   background: var(--zx-blue-soft) !important;
   border: 1px solid var(--zx-hair) !important;
-  border-radius: 999px !important;
+  border-radius: 8px !important;
   padding: .4rem .85rem !important;
   margin-bottom: 20px !important;
 }
@@ -1292,7 +1292,7 @@ html body.page-store .rv-stat { display: flex !important; flex-direction: column
 html body.page-store .rv-stat b { font-size: 1.55rem !important; font-weight: 800 !important; letter-spacing: -.03em !important; }
 html body.page-store .rv-stat span { font-size: .82rem !important; color: var(--zx-muted) !important; }
 html body.page-store .rv-stat-rule { width: 1px !important; height: 34px !important; background: var(--zx-hair) !important; }
-html body.page-store .rv-breakdown { border: 1px solid var(--zx-hair) !important; border-radius: 12px !important; padding: 14px 16px !important; margin-top: 14px !important; background: var(--zx-paper-2) !important; }
+html body.page-store .rv-breakdown { border: 1px solid var(--zx-hair) !important; border-radius: 10px !important; padding: 14px 16px !important; margin-top: 14px !important; background: var(--zx-paper-2) !important; }
 html body.page-store .rv-hottest { margin-top: 10px !important; font-size: .85rem !important; }
 
 /* ── Find your domain 卡 ── */
@@ -1301,7 +1301,7 @@ html body.page-store .yn-panel {
   display: block !important;
   background: var(--zx-paper) !important;
   border: 1px solid var(--zx-hair) !important;
-  border-radius: 16px !important;
+  border-radius: 10px !important;
   box-shadow: 0 1px 2px var(--zx-hair-2), 0 14px 40px var(--zx-hair-2) !important;
   padding: clamp(20px, 3vw, 28px) !important;
 }
@@ -1360,7 +1360,7 @@ html body.page-store .yn-try { display: flex !important; flex-wrap: wrap !import
 html body.page-store .yn-try button {
   font: inherit !important; font-weight: 600 !important; font-size: .8rem !important;
   background: var(--zx-paper-2) !important; color: var(--zx-body) !important;
-  border: 1px solid var(--zx-hair) !important; border-radius: 999px !important;
+  border: 1px solid var(--zx-hair) !important; border-radius: 8px !important;
   padding: .3rem .7rem !important; cursor: pointer !important; box-shadow: none !important;
 }
 html body.page-store .yn-panel-foot { margin: 12px 0 0 !important; font-size: .8rem !important; color: var(--zx-muted) !important; text-align: center !important; }
@@ -1371,7 +1371,7 @@ html body.page-store .zx-facts {
   grid-template-columns: repeat(4, 1fr) !important;
   gap: 0 !important;
   border: 1px solid var(--zx-hair) !important;
-  border-radius: 14px !important;
+  border-radius: 10px !important;
   overflow: hidden !important;
   background: var(--zx-paper-2) !important;
   margin: 0 0 clamp(48px, 7vw, 76px) !important;
@@ -1405,14 +1405,14 @@ html body.page-store .st-card {
   padding: clamp(20px, 2.6vw, 28px) !important;
   background: var(--zx-paper) !important;
   border: 1px solid var(--zx-hair) !important;
-  border-radius: 16px !important;
+  border-radius: 10px !important;
   box-shadow: 0 1px 2px var(--zx-hair-2), 0 8px 24px var(--zx-hair-2) !important;
   transition: transform .15s ease, box-shadow .15s ease !important;
 }
 html body.page-store .st-card:hover { transform: translateY(-3px) !important; box-shadow: 0 2px 4px var(--zx-hair-2), 0 18px 44px var(--zx-hair-2) !important; }
 html body.page-store .st-ico {
   width: 40px !important; height: 40px !important; flex: 0 0 40px !important;
-  border-radius: 11px !important;
+  border-radius: 10px !important;
   background: var(--zx-blue-soft) !important;
   color: var(--zx-blue) !important;
   display: flex !important; align-items: center !important; justify-content: center !important;
@@ -1432,15 +1432,15 @@ html body.page-store .nk-suf-name { font-size: .86rem !important; }
 html body.page-store .st-sub { margin-top: clamp(44px, 6vw, 72px) !important; padding-top: clamp(32px, 5vw, 52px) !important; border-top: 1px solid var(--zx-hair) !important; }
 html body.page-store .st-sub-h2 { font-size: clamp(1.6rem, 3.4vw, 2.3rem) !important; }
 html body.page-store .st-steps { display: grid !important; grid-template-columns: repeat(3, 1fr) !important; gap: 20px !important; margin-top: 26px !important; }
-html body.page-store .yn-step { border: 1px solid var(--zx-hair) !important; border-radius: 14px !important; padding: 20px !important; background: var(--zx-paper) !important; box-shadow: none !important; }
+html body.page-store .yn-step { border: 1px solid var(--zx-hair) !important; border-radius: 10px !important; padding: 20px !important; background: var(--zx-paper) !important; box-shadow: none !important; }
 html body.page-store .yn-no { font-size: .72rem !important; font-weight: 700 !important; letter-spacing: .12em !important; color: var(--zx-muted) !important; }
 html body.page-store .yn-step h3 { margin: 10px 0 8px !important; font-size: 1.05rem !important; font-weight: 750 !important; }
 html body.page-store .yn-step p { margin: 0 !important; font-size: .9rem !important; color: var(--zx-body) !important; }
 html body.page-store .st-tools { display: grid !important; grid-template-columns: repeat(3, 1fr) !important; gap: 20px !important; margin-top: 26px !important; }
-html body.page-store .st-tool-card { border: 1px solid var(--zx-hair) !important; border-radius: 14px !important; padding: 20px !important; box-shadow: none !important; background: var(--zx-paper) !important; }
+html body.page-store .st-tool-card { border: 1px solid var(--zx-hair) !important; border-radius: 10px !important; padding: 20px !important; box-shadow: none !important; background: var(--zx-paper) !important; }
 html body.page-store .st-tool-card h3 { margin: 0 0 8px !important; font-size: 1.05rem !important; }
 html body.page-store .st-tool-card p { margin: 0 !important; font-size: .9rem !important; color: var(--zx-body) !important; }
-html body.page-store .st-quote { margin: 32px 0 0 !important; padding: 18px 22px !important; border-left: 3px solid var(--zx-blue) !important; background: var(--zx-paper-2) !important; border-radius: 0 12px 12px 0 !important; }
+html body.page-store .st-quote { margin: 32px 0 0 !important; padding: 18px 22px !important; border-left: 3px solid var(--zx-blue) !important; background: var(--zx-paper-2) !important; border-radius: 0 10px 10px 0 !important; }
 html body.page-store .st-quote p { margin: 0 !important; font-size: .98rem !important; color: var(--zx-body) !important; }
 html body.page-store .st-quote cite { font-size: .82rem !important; color: var(--zx-muted) !important; font-style: normal !important; }
 
@@ -1454,7 +1454,7 @@ html body.page-store .rv-cta {
   text-align: left !important;
   padding: clamp(26px, 4vw, 44px) !important;
   border: 1px solid var(--zx-hair) !important;
-  border-radius: 16px !important;
+  border-radius: 10px !important;
   background: var(--zx-paper-2) !important;
   margin-block: clamp(48px, 7vw, 80px) !important;
 }
@@ -1512,7 +1512,7 @@ html body.page-store .st-lang {
   color: var(--zx-body) !important;
   background: transparent !important;
   border: 1px solid var(--zx-hair) !important;
-  border-radius: 999px !important;
+  border-radius: 8px !important;
   padding: .4rem .8rem !important;
   box-shadow: none !important;
   cursor: pointer !important;
@@ -1549,7 +1549,7 @@ html body.page-store .nk-suf .nk-badge {
   font-size: .66rem !important;
   font-weight: 700 !important;
   padding: .08rem .45rem !important;
-  border-radius: 999px !important;
+  border-radius: 8px !important;
   background: var(--zx-blue-soft) !important;
   color: var(--zx-blue) !important;
   border: 0 !important;
@@ -1625,7 +1625,7 @@ html body.page-store .site-announcement {
   width: min(1180px, calc(100% - 2 * clamp(18px, 4vw, 40px))) !important;
   max-width: calc(100% - 36px) !important;
   margin: 10px auto 0 !important;
-  border-radius: 999px !important;
+  border-radius: 8px !important;
   padding: 10px 20px !important;
 }
 

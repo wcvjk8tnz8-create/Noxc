@@ -17,12 +17,13 @@
     "emit:root-pages": "tsx scripts/emit-static-pages.ts",
     "admin": "tsx scripts/admin.ts",
     "typecheck": "tsc --noEmit",
-    "test": "npx tsx scripts/oauth-regression.ts && npx tsx scripts/github-regression.ts && npx tsx scripts/root-limit-regression.ts",
+    "test": "npx tsx scripts/oauth-regression.ts && npx tsx scripts/github-regression.ts && npx tsx scripts/root-limit-regression.ts && npx tsx scripts/review-followup-backend-regression.ts",
     "test:github": "tsx scripts/github-regression.ts",
     "test:oauth": "tsx scripts/oauth-regression.ts",
     "test:root-limit": "npx tsx scripts/root-limit-regression.ts",
     "docs:dev": "python3 scripts/build-docs.py && python3 -m http.server 4173 --directory dist/client/docs",
-    "docs:build": "python3 scripts/gen-feok-skin.py && python3 scripts/build-docs.py"
+    "docs:build": "python3 scripts/gen-feok-skin.py && python3 scripts/build-docs.py",
+    "test:review-followup": "npx tsx scripts/review-followup-backend-regression.ts"
   },
   "dependencies": {
     "hono": "^4.6.14",

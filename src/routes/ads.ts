@@ -197,7 +197,7 @@ adsRoutes.post('/', async (c) => {
 });
 
 /** PATCH /api/ads/:id —— 改 logo / 标题 / 文案 / 链接，不延长有效期。 */
-adsRoutes.patch('/:id', async (c) => {
+adsRoutes.patch('/:id', async (c: any) => {
   const no = needLogin(c); if (no) return no;
   const ad = await ownAd(c, Number(c.req.param('id')));
   if (!ad) return fail(c, '广告不存在或无权修改', 404);
@@ -206,31 +206,51 @@ adsRoutes.patch('/:id', async (c) => {
   const parsed = parseDraft({ ...body, logoUrl: body?.logoUrl ?? ad.logo_url,
     title: body?.title ?? ad.title, copy: body?.copy ?? ad.copy, link: body?.link ?? ad.link });
   if (!parsed.ok) return fail(c, parsed.message);
-  await c.env.DB.prepare(
-    'UPDATE ads SET logo_url = ?, title = ?, copy = ?, link = ?, updated_at = ? WHERE id = ?'
-  ).bind(parsed.draft.logoUrl, parsed.draft.title, parsed.draft.copy, parsed.draft.link, now(), ad.id).run();
+  const upd: any = await c.env.DB.prepare(
+    "UPDATE ads SET logo_url = ?, title = ?, copy = ?, link = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status <> 'off'"
+  ).bind(parsed.draft.logoUrl, parsed.draft.title, parsed.draft.copy, parsed.draft.link, now(), ad.id, uid(c)).run();
+  if (Number(upd?.meta?.changes || 0) !== 1) return fail(c, '广告状态已变化，请刷新后重试', 409);
   await audit(c, uid(c), 'ads.update', String(ad.id), '修改广告素材');
   return ok(c, {});
 });
 
 /** POST /api/ads/:id/renew —— 续期（弹窗的主按钮，也可提前续）。扣 500 NL。 */
-adsRoutes.post('/:id/renew', async (c) => {
+adsRoutes.post('/:id/renew', async (c: any) => {
   const no = needLogin(c); if (no) return no;
   await ensureAdTables(c.env);
   await sweepExpiredAds(c.env);
   const ad = await ownAd(c, Number(c.req.param('id')));
   if (!ad) return fail(c, '广告不存在或无权操作', 404);
   if (ad.status === 'off') return fail(c, '广告已下架，请重新开通');
-  const paid = await charge(c, ad.id, 'renew');
-  if (!paid.ok) return fail(c, paid.message, 400, { balance: paid.bal0, need: paid.price });
   const ts = now();
   /* 提前续期从原到期日顺延，过期续期从当下重新起算 30 天 */
   const base = Number(ad.expires_at) > ts ? Number(ad.expires_at) : ts;
   const expiresAt = base + AD_PERIOD_MS;
-  await c.env.DB.prepare(
+  /* CAS 抢占 expires_at（旧值 + 未下架）：并发双续期只有一个赢家扣款，
+     输家 409 不扣；与 decline/off 并发时也只有一个能改状态。
+     旧版先扣款后无条件 UPDATE，双击会双扣只延一期。 */
+  const prev = {
+    status: ad.status, decision: Number(ad.decision_pending),
+    expires: Number(ad.expires_at), renewed: ad.renewed_at ?? null,
+  };
+  const claim: any = await c.env.DB.prepare(
     `UPDATE ads SET status = 'active', decision_pending = 0, expires_at = ?, renewed_at = ?, updated_at = ?
-     WHERE id = ?`
-  ).bind(expiresAt, ts, ts, ad.id).run();
+     WHERE id = ? AND user_id = ? AND status <> 'off' AND expires_at = ?`
+  ).bind(expiresAt, ts, ts, ad.id, uid(c), Number(ad.expires_at)).run();
+  if (Number(claim?.meta?.changes || 0) !== 1) {
+    return fail(c, '广告状态已变化（可能已续期或下架），请刷新后重试', 409);
+  }
+  const paid = await charge(c, ad.id, 'renew');
+  if (!paid.ok) {
+    /* 扣款失败 CAS 回滚到抢占前状态（仍以新 expires_at 为守卫，
+       期间被别人改过就不覆盖） */
+    await c.env.DB.prepare(
+      `UPDATE ads SET status = ?, decision_pending = ?, expires_at = ?, renewed_at = ?, updated_at = ?
+       WHERE id = ? AND expires_at = ?`
+    ).bind(prev.status, prev.decision, prev.expires,
+      prev.renewed, now(), ad.id, expiresAt).run().catch(() => null);
+    return fail(c, paid.message, 400, { balance: paid.bal0, need: paid.price });
+  }
   await audit(c, uid(c), 'ads.renew', String(ad.id), `续期 ${paid.price} NL，到期 ${expiresAt}`);
   clearAdRenewalCache(uid(c));
   setAdRenewalGate(c.env, uid(c), false);
@@ -238,16 +258,21 @@ adsRoutes.post('/:id/renew', async (c) => {
 });
 
 /** POST /api/ads/:id/decline —— 弹窗「不续期」：立即下架，解除闸门。 */
-adsRoutes.post('/:id/decline', async (c) => {
+adsRoutes.post('/:id/decline', async (c: any) => {
   const no = needLogin(c); if (no) return no;
   const ad = await ownAd(c, Number(c.req.param('id')));
   if (!ad) return fail(c, '广告不存在或无权操作', 404);
   if (ad.status !== 'expired' || Number(ad.decision_pending) !== 1) {
     return fail(c, '这条广告当前不需要续期决策');
   }
-  await c.env.DB.prepare(
-    "UPDATE ads SET status = 'off', decision_pending = 0, updated_at = ? WHERE id = ?"
-  ).bind(now(), ad.id).run();
+  /* 守卫 status/decision/expires：与续期并发时输家不下架已付费广告 */
+  const upd: any = await c.env.DB.prepare(
+    `UPDATE ads SET status = 'off', decision_pending = 0, updated_at = ?
+     WHERE id = ? AND user_id = ? AND status = 'expired' AND decision_pending = 1 AND expires_at = ?`
+  ).bind(now(), ad.id, uid(c), Number(ad.expires_at)).run();
+  if (Number(upd?.meta?.changes || 0) !== 1) {
+    return fail(c, '广告状态已变化（可能已续期），请刷新后重试', 409);
+  }
   await logRenewal(c.env, ad.id, uid(c), 'decline', 0);
   await audit(c, uid(c), 'ads.decline', String(ad.id), '到期选择不续期，广告已下架');
   /* 还有其他到期广告时闸门仍会挡，重新算一次真实状态 */
@@ -258,7 +283,7 @@ adsRoutes.post('/:id/decline', async (c) => {
 });
 
 /** POST /api/ads/:id/off —— 主动下架（非到期决策）。 */
-adsRoutes.post('/:id/off', async (c) => {
+adsRoutes.post('/:id/off', async (c: any) => {
   const no = needLogin(c); if (no) return no;
   const ad = await ownAd(c, Number(c.req.param('id')));
   if (!ad) return fail(c, '广告不存在或无权操作', 404);
@@ -267,9 +292,16 @@ adsRoutes.post('/:id/off', async (c) => {
   if (ad.status === 'expired' && Number(ad.decision_pending) === 1) {
     return fail(c, '请先完成到期续期决策', 403, { code: 'ADS_RENEWAL_REQUIRED' });
   }
-  await c.env.DB.prepare(
-    "UPDATE ads SET status = 'off', decision_pending = 0, updated_at = ? WHERE id = ?"
-  ).bind(now(), ad.id).run();
+  /* 守卫读到的 status/expires：续期刚抢占成功（expires 已变）时不下架已付费广告 */
+  const upd: any = await c.env.DB.prepare(
+    `UPDATE ads SET status = 'off', decision_pending = 0, updated_at = ?
+     WHERE id = ? AND user_id = ? AND status = ? AND expires_at = ?`
+  ).bind(now(), ad.id, uid(c), ad.status, Number(ad.expires_at)).run();
+  if (Number(upd?.meta?.changes || 0) !== 1) {
+    const fresh = await ownAd(c, ad.id);
+    if (fresh?.status === 'off') return ok(c, {});
+    return fail(c, '广告状态已变化（可能已续期），请刷新后重试', 409);
+  }
   await audit(c, uid(c), 'ads.off', String(ad.id), '主动下架广告');
   return ok(c, {});
 });

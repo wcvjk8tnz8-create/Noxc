@@ -16,7 +16,7 @@ export const reverieRootCss = String.raw`
   --ink:#0a1b33;--body:#3c4a63;--muted:#6d7d99;
   --line:rgba(10,27,51,.13);--line2:rgba(10,27,51,.07);
   --acc:#0b57d0;--accSoft:#d7e3ff;--red:#ba1a1a;
-  --radius:18px;
+  --radius:10px;
   --serif:"Redaction 35","Noto Serif CJK SC","Songti SC","STSong",Georgia,"Times New Roman",serif;
   --sans:"Redaction 35",-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
   --mono:"Redaction 35",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
@@ -75,7 +75,7 @@ h1 em::after{content:'';position:absolute;left:0;right:0;bottom:.02em;height:1px
 .field input:focus,.suffix select:focus{outline:none}
 /* 墨黑圆头胶囊 + 一颗蓝点（Uiverse ink pill 范式） */
 .check,.lang button,.nav a,.pill,button{
-  border-radius:999px!important;
+  border-radius:8px!important;
   transition:transform var(--dur2) var(--ease),background var(--dur2) var(--ease),
              border-color var(--dur2) var(--ease),color var(--dur2) var(--ease);
 }
@@ -116,7 +116,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{
   .nav a:nth-child(n+3){display:none}
   h1{font-size:clamp(32px,8.8vw,46px);line-height:1.16}
   .sub{font-size:14px}
-  .checker{flex-direction:column;align-items:stretch;border-radius:20px}
+  .checker{flex-direction:column;align-items:stretch;border-radius:10px}
   .field,.suffix{width:100%;border-right:0!important;border-bottom:1px solid var(--line2)}
   .field input,.suffix select{min-height:46px;width:100%}
   .check{width:100%;min-height:48px;margin:0}

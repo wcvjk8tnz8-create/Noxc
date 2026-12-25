@@ -315,6 +315,27 @@ CREATE TABLE IF NOT EXISTS redeem_logs (
 );
 CREATE INDEX IF NOT EXISTS idx_redeem_logs_user ON redeem_logs(user_id);
 
+-- 本人 claim：每人每券只能用一次的并发凭据（主键即唯一约束）。
+-- redeem_logs 对 V 码是一券多行（每个域名一行），无法对整表加唯一约束，
+-- 故单独建表；兑换 / DC 抵扣都先 INSERT claim 抢占，失败即已用过。
+-- 存量回填幂等：从 redeem_logs 汇总每人每券最早一条。
+CREATE TABLE IF NOT EXISTS redeem_claims (
+  code       TEXT    NOT NULL,
+  user_id    INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (code, user_id)
+);
+INSERT OR IGNORE INTO redeem_claims (code, user_id, created_at)
+  SELECT code, user_id, MIN(created_at) FROM redeem_logs GROUP BY code, user_id;
+
+-- DC（points）日志同人同券只许一行：先清存量重复行（保留最早一条，
+-- 重复行是旧版并发双用留下的，不影响 used_count 与已发权益），再建部分唯一索引。
+DELETE FROM redeem_logs
+ WHERE type = 'points'
+   AND id NOT IN (SELECT MIN(id) FROM redeem_logs WHERE type = 'points' GROUP BY code, user_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_redeem_logs_points_once
+  ON redeem_logs(code, user_id) WHERE type = 'points';
+
 -- ══════════════════════════════════════════════════════════
 --  聊天地（讨论区 / 博客）
 -- ══════════════════════════════════════════════════════════

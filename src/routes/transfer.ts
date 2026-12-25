@@ -110,9 +110,10 @@ app.post('/commit', async (c) => {
 
   const ts = now();
   // 转移：改归属
-  await c.env.DB.prepare('UPDATE subdomains SET user_id = ? WHERE id = ?')
-    .bind(target.id, sid)
+  const moved = await c.env.DB.prepare('UPDATE subdomains SET user_id = ? WHERE id = ? AND user_id = ?')
+    .bind(target.id, sid, u.id)
     .run();
+  if (Number(moved.meta?.changes ?? 0) === 0) return fail(c, '域名归属刚变化，请刷新后再试', 409);
 
   // 留痕
   await c.env.DB.prepare(

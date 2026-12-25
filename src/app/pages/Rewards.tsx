@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   api, fmtTime, toast, copyText, mountShell, refreshRuntime, cleanupPage,
 } from '../lib/runtime';
@@ -105,14 +105,17 @@ export default function RewardsPage() {
   useEffect(() => { if (isAdmin) loadList(); }, [isAdmin, loadList]);
 
   /* ── 用户区：识别 → 按券数量选 N 个域名 → 兑换 ───────────────── */
+  const previewSeq = useRef(0);
   const doPreview = async () => {
     const c = code.trim();
+    const seq = ++previewSeq.current;
     setPreview(null);
     setErr('');
     if (!c) { setErr('请输入兑换码'); return; }
     try {
       const r = await api.get('/api/redeem/preview?code=' + encodeURIComponent(c));
-      setPreview(r);
+      if (seq !== previewSeq.current) return;   // 旧码的预览不许覆盖新码
+      setPreview({ ...r, __code: c });
       if (r.usable && r.type === 'permanent') {
         const n = clamp(Number(r.value) || 1, 50);
         /* 默认依次选不同域名，避免 N 个下拉停在同一条造成重复 */
@@ -128,9 +131,11 @@ export default function RewardsPage() {
     setBusy(true);
     try {
       const body: Row = { code: c };
+      if (preview && preview.__code !== c) { setBusy(false); return toast('兑换码已修改，请重新识别', 'err'); }
       if (preview?.type === 'permanent') {
-        const ids = permIds.map(Number).filter((n: number) => Number.isInteger(n) && n > 0);
-        if (!ids.length) { setBusy(false); return toast('请选择要永久化的域名', 'err'); }
+        const ids = [...new Set(permIds.map(Number).filter((n: number) => Number.isInteger(n) && n > 0))];
+        const need = Math.min(Number(preview.value) || 1, 50);
+        if (ids.length < need) { setBusy(false); return toast(`请选择 ${need} 个不同的域名`, 'err'); }
         body.subdomainIds = ids;
         body.subdomainId = ids[0];   // 兼容旧版单值字段
       }
@@ -244,7 +249,7 @@ export default function RewardsPage() {
             输入兑换码后点「识别」，可先确认它是什么类型。
           </div>
           <div className="row" style={{gap: "8px", flexWrap: "wrap", marginTop: "10px"}}>
-            <input id="code" value={code} onChange={(e) => setCode(e.target.value)}
+            <input id="code" value={code} onChange={(e) => { setCode(e.target.value); setPreview(null); }}
                    placeholder="例如：V-XXXXXX / PE-XXXXXX" autoComplete="off" />
             <button className="btn sm" id="btnPreview" onClick={doPreview} data-en="Identify">识别</button>
             <button className="btn primary" id="btnRedeem" onClick={doRedeem} disabled={busy} data-en="Redeem">兑换</button>

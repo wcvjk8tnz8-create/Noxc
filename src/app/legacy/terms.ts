@@ -5,7 +5,7 @@
  * 语言：后端 /api/terms 会按 X-Lang 返回完整中文 / 英文条款。
  * 切换语言时重新拉取一次，避免「切到 EN 但正文还是上一份中文」。
  */
-import { api, esc, loadBranding, applyBranding, mountShell } from '../lib/runtime';
+import { api, esc, loadBranding, applyBranding, mountShell, onWin } from '../lib/runtime';
 import { currentLang } from '../lib/i18n';
 
 import type { LegacyCtx } from '../lib/types';
@@ -46,7 +46,7 @@ export async function mountTerms(_root: HTMLElement | null): Promise<void> {
     if (!document.getElementById('body')) { disposed = true; return; }
     void load();
   };
-  window.addEventListener('terradata:lang', onLang);
+  onWin('terradata:lang', onLang);
 
   (async () => {
     try {

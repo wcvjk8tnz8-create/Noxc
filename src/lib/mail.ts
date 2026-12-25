@@ -167,12 +167,17 @@ export async function checkCode(env, email, scene, code) {
     return { ok: false, reason: '验证码已过期，请重新获取' };
   }
   if (Number(row.tries || 0) >= MAX_TRIES) return { ok: false, reason: '错误次数过多，请重新获取验证码' };
+  /* 先原子占一次尝试再做慢校验：并行猜测不能都读到旧 tries 绕过上限 */
+  const claim = await env.DB.prepare(
+    'UPDATE email_verifications SET tries = tries + 1 WHERE id = ? AND used = 0 AND tries < ?'
+  ).bind(row.id, MAX_TRIES).run();
+  if (Number(claim.meta?.changes ?? 0) === 0) return { ok: false, reason: '错误次数过多，请重新获取验证码' };
 
   const good = await verifyPassword(input, row.code_hash);
-  if (!good) {
-    await env.DB.prepare('UPDATE email_verifications SET tries = tries + 1 WHERE id = ?').bind(row.id).run();
-    return { ok: false, reason: '验证码不正确' };
-  }
-  await env.DB.prepare('UPDATE email_verifications SET used = 1 WHERE id = ?').bind(row.id).run();
+  if (!good) return { ok: false, reason: '验证码不正确' };
+  const consumed = await env.DB.prepare(
+    'UPDATE email_verifications SET used = 1 WHERE id = ? AND used = 0'
+  ).bind(row.id).run();
+  if (Number(consumed.meta?.changes ?? 0) === 0) return { ok: false, reason: '验证码已使用，请重新获取' };
   return { ok: true };
 }

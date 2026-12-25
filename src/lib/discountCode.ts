@@ -63,8 +63,11 @@ export async function resolveDiscountCode(
   if (String(row.status) !== 'active') return { ...base, reason: '该优惠码已被停用' };
   if (row.expires_at && Number(row.expires_at) < nowMs) return { ...base, reason: '该优惠码已过期' };
 
-  const dup: any = await db.prepare('SELECT id FROM redeem_logs WHERE code = ? AND user_id = ?')
-    .bind(code, userId).first().catch(() => null);
+  await ensureRedeemClaimSchema(db).catch(() => null);
+  const dup: any = await db.prepare(
+    `SELECT 1 AS id FROM redeem_claims WHERE code = ? AND user_id = ?
+     UNION ALL SELECT id FROM redeem_logs WHERE code = ? AND user_id = ? LIMIT 1`
+  ).bind(code, userId, code, userId).first().catch(() => null);
   if (dup) return { ...base, reason: '你已经使用过这个优惠码了' };
   if (Number(row.used_count) >= Number(row.max_uses)) return { ...base, reason: '该优惠码已被用完' };
 
@@ -77,10 +80,63 @@ export async function resolveDiscountCode(
   };
 }
 
+/* ── 本人 claim（每人每券一次的并发凭据） ─────────────────────────────
+   redeem_logs 对 V 码是一券多行（每个域名一行），没法对整表加
+   UNIQUE(code, user_id)。单独建 redeem_claims 主键 (code, user_id)：
+   谁先 INSERT 成功谁占用，同人并发第二笔直接撞唯一约束。
+   存量回填：INSERT OR IGNORE 从 redeem_logs 汇总（每组最早一条时间）。
+   管理员清券口径见 routes/redeem.ts（删码 / 清全部时同步清 claim）。
+   DC 路径另有部分唯一索引 redeem_logs(code,user_id) WHERE type='points'
+   兜底（schema.sql 建索引前先去重存量重复行，运行时这里 try 建）。 */
+const claimSchemaReady = new WeakSet<object>();
+export async function ensureRedeemClaimSchema(db: any): Promise<void> {
+  if (!db || (typeof db === 'object' && claimSchemaReady.has(db))) return;
+  await db.prepare(
+    `CREATE TABLE IF NOT EXISTS redeem_claims (
+       code       TEXT    NOT NULL,
+       user_id    INTEGER NOT NULL,
+       created_at INTEGER NOT NULL,
+       PRIMARY KEY (code, user_id)
+     )`
+  ).run();
+  await db.prepare(
+    `INSERT OR IGNORE INTO redeem_claims (code, user_id, created_at)
+     SELECT code, user_id, MIN(created_at) FROM redeem_logs GROUP BY code, user_id`
+  ).run().catch(() => null);
+  /* 存量若有同人重复 points 日志，索引建不上就跳过 —— claim 表仍是
+     并发去重的硬凭据；schema.sql 迁移里带去重后建索引。 */
+  await db.prepare(
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_redeem_logs_points_once
+       ON redeem_logs(code, user_id) WHERE type = 'points'`
+  ).run().catch(() => null);
+  if (typeof db === 'object') claimSchemaReady.add(db);
+}
+
+/** 占本人 claim；已被本人占用（并发 / 重复兑换）返回 false。 */
+export async function claimRedeemCode(db: any, code: string, userId: number, nowMs = Date.now()): Promise<boolean> {
+  await ensureRedeemClaimSchema(db);
+  try {
+    const r: any = await db.prepare(
+      'INSERT INTO redeem_claims (code, user_id, created_at) VALUES (?,?,?)'
+    ).bind(code, userId, nowMs).run();
+    return Number(r?.meta?.changes || 0) === 1;
+  } catch (e: any) {
+    if (/UNIQUE|constraint/i.test(String(e?.message || e))) return false;
+    throw e;
+  }
+}
+
+/** 释放本人 claim（占位失败 / 发权益失败回滚时）。 */
+export async function releaseRedeemClaim(db: any, code: string, userId: number): Promise<void> {
+  await db.prepare('DELETE FROM redeem_claims WHERE code = ? AND user_id = ?')
+    .bind(code, userId).run().catch(() => null);
+}
+
 /**
- * 消耗一张券：先写兑换记录（本人去重的凭据），再条件累加用量。
- * 条件 UPDATE 保证并发下不会超发；失败会撤掉刚写的 log 并抛错。
+ * 消耗一张券：先占本人 claim（同人并发只赢一笔），再写兑换记录，
+ * 最后条件累加用量（总量并发不超发）。任一步失败按日志 id 精确撤销。
  * @param applied 本次实际抵扣的积分（写进日志便于对账）
+ * @returns 本次日志 id，回滚时必须带上（按 id 删，绝不按 code+user 批量删）
  */
 export async function consumeDiscountCode(
   db: any,
@@ -88,32 +144,60 @@ export async function consumeDiscountCode(
   userId: number,
   applied: number,
   nowMs: number = Date.now(),
-): Promise<void> {
+): Promise<{ logId: number }> {
   const code = String(row.code || '').toUpperCase();
-  let logged = false;
+  if (!(await claimRedeemCode(db, code, userId, nowMs))) {
+    throw new Error('coupon_used_by_user');
+  }
+  let logId = 0;
   try {
-    await db.prepare(
-      'INSERT INTO redeem_logs (code, user_id, type, subdomain_id, value, created_at) VALUES (?,?,?,?,?,?)'
-    ).bind(code, userId, 'points', null, applied, nowMs).run();
-    logged = true;
+    const ins: any = await db.prepare(
+      'INSERT INTO redeem_logs (code, user_id, type, subdomain_id, value, created_at) VALUES (?,?,?,?,?,?) RETURNING id'
+    ).bind(code, userId, 'points', null, applied, nowMs).first();
+    logId = Number(ins?.id || 0);
+    if (!logId) throw new Error('coupon_log_failed');
     const upd: any = await db.prepare(
-      'UPDATE redeem_codes SET used_count = used_count + 1 WHERE id = ? AND used_count < max_uses'
-    ).bind(row.id).run();
+      `UPDATE redeem_codes SET used_count = used_count + 1
+        WHERE id = ? AND status = 'active' AND used_count < max_uses
+          AND (expires_at IS NULL OR expires_at >= ?)`
+    ).bind(row.id, nowMs).run();
     if (Number(upd?.meta?.changes || 0) <= 0) throw new Error('coupon_exhausted');
   } catch (e) {
-    if (logged) {
-      await db.prepare('DELETE FROM redeem_logs WHERE code = ? AND user_id = ? AND subdomain_id IS NULL')
-        .bind(code, userId).run().catch(() => null);
+    if (logId) {
+      await db.prepare('DELETE FROM redeem_logs WHERE id = ?').bind(logId).run().catch(() => null);
     }
+    await releaseRedeemClaim(db, code, userId);
     throw e;
   }
+  return { logId };
 }
 
-/** 域名写入失败等场景：把上面的占位完整还回去。 */
-export async function rollbackDiscountCode(db: any, row: any, userId: number): Promise<void> {
+/**
+ * 域名写入失败等场景：把上面的占位完整还回去。
+ * 只删本次日志 id 这一行；确实删掉 1 行才递减 used_count 并释放 claim，
+ * 避免误删同人另一笔（或历史）记录后还多退一次总量。
+ */
+export async function rollbackDiscountCode(
+  db: any, row: any, userId: number, logId?: number,
+): Promise<void> {
   const code = String(row.code || '').toUpperCase();
-  await db.prepare('DELETE FROM redeem_logs WHERE code = ? AND user_id = ? AND subdomain_id IS NULL')
-    .bind(code, userId).run().catch(() => null);
-  await db.prepare('UPDATE redeem_codes SET used_count = MAX(0, used_count - 1) WHERE id = ?')
-    .bind(row.id).run().catch(() => null);
+  let deleted = 0;
+  if (logId) {
+    const r: any = await db.prepare('DELETE FROM redeem_logs WHERE id = ? AND code = ? AND user_id = ?')
+      .bind(logId, code, userId).run().catch(() => null);
+    deleted = Number(r?.meta?.changes || 0);
+  } else {
+    /* 兼容旧调用方（没带 logId）：只删最早一行，仍按 changes 决定递减 */
+    const r: any = await db.prepare(
+      `DELETE FROM redeem_logs WHERE id = (
+         SELECT MIN(id) FROM redeem_logs
+          WHERE code = ? AND user_id = ? AND type = 'points' AND subdomain_id IS NULL)`
+    ).bind(code, userId).run().catch(() => null);
+    deleted = Number(r?.meta?.changes || 0);
+  }
+  if (deleted === 1) {
+    await db.prepare('UPDATE redeem_codes SET used_count = MAX(0, used_count - 1) WHERE id = ?')
+      .bind(row.id).run().catch(() => null);
+    await releaseRedeemClaim(db, code, userId);
+  }
 }

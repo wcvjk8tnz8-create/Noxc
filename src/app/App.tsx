@@ -151,10 +151,10 @@ function FeokShell({ children, workspace }: { children: ReactNode; workspace: bo
 }
 
 export default function App() {
-  const [key, setKey] = useState(() => keyOf(window.location.pathname));
+  const [key, setKey] = useState(() => keyOf(window.location.pathname) + window.location.search);
 
   useEffect(() => {
-    const onPop = () => setKey(keyOf(window.location.pathname));
+    const onPop = () => setKey(keyOf(window.location.pathname) + window.location.search);
     const onClick = (e: MouseEvent) => {
       if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       const t = e.target as HTMLElement | null;
@@ -218,9 +218,9 @@ export default function App() {
     return () => window.clearTimeout(failsafe);
   }, [key]);
 
-  const Page = ROUTES[key] || HomePage;
+  const Page = ROUTES[keyOf(window.location.pathname)] || HomePage;
   // Z.53：统一 UI 状态层 + 路由级错误边界。两者都不接管 i18n / 主题 / 会话的
   // 既有真源，也不改页面 DOM；key 变化会卸载旧页面（cleanupPage 清事件与定时器），
   // 同时重置错误边界，不会把上一页的异常带到下一页。
-  return <FeokShell workspace={key !== '/'}><UiProvider><RouteBoundary key={key}><Page key={key} /></RouteBoundary></UiProvider></FeokShell>;
+  return <FeokShell workspace={keyOf(window.location.pathname) !== '/'}><UiProvider><RouteBoundary key={key}><Page key={key} /></RouteBoundary></UiProvider></FeokShell>;
 }

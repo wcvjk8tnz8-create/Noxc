@@ -7,7 +7,7 @@
 import { Hono } from 'hono';
 import { ok, fail, now, audit } from '../lib/util.js';
 import { DC_CODE_PREFIX, DC_CODE_LEN, DC_POINTS_CAP } from '../lib/pointDefaults.js';
-import { normCode } from '../lib/discountCode.js';
+import { normCode, ensureRedeemClaimSchema, claimRedeemCode, releaseRedeemClaim } from '../lib/discountCode.js';
 
 const app = new Hono();
 
@@ -47,20 +47,22 @@ export function makeCode(type) {
 /* ---------------- 用户端 ---------------- */
 
 /** 兑换 */
-app.post('/redeem', async (c) => {
+app.post('/redeem', async (c: any) => {
   const u = c.get('user');
   const { code, subdomainId, subdomainIds } = await c.req.json().catch(() => ({}));
   const codeStr = normCode(code);
   if (!codeStr) return fail(c, '请输入兑换码');
 
+  await ensureRedeemClaimSchema(c.env.DB);
   const row = await c.env.DB.prepare('SELECT * FROM redeem_codes WHERE code = ?').bind(codeStr).first();
   if (!row) return fail(c, '兑换码不存在', 404);
   if (row.status !== 'active') return fail(c, '该兑换码已被停用');
   if (row.expires_at && Number(row.expires_at) < Date.now()) return fail(c, '该兑换码已过期');
-  // 先查本人是否用过（比「已用完」更贴切，避免本人重复提交时看到误导提示）
-  const dup = await c.env.DB.prepare('SELECT id FROM redeem_logs WHERE code = ? AND user_id = ?')
+  // 先查本人是否用过（比「已用完」更贴切，避免本人重复提交时看到误导提示）。
+  // 这里只是提示层；真正的并发去重是下面的 claim INSERT 唯一约束。
+  const dup = await c.env.DB.prepare('SELECT 1 AS x FROM redeem_claims WHERE code = ? AND user_id = ?')
     .bind(codeStr, u.id)
-    .first();
+    .first().catch(() => null);
   if (dup) return fail(c, '你已经使用过这个兑换码了');
 
   if (Number(row.used_count) >= Number(row.max_uses)) return fail(c, '该兑换码已被用完');
@@ -68,11 +70,10 @@ app.post('/redeem', async (c) => {
      明确报错且不消耗券、不加积分，引导站长换发 V / PE 码。 */
   if (row.type === 'points') return fail(c, '积分制度已取消，该 DC 码无法使用，请联系站长换发 V 码或 PE 码', 409,
     { pointsRetired: true });
+  if (!['permanent', 'quota'].includes(String(row.type))) return fail(c, '未知的兑换码类型');
 
-  let result = {};
-  /* 一条兑换记录可对应多个域名（V 码数量 > 1 时每个域名一行流水） */
-  let logSubIds: (number | null)[] = [Number(subdomainId) || null];
-
+  /* 发权益前先把全部参数校验完（占位后失败要回滚，校验前置少一轮回滚） */
+  let subs: any[] = [];
   if (row.type === 'permanent') {
     // 域名永久化：V 码的 value = 这张券可永久化的域名数量（Z.50 起可改）
     const raw: any[] = Array.isArray(subdomainIds) ? subdomainIds
@@ -81,8 +82,7 @@ app.post('/redeem', async (c) => {
     const cap = Math.min(Math.max(Number(row.value) || 1, 1), PERMANENT_VALUE_MAX);
     if (!ids.length) return fail(c, '请先选择要永久化的域名');
     if (ids.length > cap) return fail(c, `这张 V 码最多可永久化 ${cap} 个域名，你选了 ${ids.length} 个`);
-    /* 全部预校验通过才批量写入，避免「前两个成功、第三个是别人的」这种部分成功 */
-    const subs: any[] = [];
+    /* 全部预校验通过才占位，避免「前两个成功、第三个是别人的」这种部分成功 */
     for (const sid of ids) {
       const sub: any = await c.env.DB.prepare('SELECT * FROM subdomains WHERE id = ?').bind(sid).first();
       if (!sub) return fail(c, '域名不存在', 404);
@@ -91,31 +91,92 @@ app.post('/redeem', async (c) => {
       if (Number(sub.perpetual) === 1) return fail(c, '该域名已经是永久有效');
       subs.push(sub);
     }
-    const ts = now();
-    for (const sub of subs) {
-      await c.env.DB.prepare('UPDATE subdomains SET perpetual = 1, expires_at = NULL, updated_at = ? WHERE id = ?')
-        .bind(ts, sub.id).run();
-    }
-    logSubIds = subs.map((x) => Number(x.id));
-    result = { type: 'permanent', count: subs.length, fqdns: subs.map((x) => x.fqdn), fqdn: subs[0]?.fqdn };
-  } else if (row.type === 'quota') {
-    // 增加配额：-1 表示无限，已是无限则不再叠加
-    const add = Number(row.value) || 1;
-    const cur = Number(u.quota);
-    let next = cur;
-    if (cur >= 0 && add < 0) next = -1;                 // 升为无限
-    else if (cur >= 0) next = cur + add;                // 普通累加
-    await c.env.DB.prepare('UPDATE users SET quota = ? WHERE id = ?').bind(next, u.id).run();
-    result = { type: 'quota', before: cur, after: next, added: add };
-  } else {
-    return fail(c, '未知的兑换码类型');
   }
 
-  await c.env.DB.prepare('UPDATE redeem_codes SET used_count = used_count + 1 WHERE id = ?').bind(row.id).run();
+  /* ── 占位（先于发权益，防并发超发） ────────────────────────────────
+     1) 本人 claim：主键唯一约束，同人并发只赢一笔；
+     2) 总量条件 UPDATE：status / 上限 / 过期都在条件里，并发不超发。
+     任一步失败释放已占部分，绝不先发权益再记账。 */
+  if (!(await claimRedeemCode(c.env.DB, codeStr, u.id))) {
+    return fail(c, '你已经使用过这个兑换码了');
+  }
+  const reserve: any = await c.env.DB.prepare(
+    `UPDATE redeem_codes SET used_count = used_count + 1
+      WHERE id = ? AND status = 'active' AND used_count < max_uses
+        AND (expires_at IS NULL OR expires_at >= ?)`
+  ).bind(row.id, Date.now()).run();
+  if (Number(reserve?.meta?.changes || 0) !== 1) {
+    await releaseRedeemClaim(c.env.DB, codeStr, u.id);
+    return fail(c, '该兑换码已被用完或已停用', 409);
+  }
+  const releaseReserve = async () => {
+    await c.env.DB.prepare(
+      'UPDATE redeem_codes SET used_count = MAX(0, used_count - 1) WHERE id = ?'
+    ).bind(row.id).run().catch(() => null);
+    await releaseRedeemClaim(c.env.DB, codeStr, u.id);
+  };
+
+  let result: any = {};
+  /* 一条兑换记录可对应多个域名（V 码数量 > 1 时每个域名一行流水） */
+  let logSubIds: (number | null)[] = [Number(subdomainId) || null];
+
+  try {
+    if (row.type === 'permanent') {
+      const ts = now();
+      const granted: any[] = [];
+      for (const sub of subs) {
+        /* 守卫：仍未永久化 + 已批准 + 归属不变，并发下不会重复发 */
+        const upd: any = await c.env.DB.prepare(
+          `UPDATE subdomains SET perpetual = 1, expires_at = NULL, updated_at = ?
+            WHERE id = ? AND perpetual = 0 AND status = 'approved'
+              AND (user_id = ? OR ? = 1)`
+        ).bind(ts, sub.id, u.id, u.role === 'admin' ? 1 : 0).run();
+        if (Number(upd?.meta?.changes || 0) !== 1) {
+          /* 部分失败：把已发的逐个还原（perpetual / expires_at 回原值） */
+          for (const g of granted) {
+            await c.env.DB.prepare(
+              'UPDATE subdomains SET perpetual = 0, expires_at = ?, updated_at = ? WHERE id = ? AND perpetual = 1'
+            ).bind(g.expires_at ?? null, now(), g.id).run().catch(() => null);
+          }
+          await releaseReserve();
+          return fail(c, '域名状态已变化，请刷新后重试', 409);
+        }
+        granted.push(sub);
+      }
+      logSubIds = subs.map((x) => Number(x.id));
+      result = { type: 'permanent', count: subs.length, fqdns: subs.map((x) => x.fqdn), fqdn: subs[0]?.fqdn };
+    } else {
+      // 增加配额：原子累加（不用 session 里的旧 quota），-1 无限不叠加
+      const add = Number(row.value) || 1;
+      const beforeRow: any = await c.env.DB.prepare('SELECT quota FROM users WHERE id = ?')
+        .bind(u.id).first();
+      const before = Number(beforeRow?.quota ?? u.quota);
+      let after = before;
+      if (before >= 0 && add < 0) {
+        const upd: any = await c.env.DB.prepare(
+          'UPDATE users SET quota = -1 WHERE id = ? AND quota >= 0 RETURNING quota'
+        ).bind(u.id).first();
+        after = upd ? Number(upd.quota) : -1;
+      } else if (before >= 0) {
+        const upd: any = await c.env.DB.prepare(
+          'UPDATE users SET quota = quota + ? WHERE id = ? AND quota >= 0 RETURNING quota'
+        ).bind(add, u.id).first();
+        if (!upd) { await releaseReserve(); return fail(c, '账号配额状态已变化，请重试', 409); }
+        after = Number(upd.quota);
+      }
+      result = { type: 'quota', before, after, added: add };
+    }
+  } catch (e) {
+    await releaseReserve();
+    throw e;
+  }
+
+  /* 权益已发、占位已落：流水写失败不回滚权益（claim + used_count 已是
+     去重与对账凭据），只记审计兜底。 */
   for (const sid of logSubIds) {
     await c.env.DB.prepare(
       'INSERT INTO redeem_logs (code, user_id, type, subdomain_id, value, created_at) VALUES (?,?,?,?,?,?)'
-    ).bind(codeStr, u.id, row.type, sid, Number(row.value) || 0, now()).run();
+    ).bind(codeStr, u.id, row.type, sid, Number(row.value) || 0, now()).run().catch(() => null);
   }
 
   const usedFqdns = (result as any).fqdns || ((result as any).fqdn ? [(result as any).fqdn] : []);
@@ -364,6 +425,10 @@ app.delete('/admin/all', async (c) => {
   const keepLogs = body.keepLogs !== false;   // 默认保留兑换记录（便于追溯谁用过）
   const before = await c.env.DB.prepare('SELECT COUNT(*) AS n FROM redeem_codes').first();
   await c.env.DB.prepare('DELETE FROM redeem_codes').run();
+  /* claim 与券同生命周期：券全删后 claim 必须清掉，否则同名券重发时
+     老用户会被历史 claim 误拦（兑换记录按 keepLogs 另行保留追溯）。 */
+  await ensureRedeemClaimSchema(c.env.DB).catch(() => null);
+  await c.env.DB.prepare('DELETE FROM redeem_claims').run().catch(() => null);
   let logCleared = 0;
   if (!keepLogs) {
     const lb = await c.env.DB.prepare('SELECT COUNT(*) AS n FROM redeem_logs').first();
@@ -383,6 +448,9 @@ app.delete('/admin/:id', async (c) => {
   const row = await c.env.DB.prepare('SELECT code FROM redeem_codes WHERE id = ?').bind(id).first();
   if (!row) return fail(c, '兑换码不存在', 404);
   await c.env.DB.prepare('DELETE FROM redeem_codes WHERE id = ?').bind(id).run();
+  /* 同上：删码同步清该码 claim，同名重发不被历史占用误拦 */
+  await ensureRedeemClaimSchema(c.env.DB).catch(() => null);
+  await c.env.DB.prepare('DELETE FROM redeem_claims WHERE code = ?').bind(row.code).run().catch(() => null);
   await audit(c, c.get('user').id, 'redeem.delete', row.code, '');
   return ok(c, {});
 });

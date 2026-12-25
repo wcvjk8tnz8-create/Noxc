@@ -71,11 +71,20 @@ export async function getAdminPoints(db, userId): Promise<bigint> {
  * @returns 变动后的真实余额（BigInt）
  */
 export async function adjustAdminPoints(db, userId, delta: bigint, reason: string, detail = ''): Promise<bigint> {
-  const cur = await getAdminPoints(db, userId);
-  const next = cur + delta;
-  if (next < 0n) throw new Error('管理员积分不足');
-  await db.prepare('UPDATE admin_points SET balance = ?, updated_at = ? WHERE user_id = ?')
-    .bind(next.toString(), Date.now(), userId).run();
+  /* CAS + 重试：balance 是 TEXT 大数，没法在 SQL 里做加法条件更新，
+     就用「旧余额」做乐观锁。并发两笔扣减只有一个能赢，输家重读重算，
+     绝不出现读-改-写互相覆盖（双花 / 丢更新）。 */
+  let next = 0n;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const cur = await getAdminPoints(db, userId);
+    next = cur + delta;
+    if (next < 0n) throw new Error('管理员积分不足');
+    const upd: any = await db.prepare(
+      'UPDATE admin_points SET balance = ?, updated_at = ? WHERE user_id = ? AND balance = ?'
+    ).bind(next.toString(), Date.now(), userId, cur.toString()).run();
+    if (Number(upd?.meta?.changes || 0) === 1) break;
+    if (attempt === 7) throw new Error('管理员积分并发冲突，请重试');
+  }
   await db.prepare(
     'INSERT INTO point_logs (user_id, delta, balance, reason, detail, created_at) VALUES (?,?,?,?,?,?)'
   ).bind(
@@ -99,13 +108,14 @@ export async function adjustAdminPoints(db, userId, delta: bigint, reason: strin
  */
 export async function applyPointsDelta(
   db, userId, delta: number, reason: string, detail = '',
+  opts: { allowOverdraft?: boolean } = {},
 ): Promise<{ display: string; unlimited: boolean }> {
   const role: any = await db.prepare('SELECT role FROM users WHERE id = ?').bind(userId).first().catch(() => null);
   if (String(role?.role || '') === 'admin') {
     await adjustAdminPoints(db, userId, BigInt(Math.trunc(delta)), reason, detail);
     return { display: ADMIN_POINTS_LABEL, unlimited: true };
   }
-  const n = await addPoints(db, userId, delta, reason, detail);
+  const n = await addPoints(db, userId, delta, reason, detail, opts);
   return { display: String(n), unlimited: false };
 }
 
@@ -145,7 +155,7 @@ export async function getPoints(db, userId, initial = POINT_DEFAULTS.initial) {
   const row = await db.prepare('SELECT points FROM user_points WHERE user_id = ?').bind(userId).first();
   if (row) return row.points;
   await db
-    .prepare('INSERT INTO user_points (user_id, points, updated_at) VALUES (?,?,?)')
+    .prepare('INSERT OR IGNORE INTO user_points (user_id, points, updated_at) VALUES (?,?,?)')
     .bind(userId, initial, Date.now())
     .run();
   return initial;
@@ -166,7 +176,7 @@ export async function ensurePoints(db, userId, { initial = POINT_DEFAULTS.initia
     .first();
   const granted = Math.max(initial, (cnt?.n || 0) * domainCost);
   await db
-    .prepare('INSERT INTO user_points (user_id, points, updated_at) VALUES (?,?,?)')
+    .prepare('INSERT OR IGNORE INTO user_points (user_id, points, updated_at) VALUES (?,?,?)')
     .bind(userId, granted, Date.now())
     .run();
   await db
@@ -189,26 +199,53 @@ export async function setPoints(db, userId, points) {
     .run();
 }
 
+/** 余额不足以完成本次扣减。调用方必须显式处理（拒绝 / 回滚），不再 clamp 静默少扣。 */
+export class PointsInsufficientError extends Error {
+  code = 'POINTS_INSUFFICIENT';
+  constructor(message = '积分不足') { super(message); this.name = 'PointsInsufficientError'; }
+}
+export const isPointsInsufficient = (e: any): boolean =>
+  e instanceof PointsInsufficientError || String(e?.code || '') === 'POINTS_INSUFFICIENT'
+  || String(e?.message || '') === '管理员积分不足';
+
 /**
  * 增减积分并记录流水。
+ *
+ * 原子性：条件 UPDATE（points + delta >= 0）+ RETURNING，余额不足整笔
+ * 不执行并抛 PointsInsufficientError —— 旧版读-算-clamp-写在并发下会
+ * 双花（两笔都读到同一余额各自扣减），且不足时静默扣到 0 少收。
+ * -1 无限哨兵保留：不变动、不记流水（与旧口径一致）。
+ *
+ * opts.allowOverdraft 仅限「退款回滚」类路径（钱已原路退回、积分必须
+ * 回滚，余额不够时归零而不是把退款卡死）；普通消费路径绝不允许。
+ * 流水在余额更新成功后写（balance 取 RETURNING 的真实值）；两步无法
+ * 同 batch —— 流水的 balance 依赖更新结果，且不足时绝不能留流水。
  * @returns {number} 变动后的余额
  */
-export async function addPoints(db, userId, delta, reason, detail = '') {
+export async function addPoints(db, userId, delta, reason, detail = '',
+  opts: { allowOverdraft?: boolean } = {}) {
+  const d = Math.trunc(Number(delta) || 0);
   const cur = await getPoints(db, userId);
   if (cur === UNLIMITED_POINTS) return UNLIMITED_POINTS; // 无限额度不做变动
-  const next = Math.max(0, cur + delta);
-  await db
-    .prepare(
-      `INSERT INTO user_points (user_id, points, updated_at) VALUES (?,?,?)
-       ON CONFLICT(user_id) DO UPDATE SET points = excluded.points, updated_at = excluded.updated_at`
-    )
-    .bind(userId, next, Date.now())
-    .run();
+  const allow = !!opts.allowOverdraft;
+  const row: any = await db.prepare(
+    `UPDATE user_points
+        SET points = CASE WHEN points = ${UNLIMITED_POINTS} THEN ${UNLIMITED_POINTS}
+                          WHEN ? = 1 THEN MAX(0, points + ?)
+                          ELSE points + ? END,
+            updated_at = ?
+      WHERE user_id = ?
+        AND (points = ${UNLIMITED_POINTS} OR ? = 1 OR points + ? >= 0)
+      RETURNING points`
+  ).bind(allow ? 1 : 0, d, d, Date.now(), userId, allow ? 1 : 0, d).first();
+  if (!row) throw new PointsInsufficientError(`积分不足：需要 ${-d}，当前 ${cur}`);
+  const next = Number(row.points);
+  if (next === UNLIMITED_POINTS) return UNLIMITED_POINTS;
   await db
     .prepare(
       'INSERT INTO point_logs (user_id, delta, balance, reason, detail, created_at) VALUES (?,?,?,?,?,?)'
     )
-    .bind(userId, delta, next, reason, String(detail || '').slice(0, 300), Date.now())
+    .bind(userId, d, next, reason, String(detail || '').slice(0, 300), Date.now())
     .run();
   return next;
 }

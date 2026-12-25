@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { trapModal } from '../lib/modalTrap';
 
 // 与 public/img/captcha/*.webp、src/lib/captcha.ts 的 CAPTCHA_IMAGES 保持一致
 const IMAGE_NAMES = ['typhoon', 'meoy', 'miku', 'cloud'];
@@ -59,6 +60,23 @@ export default function SliderCaptcha({ onPass, modal = false, onClose, onSkip }
   const skipRef = useRef(onSkip);
   const aliveRef = useRef(true);
   const keyboardRef = useRef(false);
+  /* 代次守卫：每次 load 递增。旧 load / verify 的迟到结果一律作废，
+     不许覆盖新挑战、更不许拿旧票据 onPass / onSkip。 */
+  const genRef = useRef(0);
+  /* submit 入口同步置位（不等观察窗）：窗口内连按 Enter / 重复 pointerup
+     不会并发 POST 同一挑战。 */
+  const submittingRef = useRef(false);
+  const failTimerRef = useRef<number | null>(null);
+  const statusRef = useRef<Status>('loading');
+  const knobRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  statusRef.current = status;
+  const clearFailTimer = useCallback(() => {
+    if (failTimerRef.current !== null) {
+      window.clearTimeout(failTimerRef.current);
+      failTimerRef.current = null;
+    }
+  }, []);
   passRef.current = onPass;
   closeRef.current = onClose;
   skipRef.current = onSkip;
@@ -75,7 +93,8 @@ export default function SliderCaptcha({ onPass, modal = false, onClose, onSkip }
       reset: () => {
         tokenRef.current = '';
         (window as any).__TD_CAPTCHA_TICKET__ = ticket;
-        loadRef.current();
+        /* 卸载后只清票据，绝不再发 challenge 请求（组件已不在页面上） */
+        if (aliveRef.current) loadRef.current();
       },
     };
     // 兼容旧读取口；持久票据单独挂一份，弹窗卸载后不清掉
@@ -88,6 +107,11 @@ export default function SliderCaptcha({ onPass, modal = false, onClose, onSkip }
   }, [modal]);
 
   const load = useCallback(async () => {
+    if (!aliveRef.current) return;
+    const gen = ++genRef.current;
+    submittingRef.current = false;
+    clearFailTimer();
+    dragRef.current = null;
     setStatus('loading'); setMsg(''); setPosition(0);
     tokenRef.current = '';
     traceRef.current = [];
@@ -97,7 +121,7 @@ export default function SliderCaptcha({ onPass, modal = false, onClose, onSkip }
     try {
       const res = await fetch('/api/captcha/challenge', { credentials: 'same-origin', headers: langHeader() });
       const d: any = await res.json().catch(() => ({}));
-      if (!aliveRef.current) return;
+      if (!aliveRef.current || gen !== genRef.current) return;
       if (!d.success) {
         setStatus('error'); setMsg(d.message || '验证载入失败，点击重试');
         return;
@@ -120,10 +144,10 @@ export default function SliderCaptcha({ onPass, modal = false, onClose, onSkip }
         const p = new Image(); p.src = `/img/captcha/${n}.webp`;
       }
     } catch {
-      if (!aliveRef.current) return;
+      if (!aliveRef.current || gen !== genRef.current) return;
       setStatus('error'); setMsg('验证载入失败，点击重试');
     }
-  }, [publish, modal]);
+  }, [publish, modal, clearFailTimer]);
   loadRef.current = load;
 
   useEffect(() => {
@@ -131,20 +155,30 @@ export default function SliderCaptcha({ onPass, modal = false, onClose, onSkip }
     load();
     return () => {
       aliveRef.current = false;
+      genRef.current++;            // 作废一切在飞的 load / verify
+      submittingRef.current = false;
+      clearFailTimer();
       delete (window as any).__TD_CAPTCHA__;
       // __TD_CAPTCHA_TICKET__ 故意保留：弹窗关闭后 legacy 提交仍要读票据
     };
-  }, [load]);
+  }, [load, clearFailTimer]);
 
-  // 弹窗：Esc / 点遮罩关闭，不提交
+  // 弹窗：焦点陷阱（移焦滑块 / Tab 循环 / Esc 关闭 / 关闭回焦触发按钮）
   useEffect(() => {
-    if (!modal) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && closeRef.current) closeRef.current();
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
+    if (!modal || !dialogRef.current) return;
+    const release = trapModal(dialogRef.current, {
+      onEscape: () => closeRef.current?.(),
+      initialFocus: '.tdcap-knob',
+    });
+    return () => release();
   }, [modal]);
+
+  // 挑战就绪即把焦点给滑块：载入期滑块 disabled，陷阱只能先聚焦关闭键，
+  // 就绪后不接管的话键盘用户还得自己 Tab 找滑块。
+  useEffect(() => {
+    if (!modal || status !== 'ready') return;
+    if (document.activeElement !== knobRef.current) knobRef.current?.focus();
+  }, [modal, status]);
 
   // 舞台宽度变化时重算缩放（手机旋转、侧栏折叠、窗口resize）
   useEffect(() => {
@@ -157,16 +191,24 @@ export default function SliderCaptcha({ onPass, modal = false, onClose, onSkip }
     return () => { if (ro) ro.disconnect(); else window.removeEventListener('resize', measure); };
   }, [ch?.w]);
 
-  // 挑战过期：静默换新图，不让用户卡在死票据上
+  // 挑战过期：静默换新图，不让用户卡在死票据上。
+  // verifying / 拖动中不打断：顺延复查，等这次操作落定再换图。
   useEffect(() => {
     if (!ch?.exp) return;
+    let t = 0;
+    const check = () => {
+      if (statusRef.current === 'ok') return;
+      if (submittingRef.current || dragRef.current) {
+        t = window.setTimeout(check, 400);
+        return;
+      }
+      setMsg('验证已过期，请重新完成');
+      load();
+    };
     const left = ch.exp - Date.now();
-    if (left <= 0) { load(); return; }
-    const t = window.setTimeout(() => {
-      if (status !== 'ok') { setMsg('验证已过期，请重新完成'); load(); }
-    }, left + 50);
+    t = window.setTimeout(check, Math.max(0, left + 50));
     return () => window.clearTimeout(t);
-  }, [ch?.exp, status, load]);
+  }, [ch?.exp, load]);
 
   const trackW = trackRef.current?.clientWidth || (ch ? ch.w * scale : 320);
   const max = maxPx(ch, scale, trackW);
@@ -178,26 +220,41 @@ export default function SliderCaptcha({ onPass, modal = false, onClose, onSkip }
   };
 
   const submit = async (finalPos: number, keyboard: boolean) => {
-    if (!ch || status === 'verifying' || status === 'ok') return;
-    const dur = traceRef.current.length ? traceRef.current[traceRef.current.length - 1].t : 0;
-    // 拖得太快时先等满最小观察窗再提交，避免真人被「操作太快」误伤
-    if (!keyboard && dur < MIN_DURATION) {
-      await new Promise((r) => setTimeout(r, MIN_DURATION - dur + 20));
-    }
-    const baseX = finalPos / (scale || 1);
-    sample(baseX, Math.max(dur, MIN_DURATION));
+    if (!ch || submittingRef.current) return;
+    if (status === 'verifying' || status === 'ok' || status === 'loading') return;
+    /* 入口同步占位 + 立刻置 verifying：观察窗内重复 submit 直接返回，
+       滑块 / 刷新同时真 disabled，轨迹也不再被后续输入污染。 */
+    submittingRef.current = true;
+    clearFailTimer();
+    const gen = genRef.current;
+    const challenge = ch;
+    const scaleAtSubmit = scale || 1;
+    const trace = traceRef.current.slice();
+    const dur = trace.length ? trace[trace.length - 1].t : 0;
     setStatus('verifying');
     setMsg('正在验证…');
     try {
+      // 拖得太快时先等满最小观察窗再提交，避免真人被「操作太快」误伤
+      if (!keyboard && dur < MIN_DURATION) {
+        await new Promise((r) => setTimeout(r, MIN_DURATION - dur + 20));
+      }
+      /* 等待期间被刷新 / 过期换图 / 卸载：旧挑战绝不发 verify */
+      if (!aliveRef.current || gen !== genRef.current) return;
+      const baseX = finalPos / scaleAtSubmit;
+      const last = trace[trace.length - 1];
+      const finalT = Math.max(dur, MIN_DURATION);
+      if (!last || finalT - last.t >= 12 || Math.abs(baseX - last.x) >= 2) {
+        trace.push({ t: finalT, x: baseX });
+      }
       const res = await fetch('/api/captcha/verify', {
         method: 'POST', credentials: 'same-origin', headers: langHeader(),
         body: JSON.stringify({
-          id: ch.id, token: ch.token, x: baseX,
-          trace: traceRef.current, keyboard,
+          id: challenge.id, token: challenge.token, x: baseX,
+          trace, keyboard,
         }),
       });
       const d: any = await res.json().catch(() => ({}));
-      if (!aliveRef.current) return;
+      if (!aliveRef.current || gen !== genRef.current) return;
       if (d.success && d.passToken) {
         tokenRef.current = d.passToken;
         setStatus('ok'); setMsg(modal ? '验证已通过，正在提交…' : '验证通过');
@@ -208,16 +265,24 @@ export default function SliderCaptcha({ onPass, modal = false, onClose, onSkip }
         setMsg(d.message || '验证未通过，请重新完成');
         publish(null, true);
         passRef.current(null);
-        window.setTimeout(() => { if (aliveRef.current) load(); }, 950);
+        clearFailTimer();
+        failTimerRef.current = window.setTimeout(() => {
+          failTimerRef.current = null;
+          if (aliveRef.current && gen === genRef.current) load();
+        }, 950);
       }
     } catch {
-      if (!aliveRef.current) return;
+      if (!aliveRef.current || gen !== genRef.current) return;
       setStatus('error'); setMsg('网络异常，点击重试');
+    } finally {
+      /* 只清自己这一代的占位：新挑战的 submit 不能被旧 submit 的 finally 解锁 */
+      if (gen === genRef.current) submittingRef.current = false;
     }
   };
 
   const onPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (!ch || (status !== 'ready' && status !== 'fail')) return;
+    if (!ch || submittingRef.current || (status !== 'ready' && status !== 'fail')) return;
+    clearFailTimer();   // 用户已重新拖动，失败延时换图作废
     keyboardRef.current = false;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     const t0 = performance.now();
@@ -241,15 +306,29 @@ export default function SliderCaptcha({ onPass, modal = false, onClose, onSkip }
     const finalPos = posRef.current;
     if (traceRef.current.length < MIN_SAMPLES) {
       // 点击式 / 极短拖动：补一条提示，不伪造轨迹
+      const gen = genRef.current;
       setStatus('fail'); setMsg('请按住滑块拖动到缺口处');
-      window.setTimeout(() => { if (aliveRef.current) load(); }, 950);
+      clearFailTimer();
+      failTimerRef.current = window.setTimeout(() => {
+        failTimerRef.current = null;
+        if (aliveRef.current && gen === genRef.current) load();
+      }, 950);
       return;
     }
     submit(finalPos, false);
   };
+  /* pointercancel（系统手势 / 来电打断等）不是松手提交：只重置拖动 */
+  const onPointerCancel = () => {
+    if (!dragRef.current) return;
+    dragRef.current = null;
+    traceRef.current = [];
+    setPosition(0);
+    if (statusRef.current !== 'ok') { setStatus('ready'); setMsg(''); }
+  };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
-    if (!ch || (status !== 'ready' && status !== 'fail')) return;
+    if (!ch || submittingRef.current || (status !== 'ready' && status !== 'fail')) return;
+    clearFailTimer();
     const cur = posRef.current;
     const step = 6 * (scale || 1);
     let next: number | null = null;
@@ -287,7 +366,8 @@ export default function SliderCaptcha({ onPass, modal = false, onClose, onSkip }
       <div className="tdcap-head">
         <span className="tdcap-title">安全验证</span>
         <span className="tdcap-sub">拖动下方滑块，把图块对齐到缺口</span>
-        <button type="button" className="tdcap-refresh" onClick={() => load()} aria-label="换一张图片">换一张</button>
+        <button type="button" className="tdcap-refresh" onClick={() => load()} aria-label="换一张图片"
+                disabled={status === 'loading' || status === 'verifying' || status === 'ok'}>换一张</button>
       </div>
 
       <div className="tdcap-stage" ref={stageRef} style={{ height: stageH }}>
@@ -323,14 +403,15 @@ export default function SliderCaptcha({ onPass, modal = false, onClose, onSkip }
         <div className="tdcap-fill" style={{ width: Math.max(0, pos + KNOB / 2) }} />
         <span className={`tdcap-hint ${pos > 6 ? 'gone' : ''}`}>向右拖动完成拼图</span>
         <button
+          ref={knobRef}
           type="button" className="tdcap-knob"
           style={{ transform: `translateX(${pos}px)` }}
           role="slider" tabIndex={0}
           aria-label="拖动滑块完成拼图验证"
           aria-valuemin={0} aria-valuemax={Math.round(max)} aria-valuenow={Math.round(pos)}
-          aria-disabled={status === 'ok' || status === 'verifying'}
+          disabled={status !== 'ready' && status !== 'fail'}
           onPointerDown={onPointerDown} onPointerMove={onPointerMove}
-          onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
+          onPointerUp={onPointerUp} onPointerCancel={onPointerCancel}
           onKeyDown={onKeyDown}
         >
           <img src="/img/captcha/knob.webp" alt="" draggable={false} />
@@ -352,7 +433,7 @@ export default function SliderCaptcha({ onPass, modal = false, onClose, onSkip }
   return (
     <div className="tdcap-overlay"
          onPointerDown={(e) => { if (e.target === e.currentTarget && closeRef.current) closeRef.current(); }}>
-      <div className="tdcap-dialog" role="dialog" aria-modal="true" aria-label="安全验证">
+      <div className="tdcap-dialog" ref={dialogRef} role="dialog" aria-modal="true" aria-label="安全验证">
         <div className="tdcap-dialog-head">
           <div style={{ flex: 1 }}>
             <span className="tdcap-dialog-eyebrow">提交前验证</span>

@@ -1400,7 +1400,7 @@ let firstOrder = '';
   check((await gReq('/api/subdomains')).status === 200, '确认追回后闸门解除');
 
   // ⑧ 静态断言：服务端 / 前端 / 配置 / 文档四处同源
-  const gateLib = read('src/middleware/energyDebt.ts');
+  const gateLib = read('src/middleware/gates.ts') + read('src/middleware/energyDebt.ts');
   const idx = read('src/index.ts');
   const uiN = read('src/app/lib/runtime.ts');
   const mainN = read('src/app/main.tsx');
@@ -1408,7 +1408,7 @@ let firstOrder = '';
   check(/app\.use\('\*', energyDebtGuard\)/.test(idx) && /bootstrap/.test(idx),
     '闸门挂在唯一 bootstrap 之后，登录态已就绪');
   check(/ENERGY_DEBT_CODE/.test(gateLib) && /isStaticAsset/.test(gateLib) &&
-        /ALLOW_PREFIX/.test(gateLib) && /isEnergyDebtAllowed/.test(gateLib) &&
+        /ENERGY_ALLOW_PREFIX/.test(gateLib) && /isEnergyDebtAllowed/.test(gateLib) &&
         /role\) === 'admin'/.test(gateLib),
     '服务端硬闸门：静态跳过、能量白名单、管理员豁免');
   check(/mountEnergyDebtGate/.test(uiN) && /noxcDebtOverlay/.test(uiN) &&

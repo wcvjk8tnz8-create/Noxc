@@ -23,7 +23,7 @@ const check = (v: any, m: string) => (v ? ok.push(m) : bad.push(m));
 const idx = read('src/index.ts');
 const route = read('src/routes/whois.ts');
 const cors = read('src/lib/publicCors.ts');
-const debt = read('src/middleware/energyDebt.ts');
+const debt = read('src/middleware/gates.ts'); /* 闸门白名单已抽到共享 gates */
 /* Z.110：HTML 改为单独交付文件，见 A12 的 delivered */
 const zh = read('docs-src/whois-api.md');
 const en = read('docs-src/en/whois-api.md');
@@ -80,7 +80,7 @@ if (delivered) {
 check(fs.existsSync('public/whois-api.html') === false,
   'A12b 仓库不再入库工具页 HTML（按站长要求只交文件，不 push 上线）');
 check(/'\/api\/whois', '\/api\/public\/whois'/.test(debt) &&
-  /'\/api\/whois', '\/api\/public\/whois'/.test(idx),
+  /checkAdGate/.test(idx),
   'A13 欠能量闸门与广告到期闸门都放行公开 WHOIS（登录态也不被功能闸门吞）');
 check(!/whois-api\.html/.test(nav),
   'A14 侧栏不再挂工具页入口（HTML 单独交付，不随站点上线）');

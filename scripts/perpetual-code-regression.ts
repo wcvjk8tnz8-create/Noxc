@@ -248,7 +248,7 @@ async function main() {
     'E2 · Z.52 受控：券数量输入框有 value+onChange，保存提交改后的值，兑换按数量提交多个域名');
   check(/PERMANENT_VALUE_MAX|QUOTA_VALUE_MAX/.test(redeem)
     && /valueCap\(type\)/.test(redeem) && /subdomainIds/.test(redeem)
-    && /全部预校验通过才批量写入/.test(redeem),
+    && /全部预校验通过才占位/.test(redeem) && /claimRedeemCode/.test(redeem),
     'E3 · 服务端两档上限、批量兑换与整体校验都在');
   check(/Z\.50/.test(readme), 'E4 · README Z.50 复盘');
   const brokenCap = redeem.replace('const value = Math.min(Math.max(Number(b.value) || 1, 1), valueCap(type));',

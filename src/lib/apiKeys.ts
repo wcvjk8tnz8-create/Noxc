@@ -27,8 +27,103 @@ import { now } from './util.js';
 const ensured = new WeakSet<object>();
 
 export const API_KEY_PREFIX = 'nk_';
-export const API_KEY_SCOPES = ['domains:read', 'domains:create'] as const;
+/**
+ * Scope 词表：覆盖开放 API 全部端点（映射见 requiredScopeFor）。
+ * 兼容口径（存量 key 不失效）：
+ *   · 存量 key 的 scopes 是旧值（'domains:read,domains:create' / 空 / NULL）
+ *     → 视为 legacy full，实际权限 = 全集（它们上线时本来就能调全部端点）；
+ *   · 新建 key 不传 scopes → 默认全集（存 JSON 数组）；
+ *   · 新建 key 传 scopes 子集 → 只给子集（存 JSON 数组，与 legacy 逗号串区分，
+ *     否则只读子集 ['domains:read'] 会被误判成 legacy 全集）。
+ */
+export const API_KEY_SCOPES = [
+  'account:read',
+  'domains:read', 'domains:create', 'domains:write', 'domains:delete',
+  'dns:read', 'dns:write',
+  'delegation:read', 'delegation:write',
+  'transfer:read', 'transfer:write',
+  'notifications:read', 'notifications:write',
+  'tickets:read', 'tickets:write',
+  'quota:read', 'quota:write',
+] as const;
+export type ApiKeyScope = typeof API_KEY_SCOPES[number];
+const SCOPE_SET = new Set<string>(API_KEY_SCOPES);
+const LEGACY_SCOPES = new Set(['domains:read', 'domains:create']);
 export const DEFAULT_KEY_NAME = '默认密钥';
+
+/** 存量 scopes 字段 → 实际生效 scope 列表（legacy 旧值 = 全集）。 */
+export function effectiveScopes(stored: unknown): string[] {
+  const raw = String(stored ?? '').trim();
+  if (raw.startsWith('[')) {
+    try {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) return arr.map(String).filter((x) => SCOPE_SET.has(x));
+    } catch { /* 脏 JSON 按 legacy 处理 */ }
+    return [...API_KEY_SCOPES];
+  }
+  const parts = raw.split(',').map((x) => x.trim()).filter(Boolean);
+  /* 空 / 旧词表子集 = legacy full；含新词表则按字面子集生效 */
+  if (!parts.length || parts.every((x) => LEGACY_SCOPES.has(x))) return [...API_KEY_SCOPES];
+  return parts.filter((x) => SCOPE_SET.has(x));
+}
+
+/**
+ * 创建 key 时校验调用方传的 scopes：未传 → 全集；传了必须是词表子集
+ * （数组或逗号串），非法值返回 null 由路由回 400，不静默放大权限。
+ */
+export function normalizeScopeInput(input: unknown): string[] | null {
+  if (input === undefined || input === null || input === '') return [...API_KEY_SCOPES];
+  const parts = Array.isArray(input)
+    ? input.map((x) => String(x).trim()).filter(Boolean)
+    : String(input).split(',').map((x) => x.trim()).filter(Boolean);
+  if (!parts.length) return null;
+  if (parts.some((x) => !SCOPE_SET.has(x))) return null;
+  return [...new Set(parts)];
+}
+
+/**
+ * 开放 API 路由 → 所需 scope。path 为 /api/open/v1 之后的相对路径。
+ * 未映射返回 null，调用方默认拒绝（新端点必须先在这里登记 scope，
+ * 否则任何 key 都调不了 —— 宁可漏放行不可漏拦截）。
+ */
+export function requiredScopeFor(method: string, path: string): string | null {
+  const m = String(method || 'GET').toUpperCase();
+  const p = ('/' + String(path || '').replace(/^\/+|\/+$/g, '')).replace(/\/{2,}/g, '/');
+  const read = m === 'GET' || m === 'HEAD';
+  if (p === '/me') return read ? 'account:read' : null;
+  if (p === '/roots' || p === '/check' || p === '/domains') {
+    if (read) return 'domains:read';
+    return p === '/domains' && m === 'POST' ? 'domains:create' : null;
+  }
+  if (/^\/domains\/\d+$/.test(p)) {
+    if (m === 'PATCH') return 'domains:write';
+    if (m === 'DELETE') return 'domains:delete';
+    return null;
+  }
+  if (/^\/domains\/\d+\/renew$/.test(p)) return m === 'POST' ? 'domains:write' : null;
+  if (/^\/subdomains\/\d+\/records$/.test(p)) return read ? 'dns:read' : 'dns:write';
+  if (/^\/subdomains\/\d+\/verify$/.test(p)) return 'dns:write';
+  if (/^\/records\/\d+$/.test(p)) return read ? 'dns:read' : 'dns:write';
+  if (/^\/records\/\d+\/(verify-confirm|force-unlock)$/.test(p)) return 'dns:write';
+  if (p === '/soa') return read ? 'dns:read' : null;
+  if (p === '/providers') return read ? 'delegation:read' : null;
+  if (/^\/\d+\/delegation$/.test(p)) return read ? 'delegation:read' : 'delegation:write';
+  if (/^\/\d+\/delegation\/check$/.test(p)) return 'delegation:write';
+  if (p === '/transfer/notice' || p === '/transfer/mine') return read ? 'transfer:read' : null;
+  if (p === '/transfer/check' || p === '/transfer/preview') return 'transfer:read';
+  if (p === '/transfer/commit') return 'transfer:write';
+  if (p === '/notifications' || p === '/notifications/unread') return read ? 'notifications:read' : null;
+  if (p === '/notifications/read' || p === '/notifications/read-all') return 'notifications:write';
+  if (/^\/notifications\/\d+$/.test(p)) return m === 'DELETE' ? 'notifications:write' : null;
+  if (p === '/tickets') return read ? 'tickets:read' : 'tickets:write';
+  if (p === '/tickets/upload') return 'tickets:write';
+  if (/^\/tickets\/\d+$/.test(p)) return read ? 'tickets:read' : null;
+  if (/^\/tickets\/\d+\/(reply|close)$/.test(p)) return 'tickets:write';
+  if (/^\/tickets\/image\/.+$/.test(p)) return read ? 'tickets:read' : null;
+  if (p === '/quota-request/mine') return read ? 'quota:read' : null;
+  if (p === '/quota-request') return m === 'POST' ? 'quota:write' : null;
+  return null;
+}
 
 export async function ensureApiTables(env: any): Promise<void> {
   const db = env?.DB;
@@ -98,7 +193,8 @@ export function publicKeyRow(r: any) {
     name: String(r.name || ''),
     key: String(r.key_plain || ''),
     prefix: String(r.key_prefix || ''),
-    scopes: String(r.scopes || ''),
+    scopes: effectiveScopes(r.scopes).join(','),
+    scopesList: effectiveScopes(r.scopes),
     allowedOrigins: parseAllowedOrigins(r.allowed_origins),
     enabled: Number(r.enabled) === 1 && !r.revoked_at,
     revoked: !!r.revoked_at,
@@ -117,7 +213,10 @@ export async function listApiKeys(env: any, userId: number) {
 }
 
 /** 创建：明文与哈希都落库，之后列表接口可随时再取回明文复制。 */
-export async function createApiKey(env: any, userId: number, name: string, originsRaw: unknown) {
+export async function createApiKey(env: any, userId: number, name: string, originsRaw: unknown,
+  scopesInput?: unknown) {
+  const scopes = normalizeScopeInput(scopesInput);
+  if (!scopes) throw new Error('invalid_scopes');
   await ensureApiTables(env);
   const plain = API_KEY_PREFIX + randomToken(32);   // nk_ + 64 hex
   const hash = await sha256(plain);
@@ -129,7 +228,7 @@ export async function createApiKey(env: any, userId: number, name: string, origi
     `INSERT INTO api_keys
      (user_id, name, key_hash, key_plain, key_prefix, scopes, allowed_origins, enabled, use_count, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, ?)`
-  ).bind(userId, label, hash, plain, prefix, API_KEY_SCOPES.join(','), origins.join(','), ts).run();
+  ).bind(userId, label, hash, plain, prefix, JSON.stringify(scopes), origins.join(','), ts).run();
   const row: any = await env.DB.prepare('SELECT * FROM api_keys WHERE key_hash = ?').bind(hash).first();
   return { key: plain, record: publicKeyRow(row) };
 }
@@ -170,6 +269,8 @@ export type ApiKeyAuth = {
   keyRow: any;
   prefix: string;
   allowedOrigins: string[];
+  /** 实际生效 scope（legacy 存量 key = 全集） */
+  scopes: string[];
 };
 
 /**
@@ -219,7 +320,8 @@ export async function verifyApiKey(c: any, raw: unknown): Promise<ApiKeyAuth | n
     raw: { id: Number(row.user_id), email: row.email, role: row.role,
            status: row.user_status, quota: row.user_quota },
   };
-  return { user, keyRow: row, prefix: String(row.key_prefix || ''), allowedOrigins: allowed };
+  return { user, keyRow: row, prefix: String(row.key_prefix || ''), allowedOrigins: allowed,
+    scopes: effectiveScopes(row.scopes) };
 }
 
 /** 从 Authorization / X-Noxc-Api-Key 里取 key。 */

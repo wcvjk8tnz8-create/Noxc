@@ -51,6 +51,7 @@ const fmt = (t: number | null) => t ? new Date(t).toLocaleString('zh-CN', { hour
 const statusLabel: Record<string, string> = {
   pending: '待支付 / 处理中', completed: '已完成', failed: '失败', refunded: '已退款',
   cancelled: '已撤销', redeeming: '付款已确认 · 开通中',
+  processing: '转账处理中', settling: '入账处理中', refunding: '退款处理中',
 };
 
 const MOON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.7 14.3A9 9 0 0 1 9.7 3.3 9 9 0 1 0 20.7 14.3Z"/></svg>';

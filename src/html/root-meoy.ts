@@ -22,7 +22,7 @@ export const meoyTopHtml = String.raw`<!doctype html>
 :root{
   --paper:#ffffff;--paper2:#f2f6ff;--card:#fff;--ink:#0a1b33;--body:#3c4a63;
   --muted:#6d7d99;--line:rgba(10,27,51,.13);--line2:rgba(10,27,51,.07);--acc:#0b57d0;--accSoft:#d7e3ff;
-  --blue:#0b57d0;--red:#ba1a1a;--radius:18px;
+  --blue:#0b57d0;--red:#ba1a1a;--radius:10px;
   --serif:"Redaction 35","Noto Serif CJK SC","Songti SC","STSong",Georgia,"Times New Roman",serif;
   --sans:"Redaction 35",-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
   --mono:"Redaction 35",ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;
@@ -54,8 +54,8 @@ a{color:inherit;text-decoration:none}
 .brand i{display:inline-block;width:9px;height:9px;margin-right:10px;border-radius:2px;background:var(--acc);transform:rotate(45deg)}
 .nav{display:flex;gap:24px;margin-left:auto;font-size:13.5px;font-weight:600;color:var(--body)}
 .nav a:hover{color:var(--acc)}
-.lang{display:flex;gap:2px;border:1px solid var(--line2);border-radius:99px;padding:3px;flex-shrink:0}
-.lang button{font:inherit;font-size:12.5px;font-weight:700;color:var(--muted);padding:0 13px;border-radius:99px;cursor:pointer;background:none;border:0;min-height:44px;min-width:44px;display:inline-flex;align-items:center;justify-content:center}
+.lang{display:flex;gap:2px;border:1px solid var(--line2);border-radius:8px;padding:3px;flex-shrink:0}
+.lang button{font:inherit;font-size:12.5px;font-weight:700;color:var(--muted);padding:0 13px;border-radius:8px;cursor:pointer;background:none;border:0;min-height:44px;min-width:44px;display:inline-flex;align-items:center;justify-content:center}
 .lang button.on{background:var(--ink);color:var(--paper)}
 /* ── 主体：单屏居中，不上下滑 ── */
 .hero{flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:0}
@@ -83,7 +83,7 @@ h1 em{font-style:italic;color:var(--acc)}
 .checker button.check:hover{background:var(--acc)}
 /* ── 状态条 ── */
 .status{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:10px;margin-top:18px;font-size:13px;color:var(--muted)}
-.pill{border:1px solid var(--line2);border-radius:99px;padding:6px 15px;font-weight:600}
+.pill{border:1px solid var(--line2);border-radius:8px;padding:6px 15px;font-weight:600}
 .pill b{color:var(--acc);font-family:var(--mono)}
 .pill.live{color:var(--acc);border-color:var(--acc)}
 .pill .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--acc);margin-right:8px}
@@ -203,19 +203,19 @@ body{
 .pill.live{border-color:rgba(27,36,48,.40)}
 .checker{
   background:var(--lg-glass);border:1px solid var(--lg-stroke);
-  border-radius:24px;box-shadow:var(--lg-sh);
+  border-radius:10px;box-shadow:var(--lg-sh);
   backdrop-filter:var(--lg-blur);-webkit-backdrop-filter:var(--lg-blur);
 }
 .checker .field{border-bottom-color:var(--lg-hair)}
 .suffix{border-left-color:var(--lg-hair)}
 .checker button.check{
   background:linear-gradient(150deg,#1b2430,#1b2430);
-  color:#fff;border-radius:18px;
+  color:#fff;border-radius:10px;
   box-shadow:0 12px 26px rgba(27,36,48,.24),inset 0 1px 0 rgba(255,255,255,.30);
 }
 .metrics{
   background:var(--lg-glass);border:1px solid var(--lg-stroke);
-  border-radius:20px;box-shadow:var(--lg-sh);overflow:hidden;
+  border-radius:10px;box-shadow:var(--lg-sh);overflow:hidden;
   backdrop-filter:var(--lg-blur);-webkit-backdrop-filter:var(--lg-blur);
 }
 .metric{border-right-color:var(--lg-hair)}

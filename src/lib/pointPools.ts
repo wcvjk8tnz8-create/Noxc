@@ -23,7 +23,7 @@
  * 之后热路径每个余额查询最多额外 1 row read。
  */
 
-import { UNLIMITED_POINTS } from './points.js';
+import { UNLIMITED_POINTS, PointsInsufficientError } from './points.js';
 import { POINT_DEFAULTS } from './pointDefaults.js';
 
 export type PointPool = 'normal' | 'short';
@@ -123,7 +123,7 @@ export async function getShortPoints(db, userId, shortInitial = SHORT_INITIAL_DE
  */
 export async function addPoolPoints(
   db, userId, pool: PointPool, delta: number, reason: string, detail = '',
-  opts: { isAdmin?: boolean } = {},
+  opts: { isAdmin?: boolean; allowOverdraft?: boolean } = {},
 ): Promise<number> {
   const p = normalizePool(pool);
   const d = Math.trunc(Number(delta) || 0);
@@ -137,16 +137,24 @@ export async function addPoolPoints(
 
   let next: number;
   if (p === POOL_SHORT) {
+    /* 条件原子 UPDATE + RETURNING（与 normal 池同口径）：并发扣减不双花，
+       余额不足整笔不执行并抛错，不再读-算-clamp-写静默少扣。
+       allowOverdraft 只给退款回滚类路径（归零不卡死）。 */
     const cur = await getShortPoints(db, userId);
-    next = Math.max(0, cur + d);
-    await db.prepare(
-      `INSERT INTO short_points (user_id, points, updated_at) VALUES (?,?,?)
-       ON CONFLICT(user_id) DO UPDATE SET points = excluded.points, updated_at = excluded.updated_at`
-    ).bind(userId, next, Date.now()).run();
+    const allow = opts.allowOverdraft ? 1 : 0;
+    const row: any = await db.prepare(
+      `UPDATE short_points
+          SET points = CASE WHEN ? = 1 THEN MAX(0, points + ?) ELSE points + ? END,
+              updated_at = ?
+        WHERE user_id = ? AND (? = 1 OR points + ? >= 0)
+        RETURNING points`
+    ).bind(allow, d, d, Date.now(), userId, allow, d).first();
+    if (!row) throw new PointsInsufficientError(`单字积分不足：需要 ${-d}，当前 ${cur}`);
+    next = Number(row.points);
   } else {
     // 复用既有 addPoints，保证 normal 池的「老用户补偿 / 流水口径」零变化
     const { addPoints } = await import('./points.js');
-    return addPoints(db, userId, d, reason, detail);
+    return addPoints(db, userId, d, reason, detail, { allowOverdraft: opts.allowOverdraft });
   }
   await db.prepare(
     `INSERT INTO point_logs (user_id, delta, balance, reason, detail, pool, created_at)

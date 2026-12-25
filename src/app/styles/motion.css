@@ -96,7 +96,7 @@
   background: hsl(var(--card, 0 0% 100%)) !important;
   color: hsl(var(--foreground, 220 9% 10%)) !important;
   border: 1px solid hsl(var(--border, 220 13% 91%)) !important;
-  border-radius: 14px !important;
+  border-radius: 10px !important;
   padding: 10px 16px !important;
   font-size: 13px !important;
   line-height: 1.45;

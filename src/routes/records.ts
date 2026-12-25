@@ -395,6 +395,13 @@ app.post('/subdomains/:id/verify', async (c) => {
   if (!hostRes.ok) return fail(c, hostRes.error);
   // 根域名作用域下不允许直接占用根域名本身（@ / 空）
   if (scope === 'root' && hostRes.host === '@') return fail(c, '根域名验证请填写具体主机名，如 _vercel');
+  /* 根作用域只能写单标签下划线验证名（_vercel / _acme-challenge 等）：
+     任意 host 会把锁定 TXT 写到他人子域名下（如 alice / _acme-challenge.alice），
+     受害者删不掉且被 verify_lock 阻断。 */
+  const presetHosts = new Set(VERIFY_PRESETS.map((p) => p.host).filter(Boolean));
+  if (scope === 'root' && !/^_[a-z0-9][a-z0-9-]*$/.test(hostRes.host) && !presetHosts.has(hostRes.host)) {
+    return fail(c, '根域名验证的主机名只能是单标签验证名，如 _vercel、_acme-challenge');
+  }
 
   // 同一记录名上已存在锁定的验证记录 → 拒绝抢占
   const locked = await c.env.DB.prepare(

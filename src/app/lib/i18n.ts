@@ -817,7 +817,7 @@ export function mountLangSwitch(): void {
     const sw = wrap.firstElementChild as HTMLElement;
     sw.setAttribute('data-lang-fallback', '1');
     sw.style.cssText = 'position:fixed;right:14px;top:14px;z-index:9999;background:rgba(255,255,255,.92);' +
-      'border:1px solid rgba(0,0,0,.12);border-radius:99px;padding:3px 7px;box-shadow:0 4px 18px rgba(0,0,0,.12)';
+      'border:1px solid rgba(0,0,0,.12);border-radius:8px;padding:3px 7px;box-shadow:0 4px 18px rgba(0,0,0,.12)';
     (host as HTMLElement).appendChild(sw);
   }
   syncButtons();

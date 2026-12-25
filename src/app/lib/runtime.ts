@@ -10,13 +10,40 @@ import { takePrefetched, waitPrefetched, invalidatePrefetch } from './prefetch';
 import { mountAdRenewalGate } from './adRenewalGate';
 export { mountAdRenewalGate };
 import { mountAdPromo } from './adPromo';
+import { trapModal } from './modalTrap';
+export { trapModal };
+export type { TrapRelease } from './modalTrap';
+
+/* 共用 #modal 的焦点陷阱状态：openModal / showDialog 互相覆盖时保留
+   最初的触发元素，closeModal / 切页时 release 并回焦。 */
+let modalTrapRelease: ((opts?: { restoreFocus?: boolean }) => void) | null = null;
+let modalTrigger: HTMLElement | null = null;
+function armModalTrap(box: HTMLElement, initialFocus?: string) {
+  const overwriting = !!modalTrapRelease;
+  if (modalTrapRelease) modalTrapRelease({ restoreFocus: false });
+  modalTrapRelease = trapModal(box, {
+    onEscape: () => closeModal(),
+    initialFocus,
+    trigger: overwriting ? modalTrigger : undefined,
+    onTrigger: (el) => { modalTrigger = el; },
+  });
+}
+function releaseModalTrap(restoreFocus = true) {
+  if (modalTrapRelease) modalTrapRelease({ restoreFocus });
+  modalTrapRelease = null;
+  modalTrigger = null;
+}
 
 /* SPA 切页清理注册表：document / window 事件与定时器都登记在这里 */
 let cleanups: Array<() => void> = [];
 export function cleanupPage() {
   for (const f of cleanups) { try { f(); } catch {} }
   cleanups = [];
+  /* 切页后 #modal 随页面卸载，陷阱监听必须一并注销，否则新页 Tab 被旧陷阱吞掉 */
+  releaseModalTrap(false);
 }
+/** 页面控制器登记切页清理（弹窗陷阱 release、body 上自挂的遮罩移除等） */
+export function onCleanup(fn: () => void) { cleanups.push(fn); }
 function track(target: any, type: string, fn: any, opts?: any) {
   target.addEventListener(type, fn, opts);
   cleanups.push(() => { try { target.removeEventListener(type, fn, opts); } catch {} });
@@ -24,6 +51,9 @@ function track(target: any, type: string, fn: any, opts?: any) {
 const __docOn = (type: string, fn: any, opts?: any) => track(document, type, fn, opts);
 /** 供各页面控制器注册 document 级事件：随 SPA 切页自动注销，避免重复监听累积 */
 export const onDoc = __docOn;
+/** window 级事件 / 定时器同样登记切页清理，页面控制器不要裸 addEventListener/setInterval */
+export const onWin = (type: string, fn: any, opts?: any) => track(window, type, fn, opts);
+export const pageInterval = (fn: any, ms?: number) => __setInterval(fn, ms);
 const __winOn = (type: string, fn: any, opts?: any) => track(window, type, fn, opts);
 const __setInterval = (fn: any, ms?: number) => {
   const id = setInterval(fn, ms);
@@ -180,10 +210,15 @@ function debtEsc(v: any): string {
   } as Record<string, string>)[ch]);
 }
 
+let debtTrapRelease: ((opts?: { restoreFocus?: boolean }) => void) | null = null;
+let debtTrigger: HTMLElement | null = null;
 function removeDebtOverlay(): void {
   const el = document.getElementById(DEBT_OVERLAY_ID);
   if (el) el.remove();
   document.body.style.overflow = '';
+  if (debtTrapRelease) debtTrapRelease();
+  debtTrapRelease = null;
+  debtTrigger = null;
 }
 
 function renderDebtOverlay(d: DebtView): void {
@@ -192,6 +227,9 @@ function renderDebtOverlay(d: DebtView): void {
   if (!el) {
     el = document.createElement('div');
     el.id = DEBT_OVERLAY_ID;
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-modal', 'true');
+    el.setAttribute('aria-label', '需要先付回能量');
     el.style.cssText = 'position:fixed;inset:0;z-index:2147483647;display:flex;' +
       'align-items:center;justify-content:center;padding:16px;overflow:auto;' +
       'background:rgba(8,10,14,.94);backdrop-filter:blur(6px);';
@@ -201,17 +239,17 @@ function renderDebtOverlay(d: DebtView): void {
   const rows = orders.map((o) => {
     const label = o.paybackUrl ? '继续付回' : '去付回';
     return '<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;' +
-      'padding:10px 12px;border:1px solid #2c3440;border-radius:14px;margin-top:8px">' +
+      'padding:10px 12px;border:1px solid #2c3440;border-radius:10px;margin-top:8px">' +
       '<div style="min-width:0"><div style="font-size:13px"><b>' + debtEsc(o.amount) +
       ' 能量</b> <span style="color:#8b95a5">· 当时扣 ' + debtEsc(o.points) + ' 积分</span></div>' +
       '<div class="mono" style="font-size:11px;color:#8b95a5;word-break:break-all">' +
       debtEsc(o.orderId) + '</div></div>' +
       '<button class="btn sm" data-debt-pay="' + debtEsc(o.orderId) + '" ' +
-      'style="flex:none;border-radius:999px;white-space:nowrap">' + label + ' →</button></div>';
+      'style="flex:none;border-radius:8px;white-space:nowrap">' + label + ' →</button></div>';
   }).join('');
 
   el.innerHTML = '<div style="width:min(560px,100%);background:#161a20;color:#f3f5f8;' +
-    'border:1px solid #2c3440;border-radius:24px;padding:22px;' +
+    'border:1px solid #2c3440;border-radius:10px;padding:22px;' +
     'box-shadow:0 24px 80px rgba(0,0,0,.5)">' +
     '<div style="font-size:12px;letter-spacing:.08em;color:#8b95a5">NOXC · 暂时性限制</div>' +
     '<h2 style="margin:8px 0 6px;font-size:21px">需要先付回能量</h2>' +
@@ -224,8 +262,8 @@ function renderDebtOverlay(d: DebtView): void {
     '<div style="margin-top:10px;max-height:44vh;overflow:auto">' + (rows ||
       '<div style="font-size:13px;color:#8b95a5">正在整理订单…</div>') + '</div>' +
     '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px">' +
-    '<button class="btn primary" id="noxcDebtPayAll" style="border-radius:999px">立即付回 →</button>' +
-    '<button class="btn ghost" id="noxcDebtCheck" style="border-radius:999px">我已付回，检查状态</button>' +
+    '<button class="btn primary" id="noxcDebtPayAll" style="border-radius:8px">立即付回 →</button>' +
+    '<button class="btn ghost" id="noxcDebtCheck" style="border-radius:8px">我已付回，检查状态</button>' +
     '</div>' +
     '<p style="margin:14px 0 0;font-size:12px;line-height:1.6;color:#8b95a5">' +
     '每笔订单对应一张 NodeLoc 收银台，请逐笔付回。付回后点「检查状态」，服务端会' +
@@ -251,6 +289,12 @@ function renderDebtOverlay(d: DebtView): void {
     (b as HTMLElement).onclick = () => void goPay((b as HTMLElement).getAttribute('data-debt-pay') || undefined);
   });
   (el.querySelector('#noxcDebtPayAll') as HTMLElement | null)!.onclick = () => void goPay();
+  /* 强制闸门：只加焦点陷阱，不给 Esc 关闭（故意不可关闭，勿改） */
+  if (debtTrapRelease) debtTrapRelease({ restoreFocus: false });
+  debtTrapRelease = trapModal(el, {
+    trigger: debtTrigger || undefined,
+    onTrigger: (t) => { debtTrigger = t; },
+  });
   (el.querySelector('#noxcDebtCheck') as HTMLElement | null)!.onclick = async () => {
     setMsg('正在向 NodeLoc 查单…');
     const r = await debtRequest('/api/energy/debt/check', {});
@@ -743,7 +787,8 @@ export function fmtDate(ts) {
 }
 
 export function copyText(t) {
-  navigator.clipboard?.writeText(t).then(() => toast('已复制'), () => toast('复制失败', 'err'));
+  if (!navigator.clipboard?.writeText) { toast('当前环境不支持自动复制，请手动复制', 'err'); return; }
+  navigator.clipboard.writeText(t).then(() => toast('已复制'), () => toast('复制失败', 'err'));
 }
 
 /** 配额显示：负数（或管理员）显示 ∞ */
@@ -843,15 +888,20 @@ export function openModal(title, html) {
   const box = m.querySelector('.modal-card') || m.querySelector('.box');
   if (!box) return;
   box.innerHTML = `<h2>${esc(title)}</h2>${html}`;
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-modal', 'true');
+  box.setAttribute('aria-label', String(title || ''));
   // 上一次关闭动画可能还没走完，先复位再打开；
   // 同时作废旧的延时回调，否则它会在 240ms 后把这个新弹窗一起关掉。
   m.classList.remove('closing');
   delete (m as HTMLElement).dataset.closeToken;
   m.classList.add('show');
+  armModalTrap(box as HTMLElement);
 }
 export function closeModal() {
   const m = document.getElementById('modal');
   if (!m || !m.classList.contains('show') || m.classList.contains('closing')) return;
+  releaseModalTrap();   // 回焦到打开弹窗的触发元素
   // 保留 .show 直到退出动画播完：直接移除会触发 display:none，弹窗是硬切消失
   m.classList.add('closing');
   const token = String(Date.now()) + Math.random().toString(36).slice(2, 7);
@@ -903,11 +953,18 @@ export function showDialog(opts: {
       ${opts.onReload ? `<button class="btn ghost" id="dlgReload" type="button">${esc(reloadText)}</button>` : ''}
       <button class="btn primary" id="dlgOk" type="button">${esc(okText)}</button>
     </div>`;
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-modal', 'true');
+  box.setAttribute('aria-label', title);
+  /* 与 openModal 一致清掉关闭动画状态：否则 closeModal 后 240ms 内弹出的
+     反馈会被旧的延时回调一起关掉（闪现消失）。 */
+  m.classList.remove('closing');
+  delete (m as HTMLElement).dataset.closeToken;
   m.classList.add('show');
+  armModalTrap(box as HTMLElement, '#dlgOk');
   const ok = document.getElementById('dlgOk');
   if (ok) {
     ok.onclick = () => closeModal();
-    (ok as HTMLButtonElement).focus();
   }
   const reload = document.getElementById('dlgReload');
   if (reload && opts.onReload) {
@@ -1977,10 +2034,10 @@ export async function mountShell(active, opt: {
   };
   __docOn('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && String(e.key).toLowerCase() === 'k') {
-      e.preventDefault();
       const el = document.getElementById('label') || document.getElementById('qName') || document.getElementById('whoisName');
-      if (el) { el.focus(); el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
-      else location.href = '/dashboard';
+      if (!el) return;   // 本页没有搜索框：不拦截、不跳走，未保存编辑不丢
+      e.preventDefault();
+      el.focus(); el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
   });
 

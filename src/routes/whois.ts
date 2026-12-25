@@ -260,11 +260,11 @@ async function partnerWhois(c: any, raw: string, proot: string, cfg: any) {
   const lk: any = (pub.skipped || !pub.ok)
     ? await partnerWhoisLookup(c.env, raw, cfg) : null;
 
+  const isMine = !!(u && lk?.mirror && Number(lk.mirror.user_id) === Number(u.id));
   const maskHolder = (email: any) => {
     const e = String(email || '').trim();
     if (!e) return null;
-    const mine = !!(u && lk?.mirror && Number(lk.mirror.user_id) === Number(u.id));
-    if (isAdmin || mine) return e;
+    if (isAdmin || isMine) return e;
     if (mode === 'none') return null;
     if (mode === 'full') return e;
     return maskEmail(e);
@@ -301,7 +301,7 @@ async function partnerWhois(c: any, raw: string, proot: string, cfg: any) {
         registry: pub.registry || '',
         consoleUrl: String(cfg.consoleUrl || ''),
       };
-      await setCached(c.env.DB, cacheKey, data);
+      if (!isMine) await setCached(c.env.DB, cacheKey, data);   // 本人完整邮箱不入共享缓存
     }
   } else if (lk?.ok && lk.domain) {
     const d = lk.domain;
@@ -322,7 +322,7 @@ async function partnerWhois(c: any, raw: string, proot: string, cfg: any) {
       manageable: !!d.manageable,
       consoleUrl: String(cfg.consoleUrl || ''),
     };
-    await setCached(c.env.DB, cacheKey, data);
+    if (!isMine) await setCached(c.env.DB, cacheKey, data);
   } else if (lk?.mirror) {
     /* 公开端点不可用、代查也失败但本地有镜像 → 明确标非权威，不冒充成功 */
     const ts = Number(lk.mirror.local_created_at || lk.mirror.mirror_at || 0);

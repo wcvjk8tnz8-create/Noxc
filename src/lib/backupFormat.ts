@@ -42,6 +42,8 @@ export const SENSITIVE_SETTING_KEYS = new Set([
   'spaceship_api_key', 'spaceship_api_secret',
   'anyns_api_token', 'seus_api_token',
   'cf_api_token',
+  'nl_pay_token', 'nl_pay_epay_key', 'nl_pay_platform_public_key',
+  'nodeloc_oauth_profiles', 'github_oauth_profiles',
 ]);
 
 /** 内部运行态 key：不是「站点设置」，导出不带、导入忽略，避免把旧快照/迁移标记灌回来 */

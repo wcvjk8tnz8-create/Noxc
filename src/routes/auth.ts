@@ -145,11 +145,8 @@ app.post('/login', async (c) => {
     return fail(c, '此账号由 NodeLoc 登录创建，请使用「使用 NodeLoc 登录」', 403);
   }
   if (blockedEmailDomain(mail)) {
-    try {
-      await c.env.DB.prepare(
-        "UPDATE users SET status = 'banned', ban_reason = ? WHERE email = ? AND role <> 'admin' AND status <> 'banned'"
-      ).bind('违规注册：一次性 / 非公开邮箱域名', mail).run();
-    } catch { /* 表结构异常时也不放行 */ }
+    /* 只拒绝登录、不改账号状态：密码未验证前写 banned，等于任何人
+       知道邮箱就能用任意密码把存量账号封掉。 */
     return fail(c, BLOCKED_EMAIL_MESSAGE, 403);
   }
 

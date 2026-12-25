@@ -49,7 +49,9 @@ check(/AD_PERIOD_MS = 30 \* 24 \* 60 \* 60 \* 1000/.test(lib) && AD_PERIOD_MS ==
 check(/expires_at > \?/.test(route) && /sweepExpiredAds/.test(route),
   'A3 展示接口自带 expires_at > now，cron 晚跑也不漏过期广告');
 check(idx.includes("app.use('/api/*', async (c, next) => {") &&
-  idx.includes('AD_RENEWAL_CODE') && idx.includes('hasPendingRenewal'),
+  idx.includes('checkAdGate') &&
+  read('src/middleware/gates.ts').includes('AD_RENEWAL_CODE') &&
+  read('src/middleware/gates.ts').includes('hasPendingRenewal'),
   'A4 服务端硬闸门挂在 /api/*，绕过前端也返回 403 ADS_RENEWAL_REQUIRED');
 check(runtime.includes("data.code === 'ADS_RENEWAL_REQUIRED'") && !runtime.includes('void mountAdRenewalGate(true)'),
   'A5 · Z.115 api.req 识别闸门码但不再重挂弹窗');
@@ -160,19 +162,36 @@ class MemDB {
       return done(1, id);
     }
     if (/^UPDATE ADS SET STATUS = 'OFF'/.test(s)) {
-      const id = Number(a[a.length - 1]); const x = ads.find((y) => y.id === id);
-      if (x) { x.status = 'off'; x.decision_pending = 0; x.updated_at = Number(a[a.length - 2]); }
-      return done(x ? 1 : 0);
+      /* decline: [ts,id,uid,expires] 守卫 expired+pending+expires；
+         off: [ts,id,uid,status,expires] 守卫 status+expires；admin/create-fail: [ts,id] */
+      const x = ads.find((y) => y.id === Number(a[1]));
+      if (!x) return done(0);
+      if (s.includes("STATUS = 'EXPIRED'") &&
+          !(x.status === 'expired' && Number(x.decision_pending) === 1 && Number(x.expires_at) === Number(a[3]))) return done(0);
+      if (s.includes('STATUS = ?') &&
+          !(x.status === String(a[3]) && Number(x.expires_at) === Number(a[4]))) return done(0);
+      x.status = 'off'; x.decision_pending = 0; x.updated_at = Number(a[0]);
+      return done(1);
+    }
+    if (/^UPDATE ADS SET STATUS = \?, DECISION_PENDING = \?/.test(s)) {
+      /* 续期扣款失败 CAS 回滚: [status,decision,expires,renewed,ts,id,newExpires] */
+      const x = ads.find((y) => y.id === Number(a[5]));
+      if (!x || Number(x.expires_at) !== Number(a[6])) return done(0);
+      x.status = String(a[0]); x.decision_pending = Number(a[1]);
+      x.expires_at = Number(a[2]); x.renewed_at = a[3]; x.updated_at = Number(a[4]);
+      return done(1);
     }
     if (/^UPDATE ADS SET LOGO_URL/.test(s)) {
       const x = ads.find((y) => y.id === Number(a[5]));
-      if (x) { x.logo_url = String(a[0]); x.title = String(a[1]); x.copy = String(a[2]); x.link = String(a[3]); }
-      return done(x ? 1 : 0);
+      if (x && x.status !== 'off') { x.logo_url = String(a[0]); x.title = String(a[1]); x.copy = String(a[2]); x.link = String(a[3]); }
+      return done(x && x.status !== 'off' ? 1 : 0);
     }
     if (/^UPDATE ADS SET STATUS = 'ACTIVE', DECISION_PENDING = 0/.test(s)) {
+      /* 续期 CAS: [expires,ts,ts,id,uid,oldExpires]，守卫 status<>'off' + expires=old */
       const x = ads.find((y) => y.id === Number(a[3]));
-      if (x) { x.status = 'active'; x.decision_pending = 0; x.expires_at = Number(a[0]); x.renewed_at = Number(a[1]); }
-      return done(x ? 1 : 0);
+      if (!x || x.status === 'off' || Number(x.expires_at) !== Number(a[5])) return done(0);
+      x.status = 'active'; x.decision_pending = 0; x.expires_at = Number(a[0]); x.renewed_at = Number(a[1]);
+      return done(1);
     }
     if (/^DELETE FROM ADS WHERE ID = \?/.test(s)) {
       const i = ads.findIndex((x) => x.id === Number(a[0]));

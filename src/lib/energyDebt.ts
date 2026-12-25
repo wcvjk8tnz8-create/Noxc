@@ -5,7 +5,7 @@
  * **任何功能都不可用**，直到付回等量能量（或站长确认线下追回）。
  * 付回完成 / 撤销 / 确认追回后自动解除，不是永久封禁。
  *
- * 判定口径：存在 kind='out' 且状态为 pending / completed / disputed 的订单。
+ * 判定口径：存在 kind='out' 且状态为 pending / processing / completed / disputed 的订单。
  *   · 付回单（kind='refund'）只有被服务端查单确认完成，原单才会变成
  *     refunded，届时自然不再命中；只生成收银台不算还清。
  *   · 管理员豁免（否则站长自己进不了后台解除）。
@@ -92,7 +92,7 @@ async function loadDebtorSet(env: any): Promise<Set<number>> {
   try {
     const { results } = await env.DB.prepare(
       `SELECT DISTINCT user_id FROM nodeloc_energy_orders
-        WHERE kind = 'out' AND status IN ('pending','completed','disputed')`
+        WHERE kind = 'out' AND status IN ('pending','processing','completed','disputed')`
     ).all();
     for (const r of (results || []) as any[]) {
       const id = Number(r?.user_id);
@@ -132,15 +132,15 @@ export async function getEnergyDebt(env: any, userId: number, role = ''): Promis
       `SELECT o.order_id, o.amount, o.points, o.status, o.created_at, o.to_username,
               (SELECT r.order_id FROM nodeloc_energy_orders r
                 WHERE r.refund_of = o.order_id AND r.kind = 'refund'
-                  AND r.status IN ('pending','completed')
+                  AND r.status IN ('pending','settling','completed')
                 ORDER BY r.created_at DESC LIMIT 1) AS payback_order_id,
               (SELECT r.payment_url FROM nodeloc_energy_orders r
                 WHERE r.refund_of = o.order_id AND r.kind = 'refund'
-                  AND r.status IN ('pending','completed')
+                  AND r.status IN ('pending','settling','completed')
                 ORDER BY r.created_at DESC LIMIT 1) AS payback_url
          FROM nodeloc_energy_orders o
         WHERE o.user_id = ? AND o.kind = 'out'
-          AND o.status IN ('pending','completed','disputed')
+          AND o.status IN ('pending','processing','completed','disputed')
         ORDER BY o.created_at DESC LIMIT 100`
     ).bind(Number(userId)).all();
     const orders: DebtOrder[] = (results || []).map((o: any) => ({

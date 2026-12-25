@@ -120,6 +120,7 @@ export default function RegisterPage() {
       alive = false;
       delete (window as any).__TD_WIZARD_DONE;
       delete (window as any).__TD_CAPTCHA_OPEN__;
+      delete (window as any).__TD_CAPTCHA_CLOSE__;
       cleanupPage();
     };
   }, []);
@@ -142,7 +143,11 @@ export default function RegisterPage() {
 
   const goConfirm = () => {
     const s = readForm();
-    if (!s.label) { setStep(2); return; }
+    if (!s.label || !s.note) {
+      setStep(2);
+      document.getElementById(!s.label ? 'label' : 'note')?.focus();
+      return;
+    }
     setSummary(s);
     setStep(3);
   };
@@ -209,7 +214,7 @@ export default function RegisterPage() {
               <span className="reg-count" id="labelCount">{count} / 63</span>
               <div className="root-picker" id="rootPicker" data-no-i18n>
                 <button type="button" className="root-picker-btn" id="rootPickerBtn"
-                        aria-haspopup="listbox" aria-expanded="false" title="选择根域名">
+                        aria-haspopup="listbox" aria-expanded="false" aria-controls="rootPickerMenu" title="选择根域名">
                   <span className="root-dot">.</span><span id="rootDomain"></span>
                   <svg className="root-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
                 </button>

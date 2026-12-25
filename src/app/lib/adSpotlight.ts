@@ -48,12 +48,12 @@ function safeImg(v: any): string {
 const CSS = `
 #${ROOT_ID},#${MINI_ID}{box-sizing:border-box;font-family:inherit}
 #${ROOT_ID}{position:fixed;right:18px;bottom:18px;z-index:2147483000;width:min(340px,calc(100vw - 24px));
-  background:#141a28;border:1px solid #2b3852;border-radius:14px;padding:12px;
+  background:#141a28;border:1px solid #2b3852;border-radius:10px;padding:12px;
   box-shadow:0 12px 40px rgba(0,0,0,.45);color:#e8eefb}
 #${ROOT_ID}[data-min="1"]{display:none}
 #${ROOT_ID} .nas-head{display:flex;align-items:center;justify-content:space-between;gap:8px;
   font-size:10.5px;color:#8a9ab8;margin-bottom:9px}
-#${ROOT_ID} .nas-tag{color:#f2c14e;border:1px solid rgba(242,193,78,.45);border-radius:999px;padding:2px 7px}
+#${ROOT_ID} .nas-tag{color:#f2c14e;border:1px solid rgba(242,193,78,.45);border-radius:8px;padding:2px 7px}
 #${ROOT_ID} .nas-close{border:0;background:transparent;color:#8a9ab8;font-size:15px;line-height:1;
   cursor:pointer;padding:2px 6px;border-radius:6px;min-width:28px;min-height:28px}
 #${ROOT_ID} .nas-close:hover{color:#e8eefb;background:rgba(255,255,255,.06)}
@@ -75,7 +75,7 @@ const CSS = `
   animation:nas-fill ${AD_SPOT_INTERVAL_MS}ms linear forwards}
 @keyframes nas-fill{from{width:0}to{width:100%}}
 #${MINI_ID}{position:fixed;right:18px;bottom:18px;z-index:2147483000;font-size:11px;min-height:28px;
-  color:#f2c14e;background:#141a28;border:1px solid rgba(242,193,78,.45);border-radius:999px;
+  color:#f2c14e;background:#141a28;border:1px solid rgba(242,193,78,.45);border-radius:8px;
   padding:6px 12px;cursor:pointer}
 #${MINI_ID}[data-hidden="1"]{display:none}
 @media (prefers-reduced-motion: reduce){#${ROOT_ID} .nas-bar i{animation:none;width:100%}}
