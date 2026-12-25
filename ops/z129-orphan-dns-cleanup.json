@@ -1,5 +1,5 @@
 {
-  "at": "2026-12-26 03:10:26 CST",
+  "at": "2026-12-26 03:20:25 CST",
   "target": "een@muse.ai",
   "releasedAt": 1798177046359,
   "targetFqdns": 60,
@@ -32,11 +32,21 @@
     "xnzj.ccwu.cc"
   ],
   "zoneLookup": {
-    "meoy.top": "not-visible",
+    "meoy.top": "configured-id",
     "nloc.im": "not-visible",
     "v-1.top": "not-visible",
     "noxc.cc": "not-visible",
     "noxc.uk": "not-visible"
+  },
+  "configuredZoneSources": [
+    "settings.cf_zone_ids_extra:1"
+  ],
+  "configuredRootBackends": {
+    "noxc.uk": "spaceship",
+    "v-1.top": "spaceship",
+    "meoy.top": "anyns",
+    "noxc.cc": "spaceship",
+    "nloc.im": "spaceship"
   },
   "d1Check": {
     "user": {
@@ -49,11 +59,11 @@
     "orphanDnsRows": 0
   },
   "warnings": [
-    "找不到 meoy.top 的 Zone（账号可见清单里没有该后缀），跳过该后缀的远端记录",
-    "找不到 nloc.im 的 Zone（账号可见清单里没有该后缀），跳过该后缀的远端记录",
-    "找不到 v-1.top 的 Zone（账号可见清单里没有该后缀），跳过该后缀的远端记录",
-    "找不到 noxc.cc 的 Zone（账号可见清单里没有该后缀），跳过该后缀的远端记录",
-    "找不到 noxc.uk 的 Zone（账号可见清单里没有该后缀），跳过该后缀的远端记录"
+    "meoy.top → GET /zones/ef3f07172defbb4abd34a1d63cf9cc20/dns_records?per_page=100&page=1 → Authentication error",
+    "找不到 nloc.im 的 Zone ID（后端 spaceship，已配置 1 个、可见 22 个），跳过该后缀的远端记录",
+    "找不到 v-1.top 的 Zone ID（后端 spaceship，已配置 1 个、可见 22 个），跳过该后缀的远端记录",
+    "找不到 noxc.cc 的 Zone ID（后端 spaceship，已配置 1 个、可见 22 个），跳过该后缀的远端记录",
+    "找不到 noxc.uk 的 Zone ID（后端 spaceship，已配置 1 个、可见 22 个），跳过该后缀的远端记录"
   ],
   "db": "subdomain-hub-db",
   "dbId": "e2838b5d-d9d0-489c-817a-c6e8275ea869"
