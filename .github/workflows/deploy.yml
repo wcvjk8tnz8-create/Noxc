@@ -411,6 +411,10 @@ jobs:
       # 合作方深度接入：默认隐藏、联调通过才显示、代注册与本地镜像
       - name: 合作方接入与镜像域名回归
         run: npx tsx scripts/partner-api-regression.ts
+      # Z.128：开放登录申请 + AI 审核真跑回归（node:sqlite，须留在 Node 24 段）
+      - name: 开放登录申请与 AI 审核回归
+        run: npx tsx scripts/z128-open-login-regression.ts
+
       - name: 切回 Node 20（构建与部署沿用既有版本）
         uses: actions/setup-node@v4
         with:
@@ -464,10 +468,6 @@ jobs:
       # Z.110：DNS 记录类型按 AnyNS / Spaceship 面板实拍对齐
       - name: DNS 记录类型实拍对齐回归
         run: npx tsx scripts/z110-record-types-regression.ts
-
-      # Z.128：开放登录（所有人可申请接入 Noxc OAuth，AI 自动审核）
-      - name: 开放登录申请与 AI 审核回归
-        run: npx tsx scripts/z128-open-login-regression.ts
 
       # Z.127：被驳回域名释放（不占名、别人可注册）
       - name: 驳回域名释放回归

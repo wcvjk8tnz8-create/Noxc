@@ -227,6 +227,9 @@ check(aiCalls >= 3, `A11 三次申请都真发了 AI 网关请求（实测 ${aiC
     'D7 独立形态层作用域收口，不污染其它页');
   check(/z128-open-login-regression\.ts/.test(ci) && /Z\.128/.test(read('scripts/health-check.ts')),
     'D8 专项回归与 health 防回流都接上');
+  check(ci.indexOf('z128-open-login-regression.ts') > ci.indexOf('切换 Node 24')
+    && ci.indexOf('z128-open-login-regression.ts') < ci.indexOf('切回 Node 20（构建与部署沿用既有版本）'),
+    'D10b 真跑回归留在 CI 的 Node 24 段（node:sqlite 在 Node 20 不存在）');
   check(/z128-open-login-audit\.py/.test(ci) && /'\/open-login'/.test(read('scripts/z117-fullsite-audit.py')),
     'D10 浏览器验收挂 CI 且全站巡检覆盖新路由');
   check(/'开放登录': 'Open Login'/.test(read('src/app/lib/i18n.ts'))

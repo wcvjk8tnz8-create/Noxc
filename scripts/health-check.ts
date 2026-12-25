@@ -2651,6 +2651,10 @@ check(/CFBundleURLTypes/.test(read('scripts/flutter-platform-patch.py')),
     'Z.128 独立页含申请 / 授权记录 / 接口地址三块');
   check(/z128-open-login-regression\.ts/.test(read('.github/workflows/deploy.yml')),
     'Z.128 专项回归挂进 CI');
+  const ci128 = read('.github/workflows/deploy.yml');
+  check(ci128.indexOf('z128-open-login-regression.ts') > ci128.indexOf('切换 Node 24')
+    && ci128.indexOf('z128-open-login-regression.ts') < ci128.indexOf('切回 Node 20（构建与部署沿用既有版本）'),
+    'Z.128 真跑回归在 CI 的 Node 24 段（node:sqlite 需要 22.5+）');
   check(/z128-open-login-audit\.py/.test(read('.github/workflows/deploy.yml'))
     && /'\/open-login'/.test(read('scripts/z117-fullsite-audit.py')),
     'Z.128 浏览器验收与全站巡检都覆盖开放登录页');
