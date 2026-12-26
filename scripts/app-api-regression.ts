@@ -474,8 +474,12 @@ check([...schemaEps].every((k) => eps[k]), `schema 引用的 ${schemaEps.size} �
    不消费这两个契约：
      · /api/auth/login/code  ：网页登录页的「邮箱验证码登录」面板专用。
    App 契约是 JSON schema 渲染器，承载不了浏览器侧 OAuth 会话换取。 */
+/* Z.135：后台「数据存储」四个写端点只由经典控制台调用（双源配置、
+   连通性、故障切换、CSV 汇入）；原生 App 是用户端，不做后台数据迁移。 */
 const webOnlyWrites = new Set([
   '/api/tickets/upload', '/api/auth/login/code',
+  '/api/admin/datastore/config', '/api/admin/datastore/test',
+  '/api/admin/datastore/failover', '/api/admin/datastore/import',
 ]);
 for (const wp of webOnlyWrites) {
   check(!!realRoutes[wp], `Web 专属端点 ${wp} 确实存在（豁免不是写错路径）`);
@@ -487,6 +491,12 @@ const ticketUploadSrc = read('src/routes/tickets.ts');
 check(/app\.post\('\/upload'/.test(ticketUploadSrc)
   && /c\.req\.formData\(\)/.test(ticketUploadSrc),
   'Web 专属端点确为 multipart 文件上传（App JSON 契约无法承载）');
+const dsRoute = read('src/routes/dataStore.ts');
+const dsLegacy = read('src/app/legacy/admin.ts');
+check(['/config', '/test', '/failover', '/import'].every((s) => dsRoute.includes(`app.post('${s}'`))
+  && ['/api/admin/datastore/config', '/api/admin/datastore/test',
+      '/api/admin/datastore/failover', '/api/admin/datastore/import'].every((s) => dsLegacy.includes(s)),
+  'Z.135 数据存储写端点确有服务端路由与后台页面调用点（不靠放宽 App 契约）');
 const allWriteRoutes = Object.keys(realRoutes).filter((r) =>
   r.startsWith('/api/') &&
   [...realRoutes[r]].some((m) => m !== 'GET') &&

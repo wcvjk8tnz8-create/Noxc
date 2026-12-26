@@ -525,6 +525,7 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
     settings: ['站点品牌', '值'],
     partner: ['合作方接入 · Zerexa', '配置'],
     backup: ['数据备份', '导出 / 重新汇入'],
+    datastore: ['数据存储', 'D1 / Supabase · CSV 汇出汇入'],
     ips: ['IP', '账号数', '邮箱', '最近注册', '状态', '操作'],
     emailreq: ['邮箱', '理由 / 联系方式', '状态', '时间', '操作'],
     quotareq: ['申请人', '当前配额', '已用域名', '申请理由', '状态', '时间', '操作'],
@@ -993,6 +994,230 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
       return;
     }
   
+    /* ── Z.135 · 数据存储：D1 / Supabase 双源并存、后台填凭据与 SQL 库名、
+       CSV 自由汇出汇入、按表渐进迁移、D1 故障自动切换 ── */
+    if (tab === 'datastore') {
+      tb.innerHTML = `<tr><td colspan="2">
+        <div style="display:grid;gap:14px;max-width:900px">
+          <div class="card" style="padding:16px 18px">
+            <div style="font-weight:800;font-size:15px;margin-bottom:6px">当前主数据源 · 两个源始终并存</div>
+            <div class="hint" style="margin-bottom:12px">切换只改「主源」标记，不删除另一边配置，随时可切回；已迁移的表才真正走 Supabase 读路径。</div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+              <label class="field" style="margin:0;flex:1;min-width:170px"><span>主数据源</span>
+                <select id="dsActive"><option value="d1">D1（SQLite）</option><option value="supabase">Supabase（PostgreSQL）</option></select></label>
+              <label class="field" style="margin:0;flex:1;min-width:170px"><span>备用源</span>
+                <select id="dsFallback"><option value="supabase">Supabase</option><option value="d1">D1</option><option value="none">不自动切换</option></select></label>
+              <label class="hint" style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer">
+                <input type="checkbox" id="dsAuto" style="width:15px;height:15px"> D1 故障自动切到 Supabase</label>
+            </div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px">
+              <button class="btn sm primary" id="dsSaveMode">保存数据源设置</button>
+              <button class="btn sm" id="dsHealth">两源健康探测</button>
+              <button class="btn sm" id="dsTestD1">测 D1</button>
+              <button class="btn sm" id="dsTestSb">测 Supabase</button>
+              <button class="btn sm" id="dsFailover">立即切换到另一源</button>
+            </div>
+            <div id="dsStatus" class="hint" style="margin-top:10px;white-space:pre-wrap;line-height:1.7"></div>
+          </div>
+
+          <div class="card" style="padding:16px 18px">
+            <div style="font-weight:800;font-size:15px;margin-bottom:6px">Supabase 接入配置（存后台，不写环境变量）</div>
+            <div class="hint" style="margin-bottom:12px">URL、密钥、Project Ref 与 <b>SQL 库名</b>都保存进 settings 表，Worker 环境变量一个都不用加。密钥只显示「已配置」，留空 = 保持原值，填 <code>clear</code> 才清空。</div>
+            <div style="display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(230px,1fr))">
+              <div class="field" style="margin:0"><label>Supabase URL</label><input id="dsUrl" placeholder="https://xxxx.supabase.co"></div>
+              <div class="field" style="margin:0"><label>Project Ref（20 位）</label><input id="dsRef" placeholder="abcdefghijklmnopqrst"></div>
+              <div class="field" style="margin:0"><label>service_role key</label><input id="dsKey" type="password" placeholder="留空保持不变"></div>
+              <div class="field" style="margin:0"><label>access token（SQL 通道）</label><input id="dsToken" type="password" placeholder="留空保持不变"></div>
+              <div class="field" style="margin:0"><label>SQL 库名</label><input id="dsDb" placeholder="postgres"></div>
+              <div class="field" style="margin:0"><label>Schema</label><input id="dsSchema" placeholder="public"></div>
+              <div class="field" style="margin:0"><label>表前缀（可选）</label><input id="dsPrefix" placeholder="留空则用 users / subdomains / settings"></div>
+            </div>
+            <div style="margin-top:10px"><button class="btn sm primary" id="dsSaveCfg">保存配置</button>
+              <span class="hint" id="dsCfgState" style="margin-left:10px"></span></div>
+            <div class="hint" style="margin-top:10px">库名 / schema / 前缀只允许小写字母、数字、下划线，生成建库 SQL 与 PostgREST profile 都从这几项派生；不会猜测，也不会把库名拼进任何 URL。</div>
+          </div>
+
+          <div class="card" style="padding:16px 18px">
+            <div style="font-weight:800;font-size:15px;margin-bottom:6px">CSV 自由汇出 / 汇入（两边互通）</div>
+            <div class="hint" style="margin-bottom:12px">CSV 编码沿用站点「数据备份」：UTF-8 BOM + CRLF、RFC4180 引号、公式注入防护、固定列清单。CSV 不含 SQL 方言类型，所以 <b>D1 导出的文件可直接汇入 Supabase，反之亦然</b>；类型差异只在建库 DDL 里处理（INTEGER→bigint、TEXT→text、时间统一 bigint 毫秒）。</div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end">
+              <div class="field" style="margin:0;flex:1;min-width:150px"><label>数据表</label>
+                <select id="dsCsvKind"><option value="users">用户 CSV</option><option value="subdomains">子域名 CSV</option></select></div>
+              <div class="field" style="margin:0;flex:1;min-width:150px"><label>汇出来源</label>
+                <select id="dsCsvSource"><option value="d1">D1</option><option value="supabase">Supabase</option></select></div>
+              <button class="btn sm" id="dsExport">下载 CSV</button>
+            </div>
+            <div style="height:12px"></div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end">
+              <div class="field" style="margin:0;flex:1;min-width:200px"><label>备份文件（.csv）</label><input type="file" id="dsFile" accept=".csv,text/csv"></div>
+              <div class="field" style="margin:0;flex:1;min-width:150px"><label>汇入目标</label>
+                <select id="dsTarget"><option value="supabase">Supabase（推荐先做影子库）</option><option value="d1">D1</option></select></div>
+              <div class="field" style="margin:0;flex:1;min-width:150px"><label>汇入模式</label>
+                <select id="dsMode"><option value="merge">只补缺失（推荐）</option><option value="replace">覆盖同名记录</option></select></div>
+            </div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px">
+              <button class="btn sm" id="dsPreview">预览（不写入）</button>
+              <button class="btn sm primary" id="dsConfirm" disabled>确认汇入</button>
+            </div>
+            <div id="dsCsvResult" class="hint" style="margin-top:10px;white-space:pre-wrap;line-height:1.7"></div>
+            <div class="hint" style="margin-top:10px">汇入子域名前请先汇入用户；跨库时按 CSV 的 owner_email 在目标库反查 user_id。覆盖模式也不改用户密码哈希与角色。单文件 2MB / 20000 行。</div>
+          </div>
+
+          <div class="card" style="padding:16px 18px">
+            <div style="font-weight:800;font-size:15px;margin-bottom:6px">慢慢迁移 · 按表推进</div>
+            <div class="hint" style="margin-bottom:12px">先在 Supabase SQL Editor 跑一次建库脚本，再把 D1 的 CSV 汇入 Supabase；确认数据一致后，勾选「已迁移」的表。未勾选的表仍走 D1，<b>43 条业务 API 一行都不动</b>，避免迁移期写错。</div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+              <button class="btn sm" id="dsSql">下载建库 SQL（按所填库名生成）</button>
+              <span class="hint" id="dsMigrationState"></span>
+            </div>
+            <div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:12px">
+              <label class="hint" style="display:inline-flex;gap:6px;align-items:center;margin:0;cursor:pointer"><input type="checkbox" class="dsMig" value="users" style="width:15px;height:15px"> users 已迁移</label>
+              <label class="hint" style="display:inline-flex;gap:6px;align-items:center;margin:0;cursor:pointer"><input type="checkbox" class="dsMig" value="subdomains" style="width:15px;height:15px"> subdomains 已迁移</label>
+              <label class="hint" style="display:inline-flex;gap:6px;align-items:center;margin:0;cursor:pointer"><input type="checkbox" class="dsMig" value="settings" style="width:15px;height:15px"> settings 已迁移</label>
+              <button class="btn sm" id="dsSaveMig">保存迁移进度</button>
+            </div>
+            <div class="hint" style="margin-top:10px">D1 故障自动切换：开启后每 30 秒最多探测一次，只有 D1 真探针失败、Supabase 健康、备用源为 supabase 时才把主源切过去并写审计；两边都不健康时不切。配置从本进程配置缓存读，冷启动且 D1 完全不可用时需人工切一次。</div>
+          </div>
+
+          <div class="hint">汇出 / 健康探测是一次性手动操作，不要放进轮询；CSV 汇入前务必先预览数字。</div>
+        </div>
+      </td></tr>`;
+
+      const $ = (id: string) => document.getElementById(id) as any;
+      const status = $('dsStatus');
+      const csvResult = $('dsCsvResult');
+      let cfg: any = null;
+      let pending: { kind: string; target: string; mode: string; data: string } | null = null;
+
+      const invalidate = () => { pending = null; $('dsConfirm').disabled = true; };
+      ['dsFile', 'dsCsvKind', 'dsTarget', 'dsMode'].forEach((id) => $(id).addEventListener('change', invalidate));
+
+      function fill(j: any) {
+        cfg = j.config;
+        $('dsActive').value = cfg.active;
+        $('dsFallback').value = cfg.fallback;
+        $('dsAuto').checked = !!cfg.autoFailover;
+        $('dsUrl').value = cfg.supabaseUrl || '';
+        $('dsRef').value = cfg.projectRef || '';
+        $('dsDb').value = cfg.sqlDatabase || 'postgres';
+        $('dsSchema').value = cfg.sqlSchema || 'public';
+        $('dsPrefix').value = cfg.tablePrefix || '';
+        $('dsCfgState').textContent = `service_role ${cfg.serviceKeyConfigured ? '已配置' : '未填'} · access token ${cfg.accessTokenConfigured ? '已配置' : '未填'} · 库名 ${cfg.sqlDatabase}`;
+        document.querySelectorAll('.dsMig').forEach((b: any) => { b.checked = (cfg.migratedTables || []).includes(b.value); });
+        $('dsMigrationState').textContent = `SQL 库名 ${cfg.sqlDatabase} · 已迁移 ${(cfg.migratedTables || []).join(', ') || '无'}`;
+        if (cfg.failoverAt) status.textContent = `上次切换：${new Date(cfg.failoverAt).toLocaleString('zh-CN')} · ${cfg.failoverReason || ''}`;
+      }
+      async function refresh() { fill(await api.get('/api/admin/datastore')); }
+      function say(msg: string, err = false) { settingsFeedback(msg, err ? 'err' : 'ok'); }
+
+      async function save(body: any, btn: any) {
+        return busy(btn, async () => {
+          await api.post('/api/admin/datastore/config', body);
+          await refresh(); say('已保存');
+        });
+      }
+      $('dsSaveMode').onclick = () => save({
+        active: $('dsActive').value, fallback: $('dsFallback').value,
+        autoFailover: $('dsAuto').checked,
+      }, $('dsSaveMode'));
+      $('dsSaveCfg').onclick = () => save({
+        supabaseUrl: $('dsUrl').value, projectRef: $('dsRef').value,
+        serviceKey: $('dsKey').value, accessToken: $('dsToken').value,
+        sqlDatabase: $('dsDb').value, sqlSchema: $('dsSchema').value,
+        tablePrefix: $('dsPrefix').value,
+      }, $('dsSaveCfg')).then(() => { $('dsKey').value = ''; $('dsToken').value = ''; });
+      $('dsSaveMig').onclick = () => save({
+        migratedTables: Array.from(document.querySelectorAll('.dsMig')).filter((b: any) => b.checked).map((b: any) => b.value),
+      }, $('dsSaveMig'));
+
+      async function testOne(backend: string, btn: any) {
+        return busy(btn, async () => {
+          const j = await api.post('/api/admin/datastore/test', { backend });
+          const p = j.probe;
+          status.textContent = `[${backend}] ${p.ok ? '通过' : '失败'} · ${p.latencyMs}ms · ${p.dialect} · ${p.message}`;
+          say(p.ok ? '连通性通过' : '连通性失败', !p.ok);
+        });
+      }
+      $('dsTestD1').onclick = () => testOne('d1', $('dsTestD1'));
+      $('dsTestSb').onclick = () => testOne('supabase', $('dsTestSb'));
+      $('dsHealth').onclick = () => busy($('dsHealth'), async () => {
+        const j = await api.get('/api/admin/datastore/health');
+        status.textContent = j.probes.map((p: any) =>
+          `[${p.backend}] ${p.ok ? 'OK' : 'FAIL'} ${p.latencyMs}ms · ${p.message}`).join('\n')
+          + `\n自动切换就绪：${j.readyForFailover ? '是' : '否'} · 已迁移：${j.migratedTables.join(', ') || '无'}`;
+      });
+      $('dsFailover').onclick = () => busy($('dsFailover'), async () => {
+        const to = cfg.active === 'd1' ? 'supabase' : 'd1';
+        if (!window.confirm(`确认把主数据源从 ${cfg.active} 切到 ${to}？两个源的配置都会保留，可随时切回。`)) return;
+        const j = await api.post('/api/admin/datastore/failover', { backend: to });
+        await refresh(); status.textContent = `已切到 ${to} · ${j.probe.message}`; say('切换完成');
+      });
+
+      async function grab(path: string, fallbackName: string) {
+        const res = await fetch(path, { credentials: 'same-origin' });
+        if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(j.message || '下载失败'); }
+        const blob = await res.blob();
+        const m = (res.headers.get('content-disposition') || '').match(/filename="([^"]+)"/);
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob); a.download = m ? m[1] : fallbackName;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+        return a.download;
+      }
+      $('dsExport').onclick = () => busy($('dsExport'), async () => {
+        const kind = $('dsCsvKind').value, source = $('dsCsvSource').value;
+        const name = await grab(`/api/admin/datastore/export?kind=${kind}&source=${source}`, `noxc-${kind}.csv`);
+        csvResult.textContent = `已汇出 ${name}`;
+      });
+      $('dsSql').onclick = () => busy($('dsSql'), async () => {
+        const name = await grab('/api/admin/datastore/sql', 'noxc-schema.sql');
+        csvResult.textContent = `已生成 ${name}（只生成不执行，请到 Supabase SQL Editor 跑一次）`;
+      });
+
+      async function readCsv(): Promise<{ kind: string; target: string; mode: string; data: string }> {
+        const f = $('dsFile').files?.[0];
+        if (!f) throw new Error('请先选择 CSV 文件');
+        if (f.size > 2 * 1024 * 1024) throw new Error('文件超过 2MB 上限');
+        const data = await f.text();
+        const head = data.replace(/^\uFEFF/, '').split(/\r?\n/)[0] || '';
+        let kind = $('dsCsvKind').value;
+        if (head.includes('fqdn')) kind = 'subdomains';
+        else if (head.includes('password_hash')) kind = 'users';
+        if (!head.includes(kind === 'users' ? 'email' : 'fqdn')) throw new Error('CSV 表头与所选数据表不符');
+        return { kind, target: $('dsTarget').value, mode: $('dsMode').value, data };
+      }
+      function report(j: any, dry: boolean) {
+        const lines = [
+          (dry ? '预览（未写入）' : '汇入完成') + `：${j.target} / ${j.kind} · 模式 ${j.mode}`,
+          `共 ${j.total} 条 → 新增 ${j.insert} / 更新 ${j.update} / 跳过 ${j.skip}`,
+        ];
+        for (const s of (j.skipped || []).slice(0, 8)) lines.push(`  第 ${s.row} 条：${s.reason}`);
+        for (const w of (j.warnings || [])) lines.push('  ' + w);
+        lines.push(j.hint || '');
+        csvResult.textContent = lines.filter(Boolean).join('\n');
+      }
+      $('dsPreview').onclick = () => busy($('dsPreview'), async () => {
+        csvResult.textContent = '正在预览…';
+        try {
+          pending = await readCsv();
+          const j = await api.post('/api/admin/datastore/import', { ...pending, dryRun: true });
+          report(j, true); $('dsConfirm').disabled = false;
+        } catch (e) { invalidate(); say((e as Error).message, true); csvResult.textContent = ''; }
+      });
+      $('dsConfirm').onclick = () => busy($('dsConfirm'), async () => {
+        if (!pending) return say('请先预览', true);
+        if (!window.confirm(`确认把这份 CSV 汇入 ${pending.target} / ${pending.kind}？`)) return;
+        csvResult.textContent = '正在汇入…';
+        try {
+          const j = await api.post('/api/admin/datastore/import', { ...pending, dryRun: false });
+          report(j, false); invalidate(); say('汇入完成');
+        } catch (e) { say((e as Error).message, true); }
+      });
+
+      refresh().catch((e) => { status.textContent = '加载失败：' + (e as Error).message; });
+      return;
+    }
+
     /* ── 数据备份：导出 CSV / JSON，遗失后可重新汇入 ──
        刻意两步：先 dryRun 预览（只算不写），管理员确认后才真正入库。 */
     if (tab === 'backup') {

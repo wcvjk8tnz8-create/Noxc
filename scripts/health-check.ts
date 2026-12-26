@@ -2631,6 +2631,27 @@ check(/CFBundleURLTypes/.test(read('scripts/flutter-platform-patch.py')),
     'Z.126 三视口 × 深浅色浏览器验收挂进 CI');
 }
 
+/* ── Z.135 · 后台数据存储双源并存 / CSV 互通 / 渐进迁移 防回流 ── */
+{
+  const lib = read('src/lib/dataStore.ts');
+  const idx = read('src/index.ts');
+  const boot = read('src/middleware/bootstrap.ts');
+  const adm = read('src/app/pages/Admin.tsx');
+  const leg = read('src/app/legacy/admin.ts');
+  check(/DS_KEYS/.test(lib) && /buildSchemaSql/.test(lib) && /maybeAutoFailover/.test(lib)
+    && /readSetting/.test(lib) && !/env\.[A-Z_]*(SUPABASE|DB_NAME)/.test(lib),
+    'Z.135 配置只从 settings 读（后台填凭据与 SQL 库名），建库 SQL 与故障切换同源');
+  check(/\/api\/admin\/datastore', dataStoreRoutes\)/.test(idx)
+    && /maybeAutoFailover\(c\.env\)/.test(boot),
+    'Z.135 路由与自动故障切换都挂上了');
+  check(/data-tab="datastore"/.test(adm) && /if \(tab === 'datastore'\)/.test(leg)
+    && /\/api\/admin\/datastore\/import/.test(leg),
+    'Z.135 后台单开数据存储页，真调汇出汇入');
+  check(/z135-datastore-regression\.ts/.test(read('.github/workflows/deploy.yml'))
+    && /z135-datastore-audit\.py/.test(read('.github/workflows/deploy.yml')),
+    'Z.135 专项回归与浏览器验收挂进 CI');
+}
+
 /* ── Z.134 · D1 索引审计与 OAuth 热查询补索引 防回流 ── */
 {
   const lib = read('src/lib/oauthIndexes.ts');

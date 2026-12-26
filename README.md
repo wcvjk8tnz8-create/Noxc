@@ -6614,3 +6614,16 @@ Z.129 v3 的线上报告把根因钉死：`root_dns_backends` 显示 `noxc.uk / 
 修法：`src/lib/oauthIndexes.ts` 用 settings 表一行 marker（`oauth_indexes_v1`）做跨 isolate 幂等，`bootstrap` 在 `ensureMigrations` 之后调用。刻意不塞进 `ensureOAuthTables()`（那边有 WeakSet，每个冷 isolate 首个 OAuth 请求都会重跑全部建表 DDL，会把冷启动 D1 写放大）；`readSetting` 与 `mergeRootEnv` 共用 settingsCache 的全表读，marker 命中后稳态零额外 D1，老库首次升级只跑 3 条 `CREATE INDEX IF NOT EXISTS` + 1 次 marker 写。表未就绪逐条吞掉、下个 isolate 重试，不阻断请求。
 
 验收 `scripts/z134-oauth-index-regression.ts`（Node 24 段）：还原 schema.sql + 全部运行时 DDL 到内存库，统计索引数、反向对照证明补索引前确实 3 条 SCAN、逐条核对新索引名与既有 6 条热查询本来走索引、真跑 marker 幂等与冷启动零 DDL，共 24 项。
+
+
+#### Z.135 · 后台「数据存储」页：D1 / Supabase 双源并存、CSV 汇出汇入、按表渐进迁移（2026-12-26）
+
+站长口径：「后台单开一个数据存储页，可以选择 d1 或者 supabase；数据因为是 csv 所以可以自由汇出汇入；我不在环境变量加 api 那些，我在后台加；我也要写 sql 库名；注意之后慢慢迁移，你不要写错，可以两个并存；d1 坏了就切换到 supabase」。
+
+- **后台单页**：新增 `datastore` tab，含当前主源 / 备用源 / 自动切换、Supabase 接入配置、SQL 库名、CSV 汇出汇入、按表迁移进度四块。
+- **凭据与库名只存后台**：`ds_supabase_url` / `ds_supabase_service_key` / `ds_supabase_access_token` / `ds_supabase_project_ref` 以及 `ds_sql_database`（SQL 库名）、`ds_sql_schema`、`ds_sql_table_prefix` 全写进 settings 表，`dataStore.ts` 只用 `readSetting` 读，**没有任何环境变量回落**。GET 只回「是否已配置」，永不回显密钥真值；留空保持原值，填 `clear` 才清空。库名 / schema / 前缀严格按 SQL 标识符校验，建库 DDL 与 PostgREST profile 都从它们派生。
+- **CSV 兼容性（站长问的那点）**：直接复用 `backupFormat.ts` 的固定列清单与编码（UTF-8 BOM + CRLF、RFC4180 引号、公式注入防护、csvNum 类型解析）。CSV 不含 SQL 方言类型，因此 D1(SQLite) 导出的文件可原样汇入 Supabase(PostgreSQL)，反之亦然；类型差异只在生成的建库 DDL 里处理（INTEGER→bigint、TEXT→text、时间列 bigint 存 epoch ms）。与旧「数据备份」页的导出物互通。CSV 表为 `users` / `subdomains`，子域名跨库按 `owner_email` 在目标库反查 `user_id`。汇入支持 dryRun 预览、merge / replace，replace 也绝不改密码哈希与角色。
+- **两个源并存 + 渐进迁移**：`ds_active` 只是当前主源标记，切换不删除另一边配置，随时可切回；`ds_migrated_tables` 是「已搬到 Supabase 的表」清单，默认空 → **43 条业务 API 一行未动**。`dbForTable()` 只对勾选的表走 Supabase 适配器，避免迁移期写错。Supabase 侧适配器是白名单式 SQL 转写（`?`→`$n`、`INSERT OR IGNORE`→`ON CONFLICT DO NOTHING`、`IFNULL`→`COALESCE`），遇到不认识的 SQLite 方言、多语句、占位符数量不符都**明确抛错**，绝不猜测语义；bind 参数走 `sqlLiteral` 严格转义。
+- **D1 坏了就切**：`maybeAutoFailover` 挂在 bootstrap，条件 = 后台开了自动切换 + 备用源为 supabase + Supabase 已配置 + D1 真探针失败 + Supabase 真探针成功；动作 = 写 `ds_active=supabase`、记录时间与原因、失效配置缓存、写审计。30 秒节流，两边都不健康时不切。配置从本 isolate 的 settingsCache 读，稳态零额外 D1；冷启动且 D1 完全不可用时需人工切一次（已在页面注明）。
+
+验收 `scripts/z135-datastore-regression.ts`（Node 24 段）与 `scripts/z135-datastore-audit.py`（真实构建产物 × Chromium）：真跑 Hono + 内存 D1 + 内存模拟 Postgres 侧，覆盖配置脱敏、SQL 转白名单与注入转义、D1→Supabase→D1 的 CSV 闭环逐字比对、跨库 owner_email 反查、故障切换节流与反向对照共 64 项；浏览器真点 tab / 保存 / 探测 / 预览 / 汇入 / 下载，桌面与手机零溢出零 JS 错误。

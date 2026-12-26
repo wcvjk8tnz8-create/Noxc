@@ -52,6 +52,7 @@ import ticketRoutes from './routes/tickets.js';
 import transferRoutes from './routes/transfer.js';
 import abuseRoutes from './routes/abuse.js';
 import backupRoutes from './routes/backup.js';
+import dataStoreRoutes from './routes/dataStore.js';
 import emailRequestRoutes from './routes/emailRequests.js';
 import showcaseRoutes from './routes/showcase.js';
 import { createAppRoutes } from './routes/app.js';
@@ -601,6 +602,8 @@ app.route('/api/admin', partnerV2AdminRoutes);
 app.route('/api/admin', adminRoutes);
 /* 数据备份：子域名 / 用户 CSV + 站点设置 JSON，可重新汇入（仅管理员） */
 app.route('/api/admin/backup', backupRoutes);
+/* Z.135 · 后台数据存储：D1 / Supabase 双源并存、CSV 汇出汇入、按表渐进迁移 */
+app.route('/api/admin/datastore', dataStoreRoutes);
 app.route('/api/chat', chatRoutes);
 
 // 滥用举报：提交与配置公开，管理端点要求管理员

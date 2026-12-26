@@ -97,10 +97,10 @@ check(mount.includes('typeof classic.scrollIntoView') && mount.includes("'functi
 
 /* ── D. 不动的东西 ── */
 const LEGACY_TABS = ['pending','subs','users','locks','ips','emailreq','quotareq','settings','partner','backup','audit'];
-check(adminTsx.includes('mountAdmin') && count(adminTsx, /data-tab="/g) === 12
+check(adminTsx.includes('mountAdmin') && count(adminTsx, /data-tab="/g) === 13
   && LEGACY_TABS.every((t) => adminTsx.includes(`data-tab="${t}"`))
-  && adminTsx.includes('data-tab="ads"'),
-  'D1 经典控制台原有 11 个 tab 一行未动，另加 Z.104「广告管理」共 12 个');
+  && adminTsx.includes('data-tab="ads"') && adminTsx.includes('data-tab="datastore"'),
+  'D1 经典控制台原有 11 个 tab 一行未动，另加 Z.104「广告管理」与 Z.135「数据存储」共 13 个');
 check(builder.includes('buildFeokAdminPortal') && count(builder, /data-admin-status=/g) >= 5, 'D2 门户构造器与五张状态卡仍在');
 check(count(builder, /data-admin-metric=/g) === 3, 'D3 三张指标卡仍在');
 check(/import App from '\.\/App'/.test(mainTsx) && !/feokSkinCss|demoVisualCss/.test(mainTsx)

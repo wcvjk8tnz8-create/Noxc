@@ -115,10 +115,10 @@ check(!adminTsx.includes('buildFeokAdminPortal(') && !adminTsx.includes('mountFe
   && fs.existsSync('src/html/feokAdminPortalHtml.ts'),
   'D1 · Z.116 后台不再挂 Z.68 门户舞台，源码与真源留仓可一键回滚');
 const LEGACY_TABS = ['pending','subs','users','locks','ips','emailreq','quotareq','settings','partner','backup','audit'];
-check(adminTsx.includes('mountAdmin') && count(adminTsx, /data-tab="/g) === 12
+check(adminTsx.includes('mountAdmin') && count(adminTsx, /data-tab="/g) === 13
   && LEGACY_TABS.every((t) => adminTsx.includes(`data-tab="${t}"`))
-  && adminTsx.includes('data-tab="ads"'),
-  'D2 经典控制台原有 11 个 tab 一行未动，另加 Z.104「广告管理」共 12 个');
+  && adminTsx.includes('data-tab="ads"') && adminTsx.includes('data-tab="datastore"'),
+  'D2 经典控制台原有 11 个 tab 一行未动，另加 Z.104「广告管理」与 Z.135「数据存储」共 13 个');
 check(/import App from '\.\/App'/.test(mainTsx) && !/feokSkinCss|demoVisualCss/.test(mainTsx)
   && (mainTsx.match(/^import '\.\/styles\//gm) || []).length === 9
   && !/createElement\('style'\)/.test(mainTsx)

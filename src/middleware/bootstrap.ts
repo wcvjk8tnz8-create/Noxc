@@ -20,6 +20,7 @@ import { invalidateSettings } from '../lib/settingsCache.js';
 import { applyQuotaGift } from '../lib/quotaGift.js';
 import { sweepRejected } from '../lib/rejectedRelease.js';
 import { ensureOAuthIndexes } from '../lib/oauthIndexes.js';
+import { maybeAutoFailover } from '../lib/dataStore.js';
 import { spaFallbackPaths } from '../lib/spaRoutes.js';
 import { loadUser, clearSessionCache } from './auth.js';
 
@@ -79,6 +80,19 @@ export async function bootstrap(c: any, next: () => Promise<void>): Promise<any>
   /* Z.134 · OAuth 热查询补索引：marker 命中后 0 次额外 D1；老库首次升级
      只跑 3 条 CREATE INDEX IF NOT EXISTS + 1 次 marker 写。 */
   try { await ensureOAuthIndexes(c.env); } catch { /* 补索引失败不阻断请求 */ }
+
+  /* Z.135 · D1 坏了就切到 Supabase：仅在后台开启自动切换且备用源健康时触发。
+     探测 30 秒节流，配置从 settingsCache（同 isolate 内存）读，稳态零额外 D1。 */
+  try {
+    const f = await maybeAutoFailover(c.env);
+    if (f?.switched) {
+      try {
+        await c.env.DB.prepare(
+          'INSERT INTO audit_log (user_id, action, target, detail, ip, created_at) VALUES (?,?,?,?,?,?)'
+        ).bind(null, 'datastore.auto-failover', f.to, f.reason.slice(0, 1000), '', Date.now()).run();
+      } catch { /* D1 故障时审计写不进去，切换本身已完成 */ }
+    }
+  } catch { /* 自动切换失败不阻断请求 */ }
 
   /* Z.105 · 一次性配额空投（现有账号 +50）：首页首屏的 /api/config 就会
      触发，所以是「即时生效」。marker 命中后走 settingsCache 零额外 D1。
