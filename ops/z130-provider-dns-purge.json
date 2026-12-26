@@ -1,5 +1,5 @@
 {
-  "at": "2026-12-26 03:31:31 CST",
+  "at": "2026-12-26 13:14:30 CST",
   "target": "een@muse.ai",
   "releasedAt": 1798177046359,
   "targetFqdns": 60,
@@ -14,37 +14,45 @@
       "backend": "anyns",
       "mine": 5,
       "scanned": 0,
-      "deleted": 0
+      "deleted": 0,
+      "zoneSource": ""
     },
     "nloc.im": {
       "backend": "spaceship",
       "mine": 23,
-      "scanned": 82,
-      "deleted": 23
+      "scanned": 59,
+      "deleted": 0
     },
     "v-1.top": {
       "backend": "spaceship",
       "mine": 10,
-      "scanned": 110,
-      "deleted": 10
+      "scanned": 100,
+      "deleted": 0
     },
     "noxc.cc": {
       "backend": "spaceship",
       "mine": 17,
-      "scanned": 213,
-      "deleted": 17
+      "scanned": 196,
+      "deleted": 0
     },
     "noxc.uk": {
       "backend": "spaceship",
       "mine": 5,
-      "scanned": 395,
-      "deleted": 5
+      "scanned": 390,
+      "deleted": 0
     }
   },
-  "totalScanned": 800,
-  "totalDeleted": 55,
+  "anynsZoneHints": 0,
+  "anynsZones": {
+    "anynsZoneNames": [
+      "meoy.top."
+    ],
+    "anynsZoneCount": 1
+  },
+  "totalScanned": 745,
+  "totalDeleted": 0,
   "warnings": [
-    "meoy.top anyns 找不到对应 zone，跳过"
+    "meoy.top anyns 找不到对应 zone（已配 zone id 0 个、API 可见 1 个：meoy.top.），跳过"
   ],
   "db": "subdomain-hub-db",
   "dbId": "e2838b5d-d9d0-489c-817a-c6e8275ea869"
