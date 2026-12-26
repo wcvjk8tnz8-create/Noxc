@@ -1,5 +1,5 @@
 {
-  "at": "2026-12-26 13:25:06 CST",
+  "at": "2026-12-26 15:25:51 CST",
   "db": "subdomain-hub-db",
   "dbId": "e2838b5d-d9d0-489c-817a-c6e8275ea869",
   "partnerEnabled": true,
@@ -27,6 +27,18 @@
     "aiDegraded": 0
   },
   "recent": [
+    {
+      "action": "subdomain.create",
+      "target": "blog.nloc.im",
+      "detail": "approved · 来源 admin · 网页注册 · 管理员自建，免审核（AI 未调用） · 保留域名",
+      "at": 1798268902354
+    },
+    {
+      "action": "subdomain.create",
+      "target": "docs.noxc.uk",
+      "detail": "approved · 来源 admin · 网页注册 · 管理员自建，免审核（AI 未调用） · 保留域名",
+      "at": 1798267064864
+    },
     {
       "action": "subdomain.create",
       "target": "so.noxc.uk",
@@ -194,18 +206,6 @@
       "target": "lumen.fj.kg",
       "detail": "approved · 来源 free-ai-pass · API key nk_4c81f7942…… 代注册 · fj.kg 限时免费注册（至 12/25 23:59 UTC）· 不走 NL 收银台、不扣积分 · AI 自动审核通过 → 即时开通 · 模型 @cf/meta/llama-3.3-70b-instruct-fp8-fast · 耗时 563ms · 个人开发博客和开源工具，合理用途。 · 合作方 Zerexa Domains / nic.fj.kg 接口代注册 · 本地仅镜像 · AI 自动审核：通过 · 模型 @cf/meta/llama-3.3-70b-instruct-fp8-fast · 耗时 563ms · 个人开发博客和开源工具，合理用途。 · 积分为 0，免费开通 · 已排队后台审核全部待审域名",
       "at": 1798205758774
-    },
-    {
-      "action": "subdomain.create",
-      "target": "mazda.fj.kg",
-      "detail": "approved · 来源 free-ai-pass · 网页注册 · fj.kg 限时免费注册（至 12/25 23:59 UTC）· 不走 NL 收银台、不扣积分 · AI 自动审核通过 → 即时开通 · 模型 @cf/meta/llama-3.3-70b-instruct-fp8-fast · 耗时 1705ms · 个人学习和测试用途，未发现违规行为。 · 合作方 Zerexa Domains / nic.fj.kg 接口代注册 · 本地仅镜像 · AI 自动审核：通过 · 模型 @cf/meta/llama-3.3-70b-instruct-fp8-fast · 耗时 1705ms · 个人学习和测试用途，未发现违规行为。 · 积分为 0，免费开通 · 已排队后台审核全部待审域名",
-      "at": 1798205732023
-    },
-    {
-      "action": "subdomain.create",
-      "target": "honda.fj.kg",
-      "detail": "approved · 来源 free-ai-pass · 网页注册 · fj.kg 限时免费注册（至 12/25 23:59 UTC）· 不走 NL 收银台、不扣积分 · AI 自动审核通过 → 即时开通 · 模型 @cf/meta/llama-3.3-70b-instruct-fp8-fast · 耗时 726ms · 个人学习和测试用途，未发现违规行为。 · 合作方 Zerexa Domains / nic.fj.kg 接口代注册 · 本地仅镜像 · AI 自动审核：通过 · 模型 @cf/meta/llama-3.3-70b-instruct-fp8-fast · 耗时 726ms · 个人学习和测试用途，未发现违规行为。 · 积分为 0，免费开通 · 已排队后台审核全部待审域名",
-      "at": 1798205650915
     }
   ],
   "note": "只读诊断：不含 token / API key 明文；审计 detail 的 key 前缀已脱敏。"
