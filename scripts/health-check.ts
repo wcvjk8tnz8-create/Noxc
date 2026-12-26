@@ -2631,6 +2631,20 @@ check(/CFBundleURLTypes/.test(read('scripts/flutter-platform-patch.py')),
     'Z.126 三视口 × 深浅色浏览器验收挂进 CI');
 }
 
+/* ── Z.134 · D1 索引审计与 OAuth 热查询补索引 防回流 ── */
+{
+  const lib = read('src/lib/oauthIndexes.ts');
+  const boot = read('src/middleware/bootstrap.ts');
+  check(/idx_oauth_apps_owner/.test(lib) && /idx_oauth_consents_user/.test(lib)
+    && /idx_oauth_tokens_app_user/.test(lib) && /oauth_indexes_v1/.test(lib),
+    'Z.134 OAuth 三张热表补索引，settings marker 跨 isolate 幂等');
+  check(/ensureOAuthIndexes\(c\.env\)/.test(boot)
+    && /z134-oauth-index-regression\.ts/.test(read('.github/workflows/deploy.yml')),
+    'Z.134 补索引挂在 bootstrap，专项回归挂进 CI');
+  check(/(CREATE INDEX|CREATE UNIQUE INDEX)/.test(read('schema.sql')),
+    'Z.134 schema.sql 里本就有全库索引基线');
+}
+
 /* ── Z.133 · 控制台「人人可申请 Noxc OAuth」+ 文档按 docs.noxc.uk 跳转 防回流 ── */
 {
   const c = read('src/app/pages/ApiConsole.tsx');

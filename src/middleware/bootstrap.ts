@@ -19,6 +19,7 @@ import { ensureMigrations } from '../lib/runtimeMigrations.js';
 import { invalidateSettings } from '../lib/settingsCache.js';
 import { applyQuotaGift } from '../lib/quotaGift.js';
 import { sweepRejected } from '../lib/rejectedRelease.js';
+import { ensureOAuthIndexes } from '../lib/oauthIndexes.js';
 import { spaFallbackPaths } from '../lib/spaRoutes.js';
 import { loadUser, clearSessionCache } from './auth.js';
 
@@ -75,6 +76,9 @@ export async function bootstrap(c: any, next: () => Promise<void>): Promise<any>
   if (fresh) { invalidateSettings(); clearSessionCache(); }
 
   await ensureMigrations(c.env);
+  /* Z.134 · OAuth 热查询补索引：marker 命中后 0 次额外 D1；老库首次升级
+     只跑 3 条 CREATE INDEX IF NOT EXISTS + 1 次 marker 写。 */
+  try { await ensureOAuthIndexes(c.env); } catch { /* 补索引失败不阻断请求 */ }
 
   /* Z.105 · 一次性配额空投（现有账号 +50）：首页首屏的 /api/config 就会
      触发，所以是「即时生效」。marker 命中后走 settingsCache 零额外 D1。

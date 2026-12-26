@@ -435,6 +435,10 @@ jobs:
       - name: 控制台开放登录申请与文档跳转回归
         run: npx tsx scripts/z133-open-oauth-console-regression.ts
 
+      # Z.134：D1 索引审计 + OAuth 热查询补索引（EXPLAIN QUERY PLAN 真跑 + marker 幂等）
+      - name: D1 索引审计与补索引回归
+        run: npx tsx scripts/z134-oauth-index-regression.ts
+
       - name: 切回 Node 20（构建与部署沿用既有版本）
         uses: actions/setup-node@v4
         with:

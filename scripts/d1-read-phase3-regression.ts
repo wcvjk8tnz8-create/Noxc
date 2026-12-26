@@ -47,6 +47,10 @@ function makeEnv() {
     ['root_domains_extra', ''], ['cf_zone_ids_extra', ''],
     ['root_domains_disabled', ''], ['root_dns_backends', ''],
     ['runtime_migrations_v3', '1'],
+    /* Z.134：OAuth 补索引上线后首个请求即完成，生产稳态 marker 已落库。
+       本回归测的是稳态成本；首次升级的 3 条 DDL 真跑覆盖在
+       z134-oauth-index-regression.ts 的 C 段。 */
+    ['oauth_indexes_v1', '1'],
     /* Z.105：一次性配额空投上线后首个请求即完成发放，生产稳态 marker 已落库。
        本回归测的是「每个 isolate 首屏只花几次 D1」的稳态成本；首次发放的
        真跑覆盖在 quota-gift-regression.ts 的 G 段。 */
@@ -166,6 +170,8 @@ async function main() {
     check(calls.length <= 5, `12 请求总 D1 调用 ≤5 次（实测 ${calls.length}）`);
     check(calls.filter((q) => /ON CONFLICT\(key\) DO NOTHING/i.test(q)).length === 0,
       '配额空投 marker 命中后稳态零额外 D1（readSetting 走同一份 settingsCache）');
+    check(calls.filter((q) => /^CREATE INDEX IF NOT EXISTS idx_oauth_/.test(q)).length === 0,
+      'Z.134 补索引 marker 命中后稳态零额外 DDL（与配额空投同一份 settingsCache）');
 
     /* 反向对照：每请求清掉会话缓存，立刻回到 6 次 JOIN */
     calls.length = 0;

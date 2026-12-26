@@ -6597,3 +6597,20 @@ Z.129 v3 的线上报告把根因钉死：`root_dns_backends` 显示 `noxc.uk / 
 顺手修了英文模式残留：OAuth 面板端点清单的三条中文描述原先不随语言切换，改为按 `lang` 态输出英文；这是浏览器验收返回真实 `/api/oauth/provider` 数据后才照出来的（旧逐页验收的 mock 没触发该面板）。
 
 验收 `scripts/z133-open-oauth-console-regression.ts`（Node 24 段）与 `scripts/z133-open-oauth-console-audit.py`（真实构建产物 × Chromium，真点申请 → 提交 → secret，核对文档 href、中英零残留、1440/390 零溢出零 JS 错误，12 项）：真跑 Hono + 内存 D1 + stub AI，验证未登录 401、普通用户申请通过 / 第二个用户同样可申请 / owner 隔离 / AI 驳回不发凭据；真跑 5 条 `/docs*` 外跳；静态守门与反向对照共 23 项。health-check 加防回流断言。
+
+
+#### Z.134 · D1 索引审计与 OAuth 热查询补索引（2026-12-26）
+
+站长问：「你 D1 有加索引吗」。全库盘点：schema.sql + 各 lib 运行时懒建共 **73 个索引**，`users.email`、`subdomains.fqdn`、`sessions.token`、`settings.key` 等主键/唯一约束也自带索引；`isStaticAsset` / `isSpaShell` 让静态资源与 SPA 空壳整段跳过 bootstrap，是此前把 D1 rows read 从 1.52M 降下来的主因。
+
+但用 `EXPLAIN QUERY PLAN` 真跑热查询后，发现 Z.128 / Z.133 上线的开放登录三张表恰好漏了索引，控制台申请区块每次打开都会触发前两条全表扫描：
+
+| 查询 | 补索引前 | 补索引后 |
+| --- | --- | --- |
+| 我的应用 `oauth_apps WHERE owner_user_id` | SCAN a | SEARCH USING idx_oauth_apps_owner |
+| 我授权过的 `oauth_consents WHERE user_id` | SCAN c（PK 前缀是 app_id，走不上） | SEARCH USING idx_oauth_consents_user |
+| 撤销授权 `UPDATE oauth_tokens WHERE app_id AND user_id` | SCAN oauth_tokens | SEARCH USING idx_oauth_tokens_app_user |
+
+修法：`src/lib/oauthIndexes.ts` 用 settings 表一行 marker（`oauth_indexes_v1`）做跨 isolate 幂等，`bootstrap` 在 `ensureMigrations` 之后调用。刻意不塞进 `ensureOAuthTables()`（那边有 WeakSet，每个冷 isolate 首个 OAuth 请求都会重跑全部建表 DDL，会把冷启动 D1 写放大）；`readSetting` 与 `mergeRootEnv` 共用 settingsCache 的全表读，marker 命中后稳态零额外 D1，老库首次升级只跑 3 条 `CREATE INDEX IF NOT EXISTS` + 1 次 marker 写。表未就绪逐条吞掉、下个 isolate 重试，不阻断请求。
+
+验收 `scripts/z134-oauth-index-regression.ts`（Node 24 段）：还原 schema.sql + 全部运行时 DDL 到内存库，统计索引数、反向对照证明补索引前确实 3 条 SCAN、逐条核对新索引名与既有 6 条热查询本来走索引、真跑 marker 幂等与冷启动零 DDL，共 24 项。
