@@ -50,6 +50,15 @@ export type DsTable = typeof DS_TABLES[number];
 export const CSV_KINDS: CsvKind[] = ['users', 'subdomains'];
 
 export const IDENT_RE = /^[a-z_][a-z0-9_]{0,62}$/;
+
+/** 备份 CSV 中的数值列（逐列对齐 schema.sql 的 INTEGER / TEXT，不靠后缀猜）。
+ *  站长要求「你不要写错」：DDL 生成与 CSV 汇入共用这一份清单，避免
+ *  reviewed_by（INTEGER）被当成 text、showcase_title（TEXT）被当成数字。 */
+export const NUMERIC_BACKUP_COLS = new Set([
+  'id', 'quota', 'created_at', 'last_login_at',
+  'user_id', 'expires_at', 'renewed_at', 'perpetual', 'updated_at',
+  'reviewed_at', 'reviewed_by', 'apply_cost', 'ai_attempts', 'showcase',
+]);
 const TABLE_PREFIX_RE = /^[a-z_][a-z0-9_]{0,30}$/;
 const REF_RE = /^[a-z0-9]{20}$/;
 
@@ -211,7 +220,7 @@ export function buildSchemaSql(cfg: StoreConfig): string {
   for (const [kind, list] of Object.entries(COLS)) {
     cols[kind] = (list as readonly string[])
       .filter((c) => c !== 'owner_email')
-      .map((c) => `  "${c}" ${/(_at|id|quota|count|cost|attempts|perpetual|showcase)$/.test(c) ? 'bigint' : 'text'}`)
+      .map((c) => `  "${c}" ${NUMERIC_BACKUP_COLS.has(c) ? 'bigint' : 'text'}`)
       .join(',\n');
   }
   return `-- Noxc 数据存储 · Supabase 建库脚本
@@ -241,8 +250,13 @@ CREATE TABLE IF NOT EXISTS ${q('settings')} (
   "value" text NOT NULL DEFAULT ''
 );
 
--- 可选：允许 CSV 汇入 / 已迁移表查询通过 PostgREST RPC 执行白名单 SQL。
--- 不需要可跳过；本站默认走 Management API 的 /database/query 通道。
+-- RLS：Table Editor 建的表会自动开，SQL Editor 建的必须自己开（Supabase 官方要求）。
+-- public schema 的表会经 Data API 暴露；不启用 RLS 时持有 anon / publishable key
+-- 的人可读写全表。本站后端用 service_role key / Management API SQL 通道，
+-- 两者都绕过 RLS，所以**不要**再给 anon / authenticated 加 policy。
+ALTER TABLE ${q('users')} ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ${q('subdomains')} ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ${q('settings')} ENABLE ROW LEVEL SECURITY;
 `;
 }
 

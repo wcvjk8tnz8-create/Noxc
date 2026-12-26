@@ -20,7 +20,7 @@ import { ok, fail, audit } from '../lib/util.js';
 import {
   loadStoreConfig, saveStoreConfig, maskedConfig, buildSchemaSql,
   probeD1, probeSupabase, CSV_CONTRACT, CSV_KINDS, DS_TABLES,
-  qualifiedTable, type StoreConfig, type CsvKind, type Backend,
+  qualifiedTable, NUMERIC_BACKUP_COLS, type StoreConfig, type CsvKind, type Backend,
 } from '../lib/dataStore.js';
 import { createSupabaseDb, SqlTranslationError } from '../lib/supabaseDb.js';
 import {
@@ -197,7 +197,7 @@ function normalizeRow(kind: CsvKind, o: Record<string, string>): { vals: Record<
     const vals: Record<string, unknown> = {};
     for (const k of USERS_COLS) {
       const raw = o[k] ?? '';
-      if (['id', 'quota', 'created_at', 'last_login_at'].includes(k)) vals[k] = csvNum(raw);
+      if (NUMERIC_BACKUP_COLS.has(k)) vals[k] = csvNum(raw);
       else if (k === 'role') vals[k] = USER_ROLES.has(raw) ? raw : 'user';
       else if (k === 'status') vals[k] = USER_STATUSES.has(raw) ? raw : 'active';
       else vals[k] = String(raw).slice(0, k === 'password_hash' ? 500 : 300);
@@ -213,7 +213,7 @@ function normalizeRow(kind: CsvKind, o: Record<string, string>): { vals: Record<
   for (const k of SUBDOMAINS_COLS) {
     if (k === 'owner_email') continue;
     const raw = o[k] ?? '';
-    if (/(_at|id|quota|cost|attempts|perpetual|showcase)$/.test(k)) vals[k] = csvNum(raw);
+    if (NUMERIC_BACKUP_COLS.has(k)) vals[k] = csvNum(raw);
     else if (k === 'status') vals[k] = SUB_STATUSES.has(raw) ? raw : 'pending';
     else vals[k] = String(raw).slice(0, 600);
   }

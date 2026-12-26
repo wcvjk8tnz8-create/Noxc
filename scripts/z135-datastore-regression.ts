@@ -20,7 +20,7 @@ import { Hono } from 'hono';
 import dataStoreRoutes from '../src/routes/dataStore.js';
 import {
   DS_KEYS, loadStoreConfig, maskedConfig, saveStoreConfig, buildSchemaSql,
-  CSV_CONTRACT, maybeAutoFailover, __resetFailoverThrottleForTest,
+  CSV_CONTRACT, NUMERIC_BACKUP_COLS, maybeAutoFailover, __resetFailoverThrottleForTest,
   qualifiedTable, type StoreConfig,
 } from '../src/lib/dataStore.js';
 import {
@@ -231,6 +231,36 @@ async function main() {
       'C7 换库名 / schema / 前缀后 DDL 与索引名全部跟着变，不写死');
     check(qualifiedTable({ ...CFG, tablePrefix: 'n_' }, 'subdomains') === '"public"."n_subdomains"',
       'C8 表名前缀是单一真源，DDL / REST / 导入导出共用');
+    /* Z.135.1 · 建库 DDL 的列类型必须与 D1 schema.sql 逐列一致：
+       站长「你不要写错」，reviewed_by 是 INTEGER，不能被猜成 text。 */
+    const ddl = buildSchemaSql(CFG);
+    const d1schema = read('schema.sql');
+    const d1Cols: Record<string, string> = {};
+    for (const [, tb, body] of d1schema.matchAll(/CREATE TABLE (?:IF NOT EXISTS )?(users|subdomains)\s*\(([\s\S]*?)\);/g)) {
+      for (const line of body.split('\n')) {
+        const m = line.trim().match(/^([a-z_]+)\s+(INTEGER|TEXT)\b/i);
+        if (m) d1Cols[tb + '.' + m[1]] = m[2].toUpperCase();
+      }
+    }
+    let typeChecked = 0, typeBad: string[] = [];
+    for (const body of ddl.matchAll(/CREATE TABLE IF NOT EXISTS "public"\."(users|subdomains)"\s*\(([\s\S]*?)\);/g)) {
+      for (const line of body[2].split('\n')) {
+        const m = line.trim().match(/^"([a-z_]+)" (bigint|text)/);
+        if (!m) continue;
+        const want = d1Cols[body[1] + '.' + m[1]];
+        if (!want) continue;
+        const got = m[2] === 'bigint' ? 'INTEGER' : 'TEXT';
+        typeChecked++;
+        if (got !== want) typeBad.push(`${body[1]}.${m[1]}: ${got} ≠ ${want}`);
+      }
+    }
+    check(typeChecked >= 25 && typeBad.length === 0,
+      `C8.1 DDL 列类型逐列对齐 D1 schema（核对 ${typeChecked} 列，不一致 ${typeBad.length}：${typeBad.join(', ')}）`);
+    check(/"reviewed_by" bigint/.test(ddl) && !/"reviewed_by" text/.test(ddl)
+      && /"showcase_title" text/.test(ddl) && /"apply_cost" bigint/.test(ddl),
+      'C8.2 reviewed_by / showcase_title / apply_cost 按显式清单判定，不被后缀正则误伤');
+    check(NUMERIC_BACKUP_COLS.has('reviewed_by') && !NUMERIC_BACKUP_COLS.has('showcase_title'),
+      'C8.3 数值列清单是 DDL 与 CSV 汇入共用的单一真源');
 
     /* CSV 汇出（D1） */
     const ex = await raw('/api/admin/datastore/export?kind=users&source=d1');
@@ -381,8 +411,14 @@ async function main() {
     check(/Z\.135/.test(read('README.md')), 'F7 README 有本轮复盘');
     check(read('src/lib/dataStore.ts').includes('readSetting') && !/env\.[A-Z_]*(SUPABASE|DB_NAME)/.test(read('src/lib/dataStore.ts')),
       'F8 配置只从 settings 读，没有偷偷回落到环境变量');
+    const ddlRls = buildSchemaSql(CFG);
+    check((ddlRls.match(/ENABLE ROW LEVEL SECURITY/g) || []).length === 3
+      && /ALTER TABLE "public"\."users" ENABLE ROW LEVEL SECURITY/.test(ddlRls),
+      'F9 建库 SQL 给三张表都开 RLS（SQL Editor 建表不自动开，防 Data API 裸奔）');
+    check(!/CREATE POLICY|TO anon|TO authenticated/.test(ddlRls),
+      'F10 不给 anon / authenticated 发 policy：后端用 service_role 绕过 RLS');
     check(CSV_CONTRACT.columns.users.join(',') === USERS_COLS.join(','),
-      'F9 反向对照：CSV 列清单与 backupFormat 逐字一致（改动即失败）');
+      'F11 反向对照：CSV 列清单与 backupFormat 逐字一致（改动即失败）');
   }
 }
 main().then(() => {
