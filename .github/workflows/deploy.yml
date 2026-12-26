@@ -444,6 +444,8 @@ jobs:
         run: npx tsx scripts/z135-datastore-regression.ts
       - name: Z.135.2 CSV 上传自动建表 / 结构自检回归
         run: npx tsx scripts/z1352-inspect-regression.ts
+      - name: Z.135.3 真实规模 CSV 汇入批量化回归
+        run: npx tsx scripts/z1353-csv-import-regression.ts
 
       - name: 切回 Node 20（构建与部署沿用既有版本）
         uses: actions/setup-node@v4

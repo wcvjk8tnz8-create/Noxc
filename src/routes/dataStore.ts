@@ -258,49 +258,77 @@ async function importCsv(c: any, cfg: StoreConfig, kind: CsvKind, target: Backen
   const pk = kind === 'users' ? 'email' : 'fqdn';
   const q = (s: string) => target === 'supabase' ? `"${s}"` : s;
 
+  /* Z.135.3 · 开跑前批量预取两张索引表，循环内零读请求。
+     旧逻辑每行「查 owner_email + 查是否已存在」两次 SELECT，1185 行 = 2370 次
+     Management API 请求，必然撞 429 限流；且每条找不到 owner 都单独 warning，
+     返回上千条把结果区刷屏。这里改成内存索引 + 聚合提示。 */
+  const owners = new Map<string, number>();
+  if (kind === 'subdomains') {
+    const got: any = await db.prepare(
+      `SELECT ${q('email')}, ${q('id')} FROM ${userTable(cfg, target)}`).all();
+    for (const x of (got?.results || [])) {
+      const em = String(x.email ?? '').trim().toLowerCase();
+      if (em && x.id != null) owners.set(em, Number(x.id));
+    }
+  }
+  const existing = new Set<string>();
+  {
+    const got: any = await db.prepare(`SELECT ${q(pk)} AS ds_pk FROM ${table}`).all();
+    for (const x of (got?.results || [])) if (x.ds_pk != null) existing.add(String(x.ds_pk));
+  }
+
+  const missingOwner: number[] = [];
+  let inserts: Record<string, unknown>[] = [];
+  const pushWarning = (s: string) => { if (r.warnings.length < 20) r.warnings.push(s); };
+  const flush = async () => {
+    if (!inserts.length || dryRun) { inserts = []; return; }
+    const use = cols;
+    const holders = `(${use.map(() => '?').join(',')})`;
+    const stmt = target === 'd1'
+      ? `INSERT OR IGNORE INTO ${table} (${use.join(',')}) VALUES ${inserts.map(() => holders).join(',')}`
+      : `INSERT INTO ${table} (${use.map(q).join(',')}) VALUES ${inserts.map(() => holders).join(',')} ON CONFLICT DO NOTHING`;
+    await db.prepare(stmt).bind(...inserts.flatMap((v) => use.map((k) => v[k] ?? null))).run();
+    inserts = [];
+  };
+
   for (const [i, o] of parsed.items.entries()) {
     const row = i + 2;
     const { vals, reason } = normalizeRow(kind, o);
     if (!vals) { skipRow(r, row, reason); continue; }
 
-    /* 跨库归属：CSV 带 owner_email 时按目标库 users 表反查 user_id */
+    /* 跨库归属：CSV 带 owner_email 时按预取的 email→id 反查 user_id */
     if (kind === 'subdomains' && String(o.owner_email || '').trim()) {
       const em = String(o.owner_email).trim().toLowerCase();
       if (EMAIL_RE.test(em)) {
-        const u: any = await db.prepare(
-          `SELECT ${q('id')} FROM ${userTable(cfg, target)} WHERE ${q('email')} = ?`
-        ).bind(em).first();
-        if (u?.id) vals.user_id = Number(u.id);
-        else r.warnings.push(`第 ${row} 行：目标库找不到 ${em}，保留原 user_id`);
+        const uid = owners.get(em);
+        if (uid) vals.user_id = uid;
+        else missingOwner.push(row);
       }
     }
     if (!vals.user_id && kind === 'subdomains') { skipRow(r, row, '无法确定归属用户'); continue; }
 
-    const existing: any = await db.prepare(
-      `SELECT ${q('id')} FROM ${table} WHERE ${q(pk)} = ?`
-    ).bind(vals[pk]).first();
-    if (existing) {
+    if (existing.has(String(vals[pk]))) {
       if (mode === 'merge') { skipRow(r, row, '已存在（只补缺失模式）'); continue; }
       if (!dryRun) {
         /* 与 backup.ts 同口径：replace 也绝不动密码哈希与角色 */
         const upd = cols.filter((k) => k !== 'id' && !(kind === 'users' && ['password_hash', 'role', 'email'].includes(k)));
         await db.prepare(
           `UPDATE ${table} SET ${upd.map((k) => `${q(k)} = ?`).join(', ')} WHERE ${q('id')} = ?`
-        ).bind(...upd.map((k) => vals[k] ?? null), existing.id).run();
+        ).bind(...upd.map((k) => vals[k] ?? null), vals.id ?? null).run();
       }
       r.update++;
       continue;
     }
-    if (!dryRun) {
-      const use = cols.filter((k) => vals[k] !== undefined && vals[k] !== null);
-      const stmt = target === 'd1'
-        ? `INSERT OR IGNORE INTO ${table} (${use.join(',')}) VALUES (${use.map(() => '?').join(',')})`
-        : `INSERT INTO ${table} (${use.map(q).join(',')}) VALUES (${use.map(() => '?').join(',')}) ON CONFLICT DO NOTHING`;
-      await db.prepare(stmt).bind(...use.map((k) => vals[k])).run();
-    }
+    existing.add(String(vals[pk]));
+    inserts.push(vals);
     r.insert++;
+    if (inserts.length >= 50) await flush();
   }
-  if (r.skip > r.skipped.length) r.warnings.push(`另有 ${r.skip - r.skipped.length} 行被跳过，未逐一列出`);
+  await flush();
+  if (missingOwner.length) {
+    pushWarning(`共 ${missingOwner.length} 行在目标库找不到 owner_email，保留原 user_id（示例行：${missingOwner.slice(0, 3).join('、')}）`);
+  }
+  if (r.skip > r.skipped.length) pushWarning(`另有 ${r.skip - r.skipped.length} 行被跳过，未逐一列出`);
   return r;
 }
 

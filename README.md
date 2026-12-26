@@ -6616,6 +6616,10 @@ Z.129 v3 的线上报告把根因钉死：`root_dns_backends` 显示 `noxc.uk / 
 验收 `scripts/z134-oauth-index-regression.ts`（Node 24 段）：还原 schema.sql + 全部运行时 DDL 到内存库，统计索引数、反向对照证明补索引前确实 3 条 SCAN、逐条核对新索引名与既有 6 条热查询本来走索引、真跑 marker 幂等与冷启动零 DDL，共 24 项。
 
 
+#### Z.135.3 · 真实规模 CSV 汇入不再撞限流 / 不刷屏（2026-12-26）
+
+拿站长上传的 `noxc-subdomains-2026-12-26 2.csv`（BOM+CRLF、1185 行、23 列、473 个 owner）真跑汇入，暴露旧逻辑两处硬伤：每行「查 owner_email + 查是否已存在」两次 SELECT，1185 行 = 2370 次 Management API 请求，必撞 429；且每行「目标库找不到 owner」各生成一条 warning，返回上千条把结果区刷屏。现改为开跑前批量预取 `email→id` 与主键集合（循环内零读请求）、50 行一条多 VALUES 批量写、重复 warning 按类型聚合并给数组上限。实测 28 次请求、1 条 warning、D1 / Supabase 各 1185 行全入；dryRun 仍零写入，`replace` 的 UPDATE 仍逐行且不动密码哈希。
+
 #### Z.135.2 · 「Table Editor 上传 CSV 自动建表」的表名覆盖与结构自检（2026-12-26）
 
 站长澄清截图 90~93 里那一堆列不是手填的，是 Supabase Table Editor「上传 CSV」按文件内容自动推断出来的。它确实能一把灌进数据，但表名随上传框（截图里叫 `noxc`）、数值列常被猜成 `text`、且没有主键与 `fqdn/email` 唯一索引，和后台汇入器 / 渐进迁移的读路径对不上。本轮：
