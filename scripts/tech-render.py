@@ -120,7 +120,7 @@ HERO = '''
         <p class="st-fslogan">Free domain first. Everything else follows.</p>
       </div>
       <div class="rv-fcol"><h4>产品</h4><a href="/register">免费子域名</a><a href="/whois">WHOIS 查询</a><a href="/dashboard">域名管理</a><a href="/energy">能量兑换</a></div>
-      <div class="rv-fcol"><h4>支撑</h4><a href="/docs">服务文档</a><a href="/report">报告滥用</a><a href="/tickets">申请纪录</a></div>
+      <div class="rv-fcol"><h4>支撑</h4><a href="https://docs.noxc.uk">服务文档</a><a href="/report">报告滥用</a><a href="/tickets">申请纪录</a></div>
       <div class="rv-fcol"><h4>更多</h4><a href="https://github.com">GitHub ↗</a><a href="/feedback">问题反馈 ↗</a><a href="/license">MIT License</a></div>
     </div>
   </footer>

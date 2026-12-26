@@ -439,7 +439,7 @@ partnerServiceRoutes.get('/status', async (c) => {
     dnsGuide: {
       records: '/api/partner/v1/dns/records?fqdn={fqdn}',
       nameservers: '/api/partner/v1/nameservers?fqdn={fqdn}',
-      docs: '/docs/partner-api.html',
+      docs: 'https://docs.noxc.uk',
       scope: '仅专用服务账号名下、Noxc 自有后缀的域名；合作镜像域名在对方控制台管理',
     },
   });

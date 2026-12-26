@@ -199,7 +199,7 @@ export default function EnergyPage() {
             Noxc <span className="np-sep">/</span> <span className="np-sub" data-en="Energy checkout">能量支付</span>
           </a>
           <div className="np-actions">
-            <a className="np-link" href="/docs/energy.html" data-en="Service docs">服务文档 ↗</a>
+            <a className="np-link" href="https://docs.noxc.uk" data-en="Service docs">服务文档 ↗</a>
             <span className="lang-switch" data-no-i18n role="group" aria-label="Language">
               <button type="button" data-lang-set="zh" className={lang === 'zh' ? 'on' : ''}
                 onClick={() => switchLang('zh')}>中</button>
@@ -333,12 +333,12 @@ export default function EnergyPage() {
             <p><b>付了钱为什么没开通？</b> 浏览器跳转不是到账凭证。点订单里的「检查支付」，服务端会主动查单；仍卡住可提交工单，站长可在后台一键补发域名。</p>
             <p><b>需要 NodeLoc 账号吗？</b> 付能量时在官方收银台登录即可，本站不会索要你的密码或个人令牌。</p>
             <p><b>价格在哪里改？</b> 站点设置 →「域名价格（NL / 个）」，只收正整数；本页档位与注册页、下单、查单共用同一份判定。</p>
-            <p style={{ marginBottom: 0 }}><a href="/docs/energy.html" data-en="Read the full guide">阅读完整服务文档 →</a></p>
+            <p style={{ marginBottom: 0 }}><a href="https://docs.noxc.uk" data-en="Read the full guide">阅读完整服务文档 →</a></p>
           </div>
         </details>
 
         <div className="np-foot">
-          Noxc · <span data-en="Free subdomains & DNS">二级域名分发与 DNS 管理</span> · <a href="/docs/energy.html">Docs</a>
+          Noxc · <span data-en="Free subdomains & DNS">二级域名分发与 DNS 管理</span> · <a href="https://docs.noxc.uk">Docs</a>
           <br /><span data-en="Never share your NodeLoc token with this site">本站不会索要你的 NodeLoc 密码或个人令牌</span>
         </div>
       </main>

@@ -28,7 +28,7 @@ export const ADMIN_MODULE_LINKS: Array<{ from: string; href: string; tab?: strin
   { from: 'admin-orders.html', href: '/admin?tab=settings', tab: 'settings', label: '订单', desc: '最近 100 笔能量订单' },
   { from: 'admin-coupons.html', href: '/rewards', label: '兑换码', desc: '派发永久化 / 配额券' },
   { from: 'admin-announcements.html', href: '/announcements', label: '公告', desc: '查看站点公告' },
-  { from: 'admin-pages.html', href: '/docs', label: '文档', desc: '使用文档与 API 参考' },
+  { from: 'admin-pages.html', href: 'https://docs.noxc.uk', label: '文档', desc: '使用文档与 API 参考' },
   { from: 'admin-settings.html', href: '/admin?tab=settings', tab: 'settings', label: '系统设置', desc: '配置平台设置' },
 ];
 

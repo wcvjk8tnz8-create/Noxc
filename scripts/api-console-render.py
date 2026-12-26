@@ -54,7 +54,7 @@ BODY = '''
   <div class="ak-bar"><div class="ak-bar-in">
     <div class="ak-crumb"><a href="/">NOXC</a><i>/</i><span>控制台</span><i>/</i><b>api-keys</b></div>
     <div class="ak-actions">
-      <a class="ak-link" href="/docs/api-console.html">DOCS ↗</a>
+      <a class="ak-link" href="https://docs.noxc.uk">DOCS ↗</a>
       <span class="lang-switch"><button data-lang-set="zh" class="on">中</button><i>/</i><button data-lang-set="en">EN</button></span>
       <button class="ak-theme" aria-label="切换主题"><svg viewBox="0 0 24 24"><path d="M20.7 14.3A9 9 0 0 1 9.7 3.3 9 9 0 1 0 20.7 14.3Z"/></svg></button>
     </div>

@@ -856,8 +856,8 @@ const ftRuntime = read('src/app/lib/runtime.ts');
 check(!/document\.querySelector\('\.site-foot'\)\s*\|\|\s*document\.querySelector\('footer'\)/.test(ftRuntime),
   '底部署名不再被任意 footer 吞掉（旧过宽去重已删除）');
 check(/if \(document\.querySelector\('\.site-foot'\)\) return;/.test(ftRuntime) &&
-      /Noxc \+ GitHub 链接/.test(ftRuntime) && /href="\/docs">服务文档/.test(ftRuntime),
-  'mountSiteFooter 只对自己去重，仍注入 Noxc / GitHub / 服务文档');
+      /Noxc \+ GitHub 链接/.test(ftRuntime) && /href=\"https:\/\/docs\.noxc\.uk\">服务文档/.test(ftRuntime),
+  'mountSiteFooter 只对自己去重，仍注入 Noxc / GitHub / 服务文档（外跳 docs.noxc.uk）');
 check(/refreshRuntime[\s\S]{0,400}mountSiteFooter\(\)/.test(ftRuntime),
   '切页后 refreshRuntime 仍会重挂底部署名');
 
@@ -1264,24 +1264,25 @@ check(
   '页面说明、英文词条与动态数量句式都齐，英文模式不夹生'
 );
 
-/* 站内服务文档入口：导航 / 页脚 / 根域名页 / 静态导出都要指向 /docs */
+/* Z.132 文档入口：导航 / 页脚 / 根域名页 / 静态导出 / API 响应全部外跳 docs.noxc.uk */
 const docIndex = read('src/index.ts');
 const docRuntime = read('src/app/lib/runtime.ts');
 const docHome = read('src/app/pages/Home.tsx');
+const DOCS_SITE_RE = /https:\/\/docs\.noxc\.uk/;
 check(
-  /href="\/docs"/.test(docRuntime) && /href="\/docs"/.test(docHome + read('src/html/feokFrontHtml.ts')) &&
+  DOCS_SITE_RE.test(docRuntime) && DOCS_SITE_RE.test(docHome + read('src/html/feokFrontHtml.ts')) &&
   /服务文档/.test(mdDict),
-  '控制台 / 首页 / 英文词条都有服务文档入口'
+  '控制台 / 首页 / 英文词条都有服务文档入口，且指向 docs.noxc.uk'
 );
 check(
-  /data-go="\/docs"/.test(read('src/html/root-meoy.ts')) &&
-  /data-go="\/docs"/.test(read('src/html/root-v1.ts')),
-  '两个根域名页也挂服务文档入口'
+  DOCS_SITE_RE.test(read('src/html/root-meoy.ts')) && DOCS_SITE_RE.test(read('src/html/root-v1.ts')) &&
+  !/data-go="\/docs"/.test(read('src/html/root-meoy.ts') + read('src/html/root-v1.ts')),
+  '两个根域名页的文档入口是外链，不再走 data-go 拼本站 PANEL'
 );
 check(
   /dist\/client\/docs/.test(read('scripts/build-docs.py')) &&
   /python3 scripts\/build-docs\.py/.test(read('package.json')),
-  'Z.100 · feok.uk 形态文档站由 build-docs.py 生成到 dist/client/docs/，随 Worker 一起部署'
+  'Z.100 · 旧文档产物仍由 build-docs.py 生成，但已不作站内入口（Z.132 起 /docs* 只外跳）'
 );
 
 /* 服务文档：VitePress 静态站（原来是一整份 TypeScript 模板字符串）。
@@ -1352,8 +1353,9 @@ check(/fetch\('\/api\/config'/.test(vpAnn) && /announcement\.value\s*=/.test(vpA
 check(
   /async function docsAsset/.test(docIndex) &&
   !/new URL\('\/docs\/index\.html', c\.req\.url\)/.test(docIndex) &&
-  !/docsHtml/.test(docIndex) && !/c\.html\(docsHtml\)/.test(docIndex),
-  '/docs 走 VitePress 静态产物，ASSETS 规范化 3xx 由 docsAsset 内部消化，不再外吐重定向'
+  !/docsHtml/.test(docIndex) && !/c\.html\(docsHtml\)/.test(docIndex) &&
+  /c\.redirect\(DOCS_SITE, 302\)/.test(docIndex),
+  '/docs* 统一 302 外跳 docs.noxc.uk；历史 docsAsset 仅留作重定向循环回归的反向对照'
 );
 check(
   /docs:build/.test(read('package.json')) &&
@@ -1643,7 +1645,7 @@ const srMissing = srRoutes.filter((r) => {
 });
 check(srMissing.length === 0, `前端每个直达路径都在唯一来源里有页面名${srMissing.length ? '，缺：' + srMissing.join(', ') : ''}`);
 check(/SPA 直达回落回归/.test(srReg) && /spa-routes-regression\.ts/.test(srCI),
-  '专项回归进 CI：真跑 Hono 验证 /report 回落、未知路径不误伤、/docs 走 VitePress 静态页');
+  '专项回归进 CI：真跑 Hono 验证 /report 回落、未知路径不误伤、/docs* 外跳 docs.noxc.uk');
 
 /* 首页「已开通域名」展开：按根域名分组 + 最热后缀 HOT。
    以前 publicStats 只回两个总数，首页没法看到各后缀分别注册了多少。 */
@@ -1689,8 +1691,8 @@ check(/async function docsAsset\(/.test(drIdx) && /seen\.has\(key\)/.test(drIdx)
   'docsAsset 内部跟随 ASSETS 规范化 3xx + 自指检测 + 不外吐 3xx');
 check(!/new URL\('\/docs\/index\.html', c\.req\.url\)/.test(drIdx),
   '旧的「/docs 显式改写 index.html」写法已删除（循环根因）');
-check(/docsAsset\(c, '\/docs\/'\)/.test(drIdx) && /docsAsset\(c, reqUrl\.pathname\)/.test(drIdx),
-  '/docs 与 /docs/* 统一走内部消化');
+check(/c\.redirect\(DOCS_SITE, 302\)/.test(drIdx) && /path\.startsWith\('\/docs\/'\)/.test(drIdx),
+  '/docs* 统一 302 外跳 docs.noxc.uk，不再走内部消化');
 check(/服务文档重定向循环回归/.test(drCI) && /docs-redirect-regression\.ts/.test(drReg),
   '专项回归进 CI：模拟 ASSETS 规范化 + 病态自指 + 反向对照');
 check(/太多重新导向/.test(drReadme), 'README 记录了这次循环的根因与规避方式');
@@ -2627,6 +2629,30 @@ check(/CFBundleURLTypes/.test(read('scripts/flutter-platform-patch.py')),
     'Z.126 补回网格排布，关闭时不占位');
   check(/z126-root-menu-audit\.py/.test(read('.github/workflows/deploy.yml')),
     'Z.126 三视口 × 深浅色浏览器验收挂进 CI');
+}
+
+/* ── Z.132 · 文档入口外跳 docs.noxc.uk 防回流 ── */
+{
+  const SITE = 'https://docs.noxc.uk';
+  const files = [
+    'src/app/lib/runtime.ts', 'src/app/pages/Announcements.tsx', 'src/app/pages/ApiConsole.tsx',
+    'src/app/pages/Energy.tsx', 'src/app/pages/HomeReverie.tsx', 'src/app/pages/OpenLogin.tsx',
+    'src/app/pages/Showcase.tsx', 'src/html/root-meoy.ts', 'src/html/root-v1.ts',
+    'src/html/feokFrontHtml.ts', 'src/html/feokAdminPortalHtml.ts',
+    'src/routes/oauthProvider.ts', 'src/routes/partner.ts', 'src/routes/partnerV2.ts',
+    'scripts/api-console-render.py', 'scripts/desktop-workspace-render.py',
+    'scripts/energy-pay-render.py', 'scripts/tech-render.py',
+  ];
+  const noLocal = files.filter((f) => /href=["']\/docs|href: '\/docs'|data-go="\/docs"/.test(read(f)));
+  check(noLocal.length === 0 && files.every((f) => read(f).includes(SITE)),
+    'Z.132 所有文档入口与 API docs 字段都指向 docs.noxc.uk，无本地 /docs 残留' + (noLocal.length ? '：' + noLocal.join('、') : ''));
+  const idx = read('src/index.ts');
+  check(/const DOCS_SITE = 'https:\/\/docs\.noxc\.uk'/.test(idx)
+    && /c\.redirect\(DOCS_SITE, 302\)/.test(idx)
+    && /path\.startsWith\('\/docs\/'\)/.test(idx),
+    'Z.132 /docs* 服务端只做一次 302 外跳');
+  check(/z132-docs-entry-regression\.ts/.test(read('.github/workflows/deploy.yml')),
+    'Z.132 文档入口真跑回归挂进 CI');
 }
 
 /* ── Z.131 · 服务条款 DNS 托管与后端说明 防回流 ── */

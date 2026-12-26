@@ -57,7 +57,7 @@ function run() {
   check(!patch.includes("to: 'href=\"/dashboard\"'")
     && patch.includes('公告不再指去 /dashboard'),
     'A8 · 把公告改指控制台的旧接线已删除且写明原因');
-  check(navReg.includes("'C5 · 文档 / 公告 / GitHub")
+  check(navReg.includes("'C5 · 文档外跳 docs.noxc.uk")
     && !navReg.includes("'/announcements', '/pages/documentation'"),
     'A9 · Z.61 导航回归的死链清单同步到新口径，不再把公告当死链');
 

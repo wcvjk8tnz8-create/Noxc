@@ -59,7 +59,7 @@ BODY = '''
   <div class="np-bar"><div class="np-bar-in">
     <a class="np-brand" href="/"><span class="np-mark">N</span> Noxc <span class="np-sep">/</span> <span class="np-sub">能量支付</span></a>
     <div class="np-actions">
-      <a class="np-link" href="/docs/energy.html">服务文档 ↗</a>
+      <a class="np-link" href="https://docs.noxc.uk">服务文档 ↗</a>
       <span class="lang-switch"><button type="button" data-lang-set="zh" class="on">中</button><i>/</i><button type="button" data-lang-set="en">EN</button></span>
       <button type="button" class="np-theme" aria-label="切换到深色"><svg viewBox="0 0 24 24"><path d="M20.7 14.3A9 9 0 0 1 9.7 3.3 9 9 0 1 0 20.7 14.3Z"/></svg></button>
     </div>
@@ -95,7 +95,7 @@ BODY = '''
     <details class="np-card np-sec"><summary>域名价格与配额</summary><div class="np-sec-body"><p>自有后缀统一价，合作后缀限时价。</p></div></details>
     <details class="np-card np-sec"><summary>我的 NL 支付订单</summary><div class="np-sec-body"><p>还没有支付订单</p></div></details>
     <details class="np-card np-sec"><summary>支付流程与常见问题</summary><div class="np-sec-body"><p>只有服务端查单能推进订单状态。</p></div></details>
-    <div class="np-foot">Noxc · 二级域名分发与 DNS 管理 · <a href="/docs/energy.html">Docs</a></div>
+    <div class="np-foot">Noxc · 二级域名分发与 DNS 管理 · <a href="https://docs.noxc.uk">Docs</a></div>
   </main>
 </div>
 '''

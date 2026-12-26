@@ -1022,7 +1022,7 @@ export function mountSiteFooter() {
         '<a class="sf-link" href="' + REPO + '" target="_blank" rel="noopener noreferrer">' +
         '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.07-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.15 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A7.995 7.995 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>' +
         '<span>GitHub</span></a>' +
-        '<a class="sf-link" href="/docs">服务文档</a>' +
+        '<a class="sf-link" href="https://docs.noxc.uk">服务文档</a>' +
         '</div>';
       document.body.appendChild(f);
     } catch (e) { /* 底部署名失败不影响页面 */ }
@@ -1336,7 +1336,7 @@ export const SHELL_NAV = [
   { key: 'tickets', name: '工单系统', icon: 'ticket', href: '/tickets', group: '用户中心' },
   { key: 'profile', name: '个人资料', icon: 'user', href: '/profile', group: '用户中心' },
   { key: 'report', name: '举报滥用', icon: 'flag', href: '/report', group: '用户中心' },
-  { key: 'docs', name: '服务文档', icon: 'docs', href: '/docs', group: '用户中心' },
+  { key: 'docs', name: '服务文档', icon: 'docs', href: 'https://docs.noxc.uk', group: '用户中心' },
   { key: 'showcase', name: '用户案例', icon: 'spark', href: '/showcase', group: '用户中心' },
   { key: 'home', name: '站点首页', icon: 'home', href: '/home', group: '用户中心' },
 ];
@@ -1860,7 +1860,7 @@ export async function mountShell(active, opt: {
       <div class="side-group">
         <div class="side-gtitle">其它</div>
         <a class="side-item" href="/terms" title="服务条款" data-tip="服务条款"><span class="side-ico"><svg viewBox="0 0 24 24">${SHELL_ICON.terms}</svg></span><span class="side-txt">服务条款</span></a>
-        <a class="side-item" href="/docs" title="服务文档" data-tip="服务文档"><span class="side-ico"><svg viewBox="0 0 24 24">${SHELL_ICON.docs}</svg></span><span class="side-txt">服务文档</span></a>
+        <a class="side-item" href="https://docs.noxc.uk" title="服务文档" data-tip="服务文档"><span class="side-ico"><svg viewBox="0 0 24 24">${SHELL_ICON.docs}</svg></span><span class="side-txt">服务文档</span></a>
         ${me ? `<a class="side-item" href="#" id="sideLogout" title="退出登录" data-tip="退出登录"><span class="side-ico"><svg viewBox="0 0 24 24">${SHELL_ICON.logout}</svg></span><span class="side-txt">退出登录</span></a>` : ''}
       </div>
     </div>
@@ -2052,7 +2052,7 @@ export async function mountShell(active, opt: {
       const f = document.createElement('footer');
       f.id = 'shellFoot';
       f.className = 'main-foot';
-      f.innerHTML = '<b>Noxc</b> · 二级域名分发与 DNS 管理 · <a href="/docs" style="color:inherit">服务文档</a> · <a href="https://github.com/wcvjk8tnz8-create/MeoyDomain" target="_blank" rel="noopener noreferrer" style="color:inherit">GitHub</a>';
+      f.innerHTML = '<b>Noxc</b> · 二级域名分发与 DNS 管理 · <a href="https://docs.noxc.uk" style="color:inherit">服务文档</a> · <a href="https://github.com/wcvjk8tnz8-create/MeoyDomain" target="_blank" rel="noopener noreferrer" style="color:inherit">GitHub</a>';
       main.appendChild(f);
     }
   } catch {}

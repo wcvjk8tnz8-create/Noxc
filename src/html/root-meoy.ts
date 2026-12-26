@@ -286,7 +286,7 @@ ${ANNOUNCEMENT_BODY}
       <a id="reportLink" href="#"><span data-i18n="legalReport">Report abuse</span></a>
       <a id="abuseMail" href="#"><span data-i18n="legalMail">abuse@meoy.top</span></a>
       <a data-go="/terms" href="#"><span data-i18n="legalTos">Terms</span></a>
-      <a data-go="/docs" href="#"><span data-i18n="legalDocs">Service Docs</span></a>
+      <a href="https://docs.noxc.uk" target="_blank" rel="noopener noreferrer"><span data-i18n="legalDocs">Service Docs</span></a>
       <a data-go="/register" href="#"><span data-i18n="legalReg">Register →</span></a>
     </div>
   </main>

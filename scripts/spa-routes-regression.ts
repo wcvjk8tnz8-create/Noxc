@@ -11,7 +11,7 @@
  *   A. 解析 App.tsx 的 ROUTES，逐个断言都在 spaFallbackPaths() 里（防漂移）
  *   B. 真跑 Hono + 内存 D1 + mock ASSETS，验证 /report、/abuse 及其 .html /
  *      带查询串变体确实被回落到 /（index.html），未知路径仍原样交给 ASSETS
- *   C. /docs 仍由模板直出，不被回落吞掉
+ *   C. Z.132 起 /docs* 只 302 外跳 docs.noxc.uk，不被 SPA 回落吞掉
  *   D. 反向对照：拿掉 'report' 后回落清单必须不再含 /report（证明检测有效）
  *
  * 运行：npx tsx scripts/spa-routes-regression.ts
@@ -113,7 +113,7 @@ const CTX: any = { waitUntil() {}, passThroughOnException() {} };
 async function hit(p: string) {
   const env = makeEnv();
   const res = await app.fetch(new Request('https://nic.test' + p, { method: 'GET' }), env, CTX);
-  return { status: res.status, text: await res.text(), calls: env.assetsCalls as string[] };
+  return { status: res.status, location: res.headers.get('location'), text: await res.text(), calls: env.assetsCalls as string[] };
 }
 
 for (const p of ['/report', '/report.html', '/abuse', '/abuse.html', '/report?domain=bad.meoy.top', '/abuse?domain=x']) {
@@ -136,21 +136,13 @@ for (const p of ['/definitely-not-a-page', '/img/logo.jpg', '/assets/x.js']) {
     `${p} 原样交给 ASSETS（回落清单没有放宽成通配）`);
 }
 
-/* /docs 由 VitePress 静态产物提供。ASSETS 会把 /docs/index.html 与
-   /*.html 规范化成 301，docsAsset() 在 Worker 内部消化，浏览器零重定向。 */
+/* Z.132 · /docs* 统一 302 外跳 docs.noxc.uk，不再走旧文档站 ASSETS 产物 */
 {
-  const r = await hit('/docs');
-  check(r.status === 200 && r.text.includes('VITEPRESS_DOCS') &&
-    !r.text.includes('redirect') && r.calls[0] === '/docs/',
-    '/docs 直达 → 200（ASSETS 规范化 3xx 被内部消化，不外吐重定向）');
-  const r2 = await hit('/docs/');
-  check(r2.status === 200 && r2.text.includes('VITEPRESS_DOCS'),
-    '/docs/ 直达同样 200');
-  const r3 = await hit('/docs/quick-start.html');
-  check(r3.status === 200 && r3.calls.length >= 2 && r3.calls[1] === '/docs/quick-start',
-    '/docs/* 的 .html 规范化 301 在内部跟随，子页正常 200');
-  const r4 = await hit('/docs.html');
-  check(r4.status === 302, '/docs.html 老书签 302 到 /docs/');
+  for (const p of ['/docs', '/docs/', '/docs.html', '/docs/quick-start.html']) {
+    const r = await hit(p);
+    check(r.status === 302 && r.location === 'https://docs.noxc.uk' && r.calls.length === 0,
+      `${p} → 302 docs.noxc.uk，且不碰 ASSETS 旧文档产物`);
+  }
 }
 
 /* 根路径在普通主机上走 SPA 首页；根域名落地页只在特定 Host 直出 */

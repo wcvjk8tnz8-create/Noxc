@@ -77,9 +77,9 @@ function runChecks() {
   }
   check((nav.match(/工作区/g) || []).length === 2,
     'C4 · 桌面侧栏与手机抽屉各一份工作区分组');
-  check(nav.includes('href="/docs"') && nav.includes('href="/announcements"')
+  check(nav.includes('href="https://docs.noxc.uk"') && nav.includes('href="/announcements"')
     && nav.includes('https://github.com/wcvjk8tnz8-create/Noxc'),
-    'C5 · 文档 / 公告 / GitHub 都接到本站真实目标（公告是 Z.65 独立真页，不再指 /dashboard）');
+    'C5 · 文档外跳 docs.noxc.uk、公告 / GitHub 都接到本站真实目标（公告是 Z.65 独立真页，不再指 /dashboard）');
   check(patch.includes('域名健康除外') && patch.includes('状态除外') && patch.includes('赞助除外'),
     'C6 · 三项「除外」逐条写明原因，不是悄悄删');
 

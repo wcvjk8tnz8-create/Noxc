@@ -134,7 +134,7 @@ const readme = read('README.md');
   check(/home-features/.test(home) && /feature-grid/.test(home)
     && (home.match(/class="panel feature"/g) || []).length === 3,
     'Z.60 照抄 feok 的 home-features 三张特性卡');
-  check(/href="\/docs"/.test(home) && /docs-link/.test(home), '真源文档入口按 patch 接回本站 /docs');
+  check(/href=\"https:\/\/docs\.noxc\.uk\"/.test(home) && /docs-link/.test(home), '真源文档入口按 patch 外跳 docs.noxc.uk');
   check(/capabilities/.test(home) && /data-stat-domains/.test(home),
     '真源 capabilities 数据带接回本站公开统计');
   check(!/[\u{1F300}-\u{1FAFF}]/u.test(home), '首页零 emoji');

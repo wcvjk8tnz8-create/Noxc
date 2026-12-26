@@ -326,7 +326,7 @@ export default function ApiConsolePage() {
             <a href="/">NOXC</a><i>/</i><span data-en="console">控制台</span><i>/</i><b data-en="api-keys">api-keys</b>
           </div>
           <div className="ak-actions">
-            <a className="ak-link" href="/docs/api-console.html" data-en="DOCS ↗">DOCS ↗</a>
+            <a className="ak-link" href="https://docs.noxc.uk" data-en="DOCS ↗">DOCS ↗</a>
             <span className="lang-switch" data-no-i18n role="group" aria-label="Language">
               <button type="button" data-lang-set="zh" className={lang === 'zh' ? 'on' : ''}
                 onClick={() => switchLang('zh')}>中</button>
@@ -723,7 +723,7 @@ export default function ApiConsolePage() {
 
         <div className="ak-foot">
           <span>NOXC / OPEN API / v1</span>
-          <span><a href="/docs/api-console.html">Docs</a> · <span data-en="keys bind to your account">密钥绑定你的账号</span></span>
+          <span><a href="https://docs.noxc.uk">Docs</a> · <span data-en="keys bind to your account">密钥绑定你的账号</span></span>
         </div>
       </main>
       <div id="toast"></div>

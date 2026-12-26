@@ -262,7 +262,7 @@ export default function OpenLoginPage() {
           {Object.entries(view.endpoints).map(([k, p]) => <span key={k}>{k}: {p}</span>)}
           {view.scopes.map((s) => <span key={s}>scope: {s}</span>)}
         </div>}
-        <a className="ol-doc" href="/docs/oauth-provider.html" data-en="Integration docs ↗">查看对接文档 ↗</a>
+        <a className="ol-doc" href="https://docs.noxc.uk" data-en="Integration docs ↗">查看对接文档 ↗</a>
       </div>
 
       {modal && (

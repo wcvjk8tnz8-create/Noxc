@@ -31,7 +31,7 @@ partnerV2AdminRoutes.get('/partner-v2', async (c) => {
   return ok(c, {
     status: partnerV2Status(cfg),
     partnerId: PARTNER_V2_PARTNER_ID,
-    doc: '/docs/partner-lezidomains.html',
+    doc: 'https://docs.noxc.uk',
     notes: [
       '方向 B：本站以专用服务账号 key 调 feok.uk 的 /api/partner/v1；与方向 A（nic.fj.kg / /api/noxc/*）密钥互不通用',
       '对方口径：无积分池（points 带 unlimited）、注册即 approved、有效期 1 年、不支持优惠码',

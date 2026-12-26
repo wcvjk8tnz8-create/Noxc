@@ -94,7 +94,7 @@ function main() {
     'B6 · 品牌与后缀本站化，源码原文常量不动');
   check(built.includes('https://github.com/wcvjk8tnz8-create/Noxc')
     && built.includes('https://t.me/+cTDEQy_0HqcxZDVl')
-    && built.includes('href="/docs"'),
+    && built.includes('href="https://docs.noxc.uk"'),
     'B7 · 仓库 / 社群 / 文档外链接线在产物里生效');
   check(src.includes('export const FEOK_FRONT_PATCH') && (src.match(/why: '/g) || []).length >= 8,
     'B8 · 所有改动集中在显式 patch 列表，每条写明原因');

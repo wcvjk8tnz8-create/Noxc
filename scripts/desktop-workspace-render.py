@@ -60,7 +60,7 @@ def announcements_body(nav, text):
             '<main class="main"><div class="main-in"><div class="wrap td-wrap">'
             '<div class="td-crumbbar"><div class="td-crumb">工作区 <span>/</span> <b>公告</b></div></div>'
             '<div class="ws-page-actions"><a class="ws-ghost" href="/dashboard">控制台</a>'
-            '<a class="ws-primary" href="/docs">阅读文档</a></div>'
+            '<a class="ws-primary" href="https://docs.noxc.uk">阅读文档</a></div>'
             '<div class="welcome td-pagehead" style="--ws-kicker: \'站点\'">'
             '<img class="w-av" src="/img/avatar/miku-headset.webp" alt="" />'
             '<div class="w-txt"><div class="w-hi">公告</div>'

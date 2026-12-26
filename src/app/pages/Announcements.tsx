@@ -29,7 +29,7 @@ export default function AnnouncementsPage() {
   }, []);
   return <Frame crumb="公告" kicker="站点" title="公告"
     sub="站点公告由站长在后台设置，全站每个页面顶部同步显示。"
-    action={<><a className="ws-ghost" href="/dashboard">控制台</a><a className="ws-primary" href="/docs">阅读文档</a></>}>
+    action={<><a className="ws-ghost" href="/dashboard">控制台</a><a className="ws-primary" href="https://docs.noxc.uk">阅读文档</a></>}>
     <div className="card">
       <div className="td-cardhead"><h2>当前公告</h2><span className="td-cardhint">SITE ANNOUNCEMENT</span></div>
       {text === null ? <div className="empty">加载中…</div>

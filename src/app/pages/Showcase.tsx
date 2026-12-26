@@ -56,7 +56,7 @@ export default function ShowcasePage() {
           <nav className="rv-nav" aria-label="主导航">
             <a href="/">首页</a>
             <a href="/showcase">用户案例</a>
-            <a href="/docs">服务文档</a>
+            <a href="https://docs.noxc.uk">服务文档</a>
             {authed
               ? <a className="rv-pill line sm" href="/dashboard">→ 去往控制台</a>
               : <a className="rv-pill line sm" href="/login">登录</a>}

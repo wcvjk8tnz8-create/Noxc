@@ -321,7 +321,7 @@ oauthPublicRoutes.get('/provider', async (c) => ok(c, {
   scopes: OAUTH_SCOPES,
   endpoints: OAUTH_ENDPOINTS,
   discovery: OAUTH_ENDPOINTS.discovery,
-  docs: '/docs/oauth-provider.html',
+  docs: 'https://docs.noxc.uk',
   note: '应用登记与 client_secret 由站长在「站点设置 → Noxc OAuth 应用」完成，本接口不下发任何凭据。',
 }));
 

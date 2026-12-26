@@ -899,7 +899,7 @@ async function run() {
       'Z46-1 · 真跑：/status 下发 10 个端点契约，明确含改 DNS / 改 NS 与 Z.123 诊断');
     check(rm.dnsGuide?.records?.includes('{fqdn}')
       && rm.dnsGuide?.nameservers?.includes('{fqdn}')
-      && rm.dnsGuide?.docs === '/docs/partner-api.html'
+      && rm.dnsGuide?.docs === 'https://docs.noxc.uk'
       && /仅专用服务账号名下/.test(rm.dnsGuide?.scope || ''),
       'Z46-2 · 真跑：dnsGuide 给出可直接套用的入口、文档链接与作用域');
     check(!JSON.stringify(rm).includes(svc.apiKey)

@@ -71,6 +71,9 @@ import { partnerVisibleRoots, loadPartnerConfig } from './lib/partnerApi.js';
 
 const app = new Hono();
 
+/* Z.132 · 文档站独立部署在 docs.noxc.uk；站内所有「服务文档」入口与 /docs* 旧路径统一外跳。 */
+const DOCS_SITE = 'https://docs.noxc.uk';
+
 /**
  * 服务文档静态资源的取用：ASSETS 的 html_handling 会把
  *   /docs/index.html → /docs/、/docs/foo.html → /docs/foo
@@ -167,11 +170,11 @@ app.use('*', csrfGuard);
    静态资源 / 公开探针 / 管理员整段跳过，债务状态带 30 秒 isolate 缓存。 */
 app.use('*', energyDebtGuard);
 
-/* 旧链接 /docs/dnshe 回到 VitePress 的 DNSHE 章节。
-   不能直接 302 到 /docs/dnshe.html：ASSETS 会把 .html 规范化回 /docs/dnshe，
-   又撞上这条路由 → 循环。改为内部取到内容后直接响应，浏览器零重定向。 */
-app.get('/docs/dnshe', (c) => docsAsset(c, '/docs/dnshe.html'));
-app.get('/docs/dnshe.html', (c) => docsAsset(c, '/docs/dnshe.html'));
+/* Z.132 · 旧文档站（VitePress / feok.uk 形态静态页）已下线，文档统一在
+   https://docs.noxc.uk。任何 /docs* 路径只做一次 302 外跳，不再碰 ASSETS，
+   也因此彻底避开旧版 ASSETS 规范化 + Worker 改写形成的自指重定向循环。 */
+app.get('/docs/dnshe', (c) => c.redirect(DOCS_SITE, 302));
+app.get('/docs/dnshe.html', (c) => c.redirect(DOCS_SITE, 302));
 
 // 健康检查
 app.get('/api/health', (c) =>
@@ -653,16 +656,12 @@ app.all('*', async (c) => {
     const rootPage = rootPageFor(reqUrl.hostname);
     if (rootPage) return c.html(rootPage);
   }
-  /* 服务文档：VitePress 静态站（产物由 scripts/copy-docs.ts 并入
-     dist/client/docs/，base = /docs/）。
-     注意：不要再自己改写 /docs → /docs/index.html。ASSETS 自带规范化会把
-     /docs/index.html 301 回 /docs/，而 /docs/ 进 Worker 后尾斜杠被去掉又成
-     /docs，浏览器侧就无限重定向（Safari 直接报「太多重新导向」）。
-     统一经 docsAsset() 在 Worker 内部消化 3xx，只外吐 200/404。
-     SPA_PATHS 里仍留 docs 作兜底，但这个分支更靠前，不会走 React 外壳。 */
-  if (path === '/docs' || path === '/docs/') return docsAsset(c, '/docs/');
-  if (path === '/docs.html') return c.redirect('/docs/', 302);
-  if (path.startsWith('/docs/')) return docsAsset(c, reqUrl.pathname);
+  /* Z.132 · 文档入口外跳到 docs.noxc.uk：/docs、/docs/、/docs.html 与所有
+     /docs/* 旧书签都只 302 一次。不再读取 dist/client/docs/ 静态产物，也不
+     再调用历史遗留的 docsAsset()（保留函数仅供重定向循环回归做反向对照）。 */
+  if (path === '/docs' || path === '/docs/' || path === '/docs.html' || path.startsWith('/docs/')) {
+    return c.redirect(DOCS_SITE, 302);
+  }
   if (SPA_PATHS.has(path) || SPA_PATHS.has(path + '.html')) {
     const url = new URL('/', c.req.url);
     const shell = await c.env.ASSETS.fetch(new Request(url, c.req.raw));

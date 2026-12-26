@@ -176,7 +176,7 @@ export default function HomePage() {
             <a href="#products">Products</a>
             <a href="#how">How it works</a>
             <a href="/whois.html">Health</a>
-            <a href="/docs/">Help</a>
+            <a href="https://docs.noxc.uk">Help</a>
           </nav>
           {/* 动作组独立成一块：iPad / 窄屏时导航整行下沉，右侧按钮仍留在第一行，
               不会被 6 个链接挤出视口（旧版全部塞进 <nav> 导致 EN/ZH 被裁）。 */}
@@ -313,7 +313,7 @@ export default function HomePage() {
               <span className="st-ico"><Ico name="spark" size={21} /></span>
               <h3 data-en="Free technical support">免费技术支持</h3>
               <p data-en="Built-in tickets and community chat; ask any time and we will help.">内置工单系统与讨论区，遇到问题可随时提交，社区与管理员共同协助。</p>
-              <a className="st-more" href="/docs">服务文档 →</a>
+              <a className="st-more" href="https://docs.noxc.uk">服务文档 →</a>
             </article>
           </div>
 
@@ -378,7 +378,7 @@ export default function HomePage() {
               <p className="st-fslogan">Free domain first. Everything else follows.</p>
             </div>
             <div className="rv-fcol st-foot-col"><h4 data-en="Product">产品</h4><a href="/register">免费子域名</a><a href="/whois">WHOIS 查询</a><a href="/dashboard">域名管理</a><a href="/energy">能量兑换</a><a href="/showcase">用户案例</a></div>
-            <div className="rv-fcol st-foot-col"><h4 data-en="Support">支援</h4><a href="/docs">服务文档</a><a href="/terms">服务条款</a><a href="/report">举报滥用</a><a href="/dashboard">申请纪录</a></div>
+            <div className="rv-fcol st-foot-col"><h4 data-en="Support">支援</h4><a href="https://docs.noxc.uk">服务文档</a><a href="/terms">服务条款</a><a href="/report">举报滥用</a><a href="/dashboard">申请纪录</a></div>
             <div className="rv-fcol st-foot-col"><h4 data-en="Legal">条款</h4><a href="https://github.com/wcvjk8tnz8-create/MeoyDomain" target="_blank" rel="noopener noreferrer">GitHub <Ico name="external" size={13} /></a><a href="https://github.com/wcvjk8tnz8-create/MeoyDomain/issues" target="_blank" rel="noopener noreferrer">问题反馈 <Ico name="external" size={13} /></a><span className="rv-fdim">MIT License</span></div>
           </div>
           <div className="rv-fbottom st-foot-bottom">

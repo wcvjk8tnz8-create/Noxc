@@ -1,5 +1,7 @@
 /**
  * /docs 重定向循环专项回归（CI 步骤：服务文档重定向循环回归）
+ * Z.132：文档站改为 docs.noxc.uk 后，/docs* 只做一次 302 外跳，
+ * 彻底不再触碰 ASSETS，循环根因从源头消失。
  *
  * 真实故障：/docs 改 VitePress 后，Safari 报「太多重新导向」。
  *   Worker 把 /docs 内部改写成 /docs/index.html → Cloudflare ASSETS 的
@@ -10,10 +12,10 @@
  * 返回浏览器；记录访问过的 path，自指循环立即停下并回 404，绝不外吐 3xx。
  *
  * 覆盖：
- *   A. 真跑 Hono + 模拟 ASSETS 规范化，验证 /docs、/docs/、/docs/* 全部
- *      返回 200/404，且响应里绝不出现 3xx（浏览器侧零重定向）
- *   B. 旧链接 /docs/dnshe 也零重定向拿到 DNSHE 章节
- *   C. ASSETS 自指死循环时回 404 而不是把 3xx 抛给浏览器
+ *   A. 真跑 Hono，验证 /docs、/docs/、/docs/* 全部 302 到 docs.noxc.uk
+ *      且不调用 ASSETS（浏览器侧只有一次外跳，无自指循环）
+ *   B. 旧链接 /docs/dnshe、/docs.html 同样一次外跳
+ *   C. 病态 ASSETS 模式下也不触碰 ASSETS，不再有 3xx 循环
  *   D. 反向对照：把旧写法（直接 ASSETS.fetch('/docs/index.html') 外吐 3xx）
  *      跑一遍，确实会产生浏览器可见的 301，证明检测不是恒真
  *
@@ -93,43 +95,41 @@ async function hit(p: string, mode: 'normal' | 'loop' = 'normal') {
   };
 }
 
-/* ───────────────── A. 浏览器侧零重定向 ───────────────── */
+const DOCS_SITE = 'https://docs.noxc.uk';
+/* ───────────────── A. /docs* 统一一次外跳 ───────────────── */
 for (const p of ['/docs', '/docs/', '/docs/quick-start.html', '/docs/en/index.html', '/docs/dnshe.html',
   '/docs/external-domains.html', '/docs/en/external-domains.html']) {
   const r = await hit(p);
-  check(r.status === 200 && r.text.includes('VITEPRESS_DOCS') && !r.location,
-    `${p} → 200 且无 Location 头（浏览器零重定向）`);
-  check(r.calls.length >= 1 && !r.calls.includes('/docs/index.html'),
-    `${p} 不再由 Worker 显式改写 /docs/index.html（避开自指循环）`);
+  check(r.status === 302 && r.location === DOCS_SITE,
+    `${p} → 302 ${DOCS_SITE}（文档入口外跳）`);
+  check(r.calls.length === 0,
+    `${p} 不再调用 ASSETS 取旧文档站产物（从源头避开规范化循环）`);
 }
 
 /* ───────────────── B. 旧书签 ───────────────── */
 {
   const r = await hit('/docs/dnshe');
-  check(r.status === 200 && r.text.includes('DNSHE 托管接入') && r.text.includes('Add DNS records'),
-    '/docs/dnshe 旧书签内部消化后直接拿到 DNSHE 章节');
-  check(!r.location, '/docs/dnshe 不向浏览器抛 3xx（旧写法会与 ASSETS 规范化打架）');
+  check(r.status === 302 && r.location === DOCS_SITE && !r.text,
+    '/docs/dnshe 旧书签只外跳一次，不再内部消化 DNSHE 章节');
   const r2 = await hit('/docs.html');
-  check(r2.status === 302 && r2.location === '/docs/',
-    '/docs.html 老书签只 302 一次到 /docs/');
+  check(r2.status === 302 && r2.location === DOCS_SITE,
+    '/docs.html 老书签只 302 一次到外站');
 }
 
-/* ───────────────── C. ASSETS 病态自指不外吐 3xx ───────────────── */
+/* ───────────────── C. 病态 ASSETS 也不被触碰 ───────────────── */
 {
   const r = await hit('/docs', 'loop');
-  check(r.status === 404 && !r.location,
-    'ASSETS 自指死循环时回 404，绝不把 3xx 抛给浏览器（Safari 不会再报太多重新导向）');
-  check(r.calls.length <= 5, `内部跟随次数有上限（实际 ${r.calls.length} 次），不会打爆 isolate`);
+  check(r.status === 302 && r.location === DOCS_SITE && r.calls.length === 0,
+    'ASSETS 病态自指时 /docs 仍只外跳一次，绝不把 3xx 抛给旧文档站（Safari 不会再报太多重新导向）');
 }
 
 /* ───────────────── D. 反向对照：旧写法确实会循环 ───────────────── */
 {
-  // 复现修复前的处理：把 /docs 改成 /docs/index.html 直接外吐 ASSETS 响应
+  // 复现 Z.132 之前的处理：/docs 显式改写成 /docs/index.html 直接外吐 ASSETS 响应
   const env = makeEnv('normal');
   const raw = await env.ASSETS.fetch(new Request('https://nic.test/docs/index.html'));
   check(raw.status === 301 && raw.headers.get('location') === '/docs/',
     '反向对照：旧写法拿到的正是 301 → /docs/（浏览器下一轮又回 Worker，形成循环）');
-  // 浏览器再请求 /docs/，Worker 的 path 去掉尾斜杠又变 /docs
   const browserSecond = new URL('https://nic.test/docs/').pathname.replace(/\/+$/, '') || '/';
   check(browserSecond === '/docs',
     '反向对照：/docs/ 进 Worker 后 path 又被规范化成 /docs，闭环成立');
@@ -144,8 +144,8 @@ check(/async function docsAsset\(c: any, startPath: string\)/.test(idx)
   'index.ts 有 docsAsset 内部跟随 + 自指检测 + 不外吐 3xx');
 check(!/new URL\('\/docs\/index\.html', c\.req\.url\)/.test(idx),
   '旧的「/docs 显式改写 index.html」写法已删除');
-check(/docsAsset\(c, '\/docs\/'\)/.test(idx) && /docsAsset\(c, reqUrl\.pathname\)/.test(idx),
-  '/docs 与 /docs/* 统一走内部消化');
+check(/c\.redirect\(DOCS_SITE, 302\)/.test(idx) && /path\.startsWith\('\/docs\/'\)/.test(idx),
+  '/docs* 统一 302 到 docs.noxc.uk，不再走内部消化');
 check(/服务文档重定向循环回归/.test(ci) && /docs-redirect-regression\.ts/.test(ci),
   '专项回归进 CI');
 

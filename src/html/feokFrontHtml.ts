@@ -123,7 +123,7 @@ export const FEOK_FRONT_PATCH: Array<{ from: RegExp; to: string; why: string }> 
   { from: /for="home-domain"/g, to: 'for="qName"', why: 'label 跟随 input id' },
   { from: /https:\/\/github\.com\/lezi-fun\/feok-sub/g, to: 'https://github.com/wcvjk8tnz8-create/Noxc', why: '仓库外链换成本站仓库' },
   { from: /support@lezi\.chat/g, to: 'https://t.me/+cTDEQy_0HqcxZDVl', why: '联系入口换成本站 Telegram 群' },
-  { from: /href="\/pages\/documentation"/g, to: 'href="/docs"', why: '文档入口接本站 /docs' },
+  { from: /href="\/pages\/documentation"/g, to: 'href="https://docs.noxc.uk"', why: '文档入口接本站 /docs' },
   /* Z.62：手机顶栏补上语言 / 主题开关，照 yunamo 门户顶栏示范（文A 中 + 太阳）；
      与 site-shell.tsx 的 Preferences 同结构，交互由 mountFeokNav 统一接。 */
   { from: /<a href="\/login" class="mobile-signin">登录<\/a>/g,
@@ -192,7 +192,7 @@ export const ADMIN_NAV_LINKS: Array<[string, string, string, string]> = [
   ['/admin?tab=settings', '订单', 'M6 2h12v20l-3-2-3 2-3-2-3 2V2ZM9 7h6M9 11h6', 'settings'],
   ['/rewards', '兑换码', 'M20 7h-2.2A3 3 0 0 0 12 3.2 3 3 0 0 0 6.2 7H4a1 1 0 0 0-1 1v3h8V8h2v3h8V8a1 1 0 0 1-1-1Z', ''],
   ['/announcements', '公告', 'm3 11 18-5v12L3 14v-3zM11.6 16.8a3 3 0 1 1-5.8-1.6', ''],
-  ['/docs', '页面', 'M12 7v14M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z', ''],
+  ['https://docs.noxc.uk', '页面', 'M12 7v14M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z', ''],
   ['/report', '滥用举报', 'M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7', ''],
   ['/admin?tab=partner', '合作申请', 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z', 'partner'],
   ['/admin?tab=locks', '验证锁定', 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4', 'locks'],

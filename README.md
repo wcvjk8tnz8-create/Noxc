@@ -6573,3 +6573,14 @@ Z.129 v3 的线上报告把根因钉死：`root_dns_backends` 显示 `noxc.uk / 
 - `docs-src/index.md` 技术构成补「权威 DNS 托管」提示，指向 `/terms`，与条款同口径。
 
 验收 `scripts/z131-terms-hosting-regression.ts`：真跑 `GET /terms` 中英两版（版本 / 7 节 / 五后缀映射 / HTML fallback / 编号顺延）+ 静态防回流，挂 CI 的 Node 24 段；health-check 加防回流断言。
+
+
+#### Z.132 · 文档入口外跳 docs.noxc.uk（2026-12-26）
+
+站长口径：「改文档入口，按文档跳转到 docs.noxc.uk」。新 API 接口文档站独立部署在 `https://docs.noxc.uk`，站内不再提供本地文档页。
+
+- **前端入口全量外链化**：控制台导航 / 菜单 / 侧栏 / 页脚、首页与根域名落地页（`root-meoy.ts` / `root-v1.ts` 的 `data-go="/docs"` 改为直连外链）、公告页、API 控制台、能量页、开放登录页、案例页、管理后台门户模板，以及 `scripts/*-render.py` 的静态导出，统一指向 `https://docs.noxc.uk`；英文词条沿用「Service Docs」。
+- **API 响应字段同步**：`/api/oauth/provider`、`/api/partner/v1/*`、`/api/admin/partner-v2` 回的 `docs` / `doc` 字段不再指向已下线的 `/docs/*.html`，改为外站地址。
+- **服务端**：`src/index.ts` 新增 `DOCS_SITE` 常量，`/docs`、`/docs/`、`/docs.html` 与全部 `/docs/*`（含旧链接 `/docs/dnshe`）只做一次 302 外跳，不再读取 `dist/client/docs/` 静态产物；历史 `docsAsset()` 保留仅供重定向循环回归做反向对照。旧文档构建链与产物仍在，但已不作站内入口。
+
+验收：`scripts/z132-docs-entry-regression.ts` 真跑 Hono 验证 8 条 /docs* 路径 302 到外站且零 ASSETS 调用，静态核对 18 个入口文件与 3 处 API 字段；`docs-redirect-regression.ts` 同步改为外跳口径（23 项）；health-check 加防回流断言。
