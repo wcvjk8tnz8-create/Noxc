@@ -1,16 +1,20 @@
 /**
- * Checkout · 「完成注册」结算页（Z.100 · 版式 1:1 对齐 feok.uk DomainCheckout）
+ * Checkout · 「完成注册」结算页（Z.137 · 修好「接口不存在 / 创建不了订单」）
  *
- * DOM 类名与结构逐项取自站长给的源码
- *   feok-sub-main/web-next/features/views/DomainCheckout.jsx
- *   （y-panel / y-panel-header / y-h3 / y-field / y-inset / y-divider /
- *     btn btn-primary / input input-bordered / alert 等）
- * 材质由 gen-feok-skin.py 从 feok.uk 线上编译 CSS 生成的真源视觉层提供；
- * 本文件只补网格与间距，不定义色值。
+ * 版式仍取 feok.uk DomainCheckout（真源类名清单：y-panel / y-panel-header /
+ *   y-h3 / y-field / y-inset / y-divider / btn btn-primary / input input-bordered /
+ *   alert 等，材质由视觉层提供，本文件只补网格与间距，不定义色值）。
+ *   DC 优惠码属于已取消的积分体系：不摆输入框、不应用折扣、不做假折扣。
  *
- * ★ 不虚构业务：本站是全站统一 NL 价、无购买年限 / 无终身注册 / 积分已取消，
- *   所以「期限」卡展示真实有效期口径，不摆 1–10 年假按钮，不放假的终身选项；
- *   付款按钮真调 /api/energy/reserved/redeem，拿到 paymentUrl 才跳 NodeLoc 收银台。
+ * ★ 本页曾调一个服务端根本没挂的 POST /api/check，落到 /api/* 兜底回 404
+ *   「接口不存在」→ 报价为空、按钮灰掉、永远创建不了订单。真实查名接口是
+ *   GET /api/subdomains/check（与注册页、开放 API 同一份 checkLabelFor）。
+ *
+ * ★ 两条真实通道，按服务端报价判定，不再一律走 NL 收银台：
+ *   · freeMode / nlReserve.partnerFreeMode（本站免费注册、合作后缀限时免费）
+ *     → 按钮「免费注册 →」回注册页提交，走免费 + AI 自动审核；
+ *   · 其余（合作后缀限时统一价等）→ 调 /api/energy/reserved/redeem 建订单，
+ *     拿 paymentUrl 跳 NodeLoc 收银台，或 useBalance 场景直接 provisioned。
  */
 import { useEffect, useMemo, useState } from 'react';
 import { api, refreshRuntime } from '../lib/runtime';
@@ -19,13 +23,18 @@ import { currentLang } from '../lib/i18n';
 const zh = currentLang() === 'zh';
 const T = (a: string, b: string) => (zh ? a : b);
 
-type Price = { fqdn?: string; price?: number; nlReserve?: any; discountValid?: boolean; discountReason?: string; discount?: number };
+type Quote = {
+  fqdn?: string; available?: boolean; freeMode?: boolean;
+  nlOnly?: boolean; applyPaused?: boolean; singleCharBlocked?: boolean;
+  message?: string; applyPausedMessage?: string;
+  nlReserve?: { price?: number; enabled?: boolean; freeMode?: boolean; partnerFreeMode?: boolean };
+};
 
 export default function CheckoutPage() {
   const params = useMemo(() => new URLSearchParams(location.search), []);
   const label = (params.get('label') || '').trim().toLowerCase();
   const root = (params.get('root') || '').trim().toLowerCase();
-  const [price, setPrice] = useState<Price | null>(null);
+  const [price, setPrice] = useState<Quote | null>(null);
   const [busy, setBusy] = useState(false);
   const [paying, setPaying] = useState(false);
   const [error, setError] = useState('');
@@ -34,10 +43,15 @@ export default function CheckoutPage() {
     if (!label) { setError(T('缺少域名信息，请返回搜索', 'Missing domain info')); return; }
     setBusy(true); setError('');
     try {
-      /* DC 优惠码抵的是已取消的积分，NL 下单接口不应用它；
-         旧版把积分折扣当 NL 减掉展示、实际按原价下单，是假折扣。 */
-      const r: any = await api.post('/api/check', { label, root });
+      /* Z.137：真实接口。旧 POST /api/check 从未挂载，只会 404「接口不存在」。 */
+      const q = new URLSearchParams({ label });
+      if (root) q.set('root', root);
+      const r: any = await api.get('/api/subdomains/check?' + q.toString());
       setPrice(r);
+      /* 查名不可用时不假装能买：把服务端的原因直接摆在按钮上方 */
+      if (r && (r.applyPaused || r.singleCharBlocked || r.available === false)) {
+        setError(String(r.applyPausedMessage || r.message || T('该域名当前不可注册', 'This name cannot be registered now')));
+      }
     } catch (e: any) {
       setError(String(e?.message || T('价格查询失败', 'Price lookup failed')));
     } finally { setBusy(false); }
@@ -49,11 +63,23 @@ export default function CheckoutPage() {
     /* eslint-disable-line react-hooks/exhaustive-deps */
   }, [label, root]);
 
-  const amount = Number(price?.nlReserve?.price ?? price?.price ?? 0);
+  const offer = price?.nlReserve;
+  const free = !!(price?.freeMode || offer?.freeMode || offer?.partnerFreeMode);
+  /* nlReserve.price 与 /api/energy/reserved/redeem 里的 nlOfferOf 同源，
+     不用已取消的积分 cost 字段，也不再自己拼 0.00 当报价。 */
+  const amount = Number(offer?.price ?? 0);
   const fqdn = price?.fqdn || (label && root ? label + '.' + root : label || '—');
-  const total = amount;
+  const blocked = !price || busy || price.applyPaused || price.singleCharBlocked
+    || price.available === false || (!free && !(offer?.enabled && amount > 0));
+
+  const goFree = () => {
+    const q = new URLSearchParams({ label });
+    if (root) q.set('root', root);
+    location.href = '/register?' + q.toString();
+  };
 
   const pay = async () => {
+    if (free) { goFree(); return; }
     setPaying(true); setError('');
     try {
       const d: any = await api.post('/api/energy/reserved/redeem', { label, root });
@@ -160,14 +186,20 @@ export default function CheckoutPage() {
           <div className="checkout-rows">
             <div className="checkout-row"><span>{T('域名', 'Domain')}</span><span>{fqdn}</span></div>
             <div className="checkout-row"><span>{T('期限', 'Term')}</span><span>1 {T('年', 'year')}</span></div>
-            <div className="checkout-row"><span>{T('原价', 'Base price')}</span><span>NL {amount.toFixed(2)}</span></div>
-            <div className="checkout-total"><span>{T('合计', 'Total')}</span><b>NL {total.toFixed(2)}</b></div>
-            <p className="checkout-per">{T('每年 NL', 'NL')} {total.toFixed(2)} / {T('年', 'year')}</p>
+            <div className="checkout-row"><span>{T('原价', 'Base price')}</span><span>
+              {free ? T('免费 · AI 自动审核即时开通', 'Free · instant AI review') : `NL ${amount.toFixed(2)}`}
+            </span></div>
+            <div className="checkout-total"><span>{T('合计', 'Total')}</span><b>
+              {free ? T('免费', 'FREE') : `NL ${amount.toFixed(2)}`}
+            </b></div>
+            {!free && <p className="checkout-per">{T('每年 NL', 'NL')} {amount.toFixed(2)} / {T('年', 'year')}</p>}
           </div>
           <div className="checkout-actions">
             {error && <p className="checkout-err">{error}</p>}
-            <button type="button" className="btn btn-primary w-full" disabled={paying || busy || !price || !label}
-              onClick={pay}>{paying ? T('创建订单…', 'Creating order…') : T('创建订单并支付', 'Create order and pay')}</button>
+            <button type="button" className="btn btn-primary w-full" disabled={paying || busy || blocked || !label}
+              onClick={pay}>{paying ? T('创建订单…', 'Creating order…')
+                : free ? T('免费注册 →', 'Register for free →')
+                  : T('创建订单并支付', 'Create order and pay')}</button>
             <a className="btn btn-ghost w-full" href="/">{T('取消', 'Cancel')}</a>
           </div>
         </aside>

@@ -6616,6 +6616,14 @@ Z.129 v3 的线上报告把根因钉死：`root_dns_backends` 显示 `noxc.uk / 
 验收 `scripts/z134-oauth-index-regression.ts`（Node 24 段）：还原 schema.sql + 全部运行时 DDL 到内存库，统计索引数、反向对照证明补索引前确实 3 条 SCAN、逐条核对新索引名与既有 6 条热查询本来走索引、真跑 marker 幂等与冷启动零 DDL，共 24 项。
 
 
+#### Z.137 · 修好「创建不了订单也不能支付」（2026-12-26）
+
+站长实拍 `/checkout` 显示「接口不存在」、合计 NL 0.00、按钮灰掉。根因不是支付：Z.100 从 feok 搬来的结算页一直调 **POST /api/check**，而服务端从未挂过这个路径，落到 `/api/*` 兜底回 404「接口不存在」→ 报价为空、按钮永远禁用。
+
+- 前端报价改调真实 `GET /api/subdomains/check`，与注册页、开放 API 共用 `checkLabelFor`；价格取 `nlReserve.price`，与下单 `nlOfferOf` 同源。
+- 按服务端报价分两条通道：免费（本站自有后缀 / 合作后缀限时免费）→ 按钮「免费注册 →」回注册页提交，不建 NL 单；其余 → 调 `/api/energy/reserved/redeem` 建订单跳收银台。不可注册 / 查名失败给明确原因，支付失败后按钮仍可点重试。
+- 服务端补 `POST /api/check`（requireAuth，复用 `checkLabelFor`）兼容未清缓存的旧 bundle 与外部调用；未知 `/api/*` 仍 404，兜底没放宽。
+
 #### Z.136 · 数据备份不再麻烦：完整备份单文件 + 一键复制到 Supabase（2026-12-26）
 
 站长反馈「数据备份那里迁移数据很麻烦」：原来要分三次下载（用户 CSV / 子域名 CSV / 设置 JSON）、三次上传、还要跑建库 SQL 与对齐脚本。本轮把整条链路收成两个按钮，放在「数据备份」页最上面。

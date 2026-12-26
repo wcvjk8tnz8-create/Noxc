@@ -481,6 +481,7 @@ const webOnlyWrites = new Set([
   '/api/admin/datastore/config', '/api/admin/datastore/test',
   '/api/admin/datastore/failover', '/api/admin/datastore/import',
   '/api/admin/datastore/sync',
+  '/api/check',
 ]);
 for (const wp of webOnlyWrites) {
   check(!!realRoutes[wp], `Web 专属端点 ${wp} 确实存在（豁免不是写错路径）`);

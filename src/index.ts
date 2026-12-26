@@ -58,6 +58,7 @@ import showcaseRoutes from './routes/showcase.js';
 import { createAppRoutes } from './routes/app.js';
 import appAuthRoutes, { authorizePage } from './routes/appAuth.js';
 import { energyRoutes, energyAdminRoutes } from './routes/energy.js';
+import { checkLabelFor } from './routes/subdomains.js';
 import { userKeyRoutes, openApiRoutes } from './routes/apiKeys.js';
 import { userQuotaRequestRoutes, adminQuotaRequestRoutes } from './routes/quotaRequests.js';
 import { partnerAdminRoutes, partnerServiceRoutes } from './routes/partner.js';
@@ -629,6 +630,16 @@ app.route('/api/quota-request', userQuotaRequestRoutes);
 app.use('/api/api-keys', requireAuth);
 app.use('/api/api-keys/*', requireAuth);
 app.route('/api/api-keys', userKeyRoutes);
+
+/** Z.137 · 旧结算页（含未清缓存的旧 bundle）一直调 POST /api/check，
+    但服务端从来没挂过它 —— 落到 /api/* 兜底回 404「接口不存在」，
+    报价拿不到、按钮永远灰着，自然「创建不了订单也不能支付」。
+    这里补一个同源别名，与 GET /api/subdomains/check 共用 checkLabelFor；
+    新版前端已改成直接调真实接口，这条只为兼容旧缓存与外部调用。 */
+app.post('/api/check', requireAuth, async (c) => {
+  const b: any = await c.req.json().catch(() => ({}));
+  return ok(c, await checkLabelFor(c, c.get('user'), b?.label, b?.root, b?.discountCode));
+});
 
 // API 兜底
 app.all('/api/*', (c) => fail(c, '接口不存在', 404));
