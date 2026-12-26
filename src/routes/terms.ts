@@ -8,7 +8,7 @@ const app = new Hono();
 
 /* ---------------- 服务条款 / 免责声明 ---------------- */
 
-const TERMS_VERSION = '2026-10-31';
+const TERMS_VERSION = '2026-12-26';
 
 type Section = {
   id: string;
@@ -63,7 +63,7 @@ const SECTIONS_ZH: Section[] = [
     title: '四、免责声明',
     blocks: [
       '本站按「现状」提供服务，不作任何明示或默示的担保，包括但不限于可用性、稳定性、安全性、适用性及不侵权。',
-      '本站不保证服务永不中断。因 Cloudflare 及上游服务商故障、网络攻击、不可抗力、维护升级等原因导致的服务中断或数据丢失，本站不承担任何责任。',
+      '本站不保证服务永不中断。因 Cloudflare、Spaceship、AnyNS 及其他上游服务商故障、网络攻击、不可抗力、维护升级等原因导致的服务中断或数据丢失，本站不承担任何责任。',
       '本站不对用户通过子域名发布的内容承担任何责任，也不对用户之间的纠纷承担责任。',
       '用户因使用或无法使用本服务所遭受的任何直接与间接损失（包括但不限于利润损失、数据丢失、业务中断），本站概不负责。',
       '本站有权在任何时候修改、暂停或终止全部或部分服务，且无需对用户或第三方承担任何责任。',
@@ -77,8 +77,22 @@ const SECTIONS_ZH: Section[] = [
     ],
   },
   {
+    id: 'hosting',
+    title: '五、DNS 托管与后端说明',
+    blocks: [
+      '本站自身不运营权威 DNS 服务器。各根域名的解析记录由第三方 DNS 服务商托管，本站通过其管理 API 下发、修改与删除记录。',
+      '当前根域名与托管后端的对应关系如下；本站可随服务调整变更该对应关系，无需另行通知：',
+      '记录的生效时间、传播速度、可用记录类型与接口限流以对应服务商为准。因该服务商故障、限流或策略变更导致的解析异常，本站按「现状」服务口径免责。',
+      '域名到期释放、违规处置与账号封禁时，本站会在对应托管后端同步删除该域名的 DNS 记录；用户不得在服务商侧自行重建记录以规避处置。',
+    ],
+    list: [
+      'Spaceship（DNS API 托管）：nloc.im、noxc.uk、v-1.top、noxc.cc',
+      'AnyNS（anyns.io 管理 API 托管）：meoy.top',
+    ],
+  },
+  {
     id: 'privacy',
-    title: '五、信息与处置',
+    title: '六、信息与处置',
     blocks: [
       '本站仅收集注册邮箱、密码哈希、注册 IP 与 User-Agent，用于账号安全与滥用追溯，不向第三方出售或共享。',
       '为配合有权机关调查或应对安全事件，本站可能依法披露上述信息。',
@@ -88,7 +102,7 @@ const SECTIONS_ZH: Section[] = [
   },
   {
     id: 'changes',
-    title: '六、条款变更',
+    title: '七、条款变更',
     blocks: [
       `本条款可能随时修订并在本页更新（当前版本 ${TERMS_VERSION}），修订后继续使用即视为接受。请定期查阅。`,
     ],
@@ -141,7 +155,7 @@ const SECTIONS_EN: Section[] = [
     title: '4. Disclaimer',
     blocks: [
       'The service is provided "as is", without any express or implied warranty, including but not limited to availability, stability, security, fitness for a particular purpose and non-infringement.',
-      'We do not guarantee uninterrupted service. We are not liable for outages or data loss caused by Cloudflare or upstream provider failures, network attacks, force majeure, maintenance or upgrades.',
+      'We do not guarantee uninterrupted service. We are not liable for outages or data loss caused by Cloudflare, Spaceship, AnyNS or other upstream provider failures, network attacks, force majeure, maintenance or upgrades.',
       'We are not responsible for content published through your subdomain, nor for disputes between users.',
       'We are not liable for any direct or indirect loss (including but not limited to lost profit, data loss or business interruption) arising from use of, or inability to use, the service.',
       'We may modify, suspend or terminate all or part of the service at any time, without liability to you or to any third party.',
@@ -155,8 +169,22 @@ const SECTIONS_EN: Section[] = [
     ],
   },
   {
+    id: 'hosting',
+    title: '5. DNS hosting & providers',
+    blocks: [
+      'We do not operate authoritative DNS servers ourselves. DNS records for each root domain are hosted by third-party DNS providers, and we create, update and delete records through their management APIs.',
+      'The current mapping of root domains to hosting providers is listed below. We may change this mapping as the service evolves without prior notice:',
+      'Record propagation, supported record types and API rate limits are determined by the relevant provider. Resolution issues caused by that provider\'s outages, rate limits or policy changes are covered by our "as is" disclaimer.',
+      'When a domain expires or is released, or when enforcement action or an account ban takes place, we delete its DNS records on the corresponding provider as well. You may not recreate records at the provider to evade enforcement.',
+    ],
+    list: [
+      'Spaceship (DNS API hosting): nloc.im, noxc.uk, v-1.top, noxc.cc',
+      'AnyNS (anyns.io management API hosting): meoy.top',
+    ],
+  },
+  {
     id: 'privacy',
-    title: '5. Data & enforcement',
+    title: '6. Data & enforcement',
     blocks: [
       'We collect only your registration email, password hash, registration IP and User-Agent, for account security and abuse tracing. We do not sell or share this data with third parties.',
       'We may lawfully disclose the above information to cooperate with investigations by competent authorities or to respond to security incidents.',
@@ -166,7 +194,7 @@ const SECTIONS_EN: Section[] = [
   },
   {
     id: 'changes',
-    title: '6. Changes to these terms',
+    title: '7. Changes to these terms',
     blocks: [
       `These terms may be revised at any time and updated on this page (current version ${TERMS_VERSION}). Continued use after a revision constitutes acceptance. Please check this page periodically.`,
     ],

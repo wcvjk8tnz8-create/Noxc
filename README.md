@@ -6557,4 +6557,17 @@ Z.129 v3 的线上报告把根因钉死：`root_dns_backends` 显示 `noxc.uk / 
 - **护栏**：目标邮箱与 Z.122 审计双校验、清单从审计重建；只删「完整记录名」精确命中清单的条目（相对名 / `@` 统一归一）；已重新注册的同名域名整组跳过；凭据只在内存，绝不写日志 / 报告 / 审计；单条失败只告警；`settings.z130_provider_dns_purge_done` 幂等锁，审计 / Step Summary / `ops/z130-provider-dns-purge.json` 三处留痕。
 - **报告**：逐后缀列出 backend、可清理名字数、扫描 / 删除条数与告警；`credentials` 只回布尔。
 
+**v2 补 AnyNS**：首轮线上清理真删了 55 条（nloc.im 23、v-1.top 10、noxc.cc 17、noxc.uk 5，共扫描 800 条），只剩 `meoy.top` 的 5 个名字报「找不到对应 zone」。v2 补上两条路：优先用 `settings.anyns_zone_ids / anyns_zone_id` 与 env `ANYNS_ZONE_IDS / ANYNS_ZONE_ID` 直拿 zone id；否则用与 `anynsDns.ts` 同口径的 `asArray` 解析 `/api/dns/v1/zones`（兼容 `data`/`result`/`list` 等包装，原版只认顶层 `zones`/`items`，官方包一层 data 就误判）。报告附 `anynsZones` 可见清单，便于最终核对。
+
 验收：`z130-provider-dns-purge-regression.ts` 用 mock D1 REST + Spaceship + AnyNS 真跑运维脚本（Spaceship 4 条 + AnyNS 1 条真删、清单外不动、凭据不泄、幂等、目标不符拒绝、静态防回流），挂 CI 的 Node 24 段；health-check 加防回流断言。
+
+
+#### Z.131 · 服务条款更新：写明 DNS 托管后端（2026-12-26）
+
+站长口径：「再更新一下服务条款；nloc.im 还有 noxc.uk、v-1.top、noxc.cc 都是托管在 spaceship，meoy.top 在 anyns」。
+
+- `src/routes/terms.ts` 版本升到 `2026-12-26`，中英两版各新增「五 / 5. DNS 托管与后端说明」，后续章节编号顺延：声明本站不自建权威 DNS、记录由第三方服务商通过管理 API 下发；列出 `Spaceship → nloc.im / noxc.uk / v-1.top / noxc.cc` 与 `AnyNS（anyns.io）→ meoy.top`；说明传播/类型/限流以对应服务商为准，域名释放、违规处置、封禁时会在对应后端同步删记录，用户不得在服务商侧重建记录规避处置。
+- 免责声明的上游故障口径从「Cloudflare 及上游服务商」细化为「Cloudflare、Spaceship、AnyNS 及其他上游服务商」（中英一致）。
+- `docs-src/index.md` 技术构成补「权威 DNS 托管」提示，指向 `/terms`，与条款同口径。
+
+验收 `scripts/z131-terms-hosting-regression.ts`：真跑 `GET /terms` 中英两版（版本 / 7 节 / 五后缀映射 / HTML fallback / 编号顺延）+ 静态防回流，挂 CI 的 Node 24 段；health-check 加防回流断言。

@@ -31,4 +31,10 @@ Noxc 是一套运行在 **Cloudflare Workers + D1** 上的免费二级域名分�
 | React + Vite | 控制台与前台页面 |
 | feok.uk 形态静态文档站 | 你现在看的这份文档 |
 
+::: tip 权威 DNS 托管
+本站不自建权威 DNS：根域名 `nloc.im`、`noxc.uk`、`v-1.top`、`noxc.cc` 托管在 **Spaceship**，`meoy.top` 托管在 **AnyNS**（anyns.io）。控制台里的记录由本站通过对应服务商的管理 API 下发，完整口径见 [服务条款](/terms)。
+:::
+
+
+
 继续阅读 [快速开始](./quick-start.html)。

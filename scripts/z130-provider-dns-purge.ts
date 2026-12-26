@@ -28,7 +28,7 @@
 import fs from 'node:fs';
 
 const TARGET_EMAIL = 'een@muse.ai';
-const MARKER_KEY = 'z130_provider_dns_purge_done';
+const MARKER_KEY = 'z130_provider_dns_purge_v2';
 const REPORT_PATH = 'ops/z130-provider-dns-purge.json';
 const BASE = process.env.CLOUDFLARE_API_BASE || 'https://api.cloudflare.com/client/v4';
 const ACCOUNT = process.env.CLOUDFLARE_ACCOUNT_ID || '';
@@ -136,21 +136,60 @@ async function purgeSpaceship(cfg: any, root: string, stale: Set<string>, warnin
   return out;
 }
 
+/* 与 anynsDns.ts 的 asArray 同口径：兼容 zones/items/list/records/data/result
+   及嵌套包装，避免官方把清单包在 data 里就误判「找不到 zone」。 */
+function asArray(data: any, depth = 0): any[] {
+  if (Array.isArray(data)) return data;
+  if (!data || typeof data !== 'object' || depth > 3) return [];
+  for (const k of ['zones', 'items', 'list', 'records', 'data', 'result']) {
+    const v = data[k];
+    if (Array.isArray(v)) return v;
+    if (v && typeof v === 'object') { const n = asArray(v, depth + 1); if (n.length) return n; }
+  }
+  return [];
+}
+const zoneName = (z: any) => String(z?.zone_name ?? z?.name ?? z?.domain ?? '').trim().toLowerCase();
+
+/** settings.anyns_zone_ids / anyns_zone_id 与 env 的 ANYNS_ZONE_IDS / ANYNS_ZONE_ID */
+function zoneHints(s: Record<string, string>, defaultRoot: string): Map<string, string> {
+  const m = new Map<string, string>();
+  const put = (raw: unknown) => {
+    for (const seg of String(raw || '').split(/[,\s]+/)) {
+      const i = seg.search(/[:=]/); if (i <= 0) continue;
+      const d = seg.slice(0, i).trim().toLowerCase(); const id = seg.slice(i + 1).trim();
+      if (d && /^\d+$/.test(id)) m.set(d, id);
+    }
+  };
+  put(s.anyns_zone_ids); put(process.env.ANYNS_ZONE_IDS);
+  const one = String(process.env.ANYNS_ZONE_ID || s.anyns_zone_id || '').trim();
+  if (/^\d+$/.test(one)) m.set(defaultRoot, one);
+  return m;
+}
+
 /* ── AnyNS ───────────────────────────────────────────────────────── */
-async function purgeAnyns(token: string, root: string, stale: Set<string>, warnings: string[]) {
-  const out = { scanned: 0, deleted: 0 };
+async function purgeAnyns(token: string, root: string, stale: Set<string>, warnings: string[],
+  hints: Map<string, string>, diag: any) {
+  const out: any = { scanned: 0, deleted: 0, zoneSource: '' };
   const h = { Authorization: `Bearer ${token}`, Accept: 'application/json' };
-  const zr = await request(ANYNS_BASE + '/api/dns/v1/zones', { method: 'GET', headers: h });
-  if (!zr.ok) { warnings.push(`${root} anyns 列 zone 失败：${zr.error}`); return out; }
-  const zones: any[] = Array.isArray(zr.data?.zones) ? zr.data.zones
-    : Array.isArray(zr.data?.items) ? zr.data.items : Array.isArray(zr.data) ? zr.data : [];
-  const zone = zones.find((z: any) => String(z?.zone_name || z?.name || '').toLowerCase() === root);
-  const zid = String(zone?.id ?? '');
-  if (!/^\d+$/.test(zid)) { warnings.push(`${root} anyns 找不到对应 zone，跳过`); return out; }
+  let zid = hints.get(root.toLowerCase()) || '';
+  if (zid) out.zoneSource = 'configured-id';
+  if (!zid) {
+    const zr = await request(ANYNS_BASE + '/api/dns/v1/zones', { method: 'GET', headers: h });
+    if (!zr.ok) { warnings.push(`${root} anyns 列 zone 失败：${zr.error}`); return out; }
+    const zones = asArray(zr.data);
+    diag.anynsZoneNames = zones.map(zoneName).filter(Boolean).slice(0, 50);
+    diag.anynsZoneCount = zones.length;
+    const zone = zones.find((z: any) => zoneName(z) === root);
+    zid = String(zone?.id ?? '');
+    if (zid) out.zoneSource = 'zone-list';
+  }
+  if (!/^\d+$/.test(zid)) {
+    warnings.push(`${root} anyns 找不到对应 zone（已配 zone id ${hints.size} 个、API 可见 ${diag.anynsZoneCount ?? 0} 个${diag.anynsZoneNames?.length ? '：' + diag.anynsZoneNames.join('、') : ''}），跳过`);
+    return out;
+  }
   const lr = await request(`${ANYNS_BASE}/api/dns/v1/zones/${zid}/records`, { method: 'GET', headers: h });
   if (!lr.ok) { warnings.push(`${root} anyns 列记录失败：${lr.error}`); return out; }
-  const recs: any[] = Array.isArray(lr.data?.records) ? lr.data.records
-    : Array.isArray(lr.data?.items) ? lr.data.items : Array.isArray(lr.data) ? lr.data : [];
+  const recs = asArray(lr.data);
   out.scanned = recs.length;
   for (const rec of recs) {
     if (!stale.has(absoluteName(rec?.name, root))) continue;
@@ -225,9 +264,11 @@ async function main(): Promise<void> {
     backends[seg.slice(0, i).trim().toLowerCase()] = seg.slice(i + 1).trim().toLowerCase();
   }
 
+  const roots = [...new Set([...stale].map(rootOf))];
+  const hints = zoneHints(s, roots[0] || 'meoy.top');
+  const diag: any = {};
   const warnings: string[] = [];
   const perRoot: Record<string, any> = {};
-  const roots = [...new Set([...stale].map(rootOf))];
   for (const root of roots) {
     const backend = backends[root] || 'cloudflare';
     const mine = new Set([...stale].filter((f) => rootOf(f) === root));
@@ -236,7 +277,7 @@ async function main(): Promise<void> {
       else perRoot[root] = { backend, mine: mine.size, ...(await purgeSpaceship(spCfg, root, mine, warnings)) };
     } else if (backend === 'anyns') {
       if (!anynsToken) warnings.push(`${root} 标为 anyns 但缺管理令牌`);
-      else perRoot[root] = { backend, mine: mine.size, ...(await purgeAnyns(anynsToken, root, mine, warnings)) };
+      else perRoot[root] = { backend, mine: mine.size, ...(await purgeAnyns(anynsToken, root, mine, warnings, hints, diag)) };
     } else {
       perRoot[root] = { backend, mine: mine.size, scanned: 0, deleted: 0, note: '非 spaceship/anyns，本站无权清理' };
     }
@@ -254,7 +295,8 @@ async function main(): Promise<void> {
     at: stamp(), target: TARGET_EMAIL, releasedAt,
     targetFqdns: fqdns.length, cleanable: stale.size, skippedReRegistered: [...liveSet],
     credentials: { spaceship: !!(spCfg.key && spCfg.secret), anyns: !!anynsToken },
-    roots: perRoot, totalScanned, totalDeleted, warnings,
+    roots: perRoot, anynsZoneHints: hints.size, anynsZones: diag,
+    totalScanned, totalDeleted, warnings,
     db: DB_NAME, dbId: DB_ID,
   };
   await query(`INSERT INTO settings (key,value) VALUES('${MARKER_KEY}','${JSON.stringify(report).replace(/'/g, "''")}')`

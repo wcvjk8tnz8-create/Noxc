@@ -80,7 +80,7 @@ const server = http.createServer((req, res) => {
     }
   }
   if (req.method === 'GET' && url.pathname === '/api/dns/v1/zones') {
-    return send(200, { zones: [{ id: '4821', zone_name: 'meoy.top' }] });
+    return send(200, { data: { zones: [{ id: '4821', zone_name: 'meoy.top' }] } });
   }
   if (req.method === 'GET' && url.pathname === '/api/dns/v1/zones/4821/records') {
     return send(200, { records: anyns });
@@ -129,11 +129,12 @@ async function main() {
     'A3 清单外的 keep / other 记录一根不动');
   check(!/sk_test|ss_test|nhtdns_test/.test(r.out),
     'A4 凭据绝不出现在日志 / Step Summary');
-  const marker = String((raw.prepare("SELECT value FROM settings WHERE key='z130_provider_dns_purge_done'").get() as any)?.value || '');
+  const marker = String((raw.prepare("SELECT value FROM settings WHERE key='z130_provider_dns_purge_v2'").get() as any)?.value || '');
   const rep = JSON.parse(marker);
   check(rep.totalDeleted === 5 && rep.totalScanned === 7 && rep.targetFqdns === 5
     && rep.credentials.spaceship === true && rep.credentials.anyns === true
     && rep.roots['noxc.uk'].backend === 'spaceship' && rep.roots['meoy.top'].backend === 'anyns'
+    && rep.roots['meoy.top'].zoneSource === 'zone-list' && rep.anynsZones?.anynsZoneCount === 1
     && !/sk_test|ss_test|nhtdns_test/.test(marker),
     'A5 报告按后端逐根记录扫描/删除数，credentials 只回布尔');
   check(n("SELECT COUNT(*) AS n FROM audit_log WHERE action='z130.provider_dns_purge'") === 1
@@ -144,7 +145,7 @@ async function main() {
     && n("SELECT COUNT(*) AS n FROM audit_log WHERE action='z130.provider_dns_purge'") === 1,
     'A7 重复执行零改动');
 
-  raw.exec("DELETE FROM settings WHERE key='z130_provider_dns_purge_done'");
+  raw.exec("DELETE FROM settings WHERE key='z130_provider_dns_purge_v2'");
   raw.exec("UPDATE audit_log SET target='someone@example.com' WHERE action='z122.ban_release'");
   r = await runScript();
   check(r.code !== 0 && /拒绝执行/.test(r.out) && spDeletes === 4 && anDeletes === 1,
@@ -158,8 +159,9 @@ async function main() {
     && ci.indexOf('z130-provider-dns-purge-regression.ts') < ci.indexOf('切回 Node 20（构建与部署沿用既有版本）'),
     'B2 回归留在 Node 24 段');
   check(/Z\.130/.test(hc) && /z130-provider-dns-purge/.test(hc), 'B3 health-check 防回流');
-  check(/absoluteName/.test(src) && /root_dns_backends/.test(src) && /'DELETE'/.test(src)
-    && /z122\.ban_release/.test(src) && /z130_provider_dns_purge_done/.test(src),
+  check(/absoluteName/.test(src) && /zoneHints\(/.test(src) && /function asArray/.test(src)
+    && /root_dns_backends/.test(src) && /'DELETE'/.test(src)
+    && /z122\.ban_release/.test(src) && /z130_provider_dns_purge_v2/.test(src),
     'B4 名字归一 / 后端分发 / 删除 / 审计来源 / 幂等锁不可绕过');
   check(src.replace('z122.ban_release', '') !== src && src.replace('absoluteName', '') !== src,
     'B5 反向：撤掉审计来源或名字归一，A1 / B4 必失败');

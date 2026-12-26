@@ -2629,12 +2629,27 @@ check(/CFBundleURLTypes/.test(read('scripts/flutter-platform-patch.py')),
     'Z.126 三视口 × 深浅色浏览器验收挂进 CI');
 }
 
+/* ── Z.131 · 服务条款 DNS 托管与后端说明 防回流 ── */
+{
+  const t = read('src/routes/terms.ts');
+  check(/const TERMS_VERSION = '2026-12-26'/.test(t)
+    && (t.match(/id: 'hosting'/g) || []).length === 2
+    && /Spaceship（DNS API 托管）：nloc\.im、noxc\.uk、v-1\.top、noxc\.cc/.test(t)
+    && /AnyNS（anyns\.io 管理 API 托管）：meoy\.top/.test(t)
+    && /Cloudflare、Spaceship、AnyNS/.test(t)
+    && /6\. Data & enforcement/.test(t) && /7\. Changes to these terms/.test(t),
+    'Z.131 服务条款：版本 / 中英托管章节 / 五后缀映射 / 上游免责口径齐备');
+  check(/z131-terms-hosting-regression\.ts/.test(read('.github/workflows/deploy.yml')),
+    'Z.131 服务条款真跑回归挂进 CI');
+}
+
 /* ── Z.130 · 按真实后端补删 DNS 残留 防回流 ── */
 {
   const src = read('scripts/z130-provider-dns-purge.ts');
   const ci = read('.github/workflows/deploy.yml');
   check(/z122\.ban_release/.test(src) && /root_dns_backends/.test(src)
-    && /absoluteName/.test(src) && /z130_provider_dns_purge_done/.test(src)
+    && /absoluteName/.test(src) && /z130_provider_dns_purge_v2/.test(src)
+    && /zoneHints\(/.test(src)
     && /purgeSpaceship/.test(src) && /purgeAnyns/.test(src),
     'Z.130 后端 DNS 清理：审计清单 / 后端分发 / 名字归一 / 幂等锁齐备');
   check(/z130-provider-dns-purge\.ts/.test(ci) && /z130-provider-dns-purge-regression\.ts/.test(ci),

@@ -423,6 +423,10 @@ jobs:
       - name: 后端 DNS 残留清理回归
         run: npx tsx scripts/z130-provider-dns-purge-regression.ts
 
+      # Z.131：服务条款「DNS 托管与后端说明」中英两版真跑核对
+      - name: 服务条款托管说明回归
+        run: npx tsx scripts/z131-terms-hosting-regression.ts
+
       - name: 切回 Node 20（构建与部署沿用既有版本）
         uses: actions/setup-node@v4
         with:
