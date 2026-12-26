@@ -6616,6 +6616,14 @@ Z.129 v3 的线上报告把根因钉死：`root_dns_backends` 显示 `noxc.uk / 
 验收 `scripts/z134-oauth-index-regression.ts`（Node 24 段）：还原 schema.sql + 全部运行时 DDL 到内存库，统计索引数、反向对照证明补索引前确实 3 条 SCAN、逐条核对新索引名与既有 6 条热查询本来走索引、真跑 marker 幂等与冷启动零 DDL，共 24 项。
 
 
+#### Z.136 · 数据备份不再麻烦：完整备份单文件 + 一键复制到 Supabase（2026-12-26）
+
+站长反馈「数据备份那里迁移数据很麻烦」：原来要分三次下载（用户 CSV / 子域名 CSV / 设置 JSON）、三次上传、还要跑建库 SQL 与对齐脚本。本轮把整条链路收成两个按钮，放在「数据备份」页最上面。
+
+- **一键复制到 Supabase**（`POST /api/admin/datastore/sync`）：直接把 D1 的 `users` / `subdomains` / `settings` 整包写进 Supabase，不下载、不上传、不填表名。顺序用户→子域名→设置，id 原样复制故 `user_id` 无需重映射；50 行批量写、`ON CONFLICT DO NOTHING` 幂等。严格守住「慢慢迁移、两个并存」：**不改主源、不勾已迁移、不删 D1 任何一行**；Supabase 探针失败直接 409，目标表不存在给中文建表引导。
+- **下载完整备份（单文件）**（`/api/admin/backup/export/full` + `/import/full`）：一份 JSON 装下三份导出物，CSV 段与单独端点逐字一致（自带 BOM，拆出来直接能用）；「重新汇入」自动识别格式，按用户→子域名→设置顺序一次性还原，预览与真实执行数字一致。
+- 预览准确性：完整备份 dryRun 时 users 段尚未写库，把「将写入」的邮箱→id 传给子域名段做归属判定，避免把 1185 行全误报成「找不到所属用户」。
+
 #### Z.135.3 · 真实规模 CSV 汇入不再撞限流 / 不刷屏（2026-12-26）
 
 拿站长上传的 `noxc-subdomains-2026-12-26 2.csv`（BOM+CRLF、1185 行、23 列、473 个 owner）真跑汇入，暴露旧逻辑两处硬伤：每行「查 owner_email + 查是否已存在」两次 SELECT，1185 行 = 2370 次 Management API 请求，必撞 429；且每行「目标库找不到 owner」各生成一条 warning，返回上千条把结果区刷屏。现改为开跑前批量预取 `email→id` 与主键集合（循环内零读请求）、50 行一条多 VALUES 批量写、重复 warning 按类型聚合并给数组上限。实测 28 次请求、1 条 warning、D1 / Supabase 各 1185 行全入；dryRun 仍零写入，`replace` 的 UPDATE 仍逐行且不动密码哈希。

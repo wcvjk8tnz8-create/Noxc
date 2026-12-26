@@ -55,6 +55,9 @@ export function isInternalSettingKey(k: string): boolean {
 }
 
 export const SETTINGS_FORMAT = 'noxc-settings-backup';
+/** Z.136 · 完整备份单文件：一份 JSON 装下 users/subdomains/settings 三份导出物 */
+export const FULL_FORMAT = 'noxc-full-backup';
+export const FULL_VERSION = 1;
 export const SETTINGS_VERSION = 1;
 
 /** 公式注入防护：只在导出时加，导入时按同样规则剥掉 */

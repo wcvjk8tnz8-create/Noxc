@@ -480,6 +480,7 @@ const webOnlyWrites = new Set([
   '/api/tickets/upload', '/api/auth/login/code',
   '/api/admin/datastore/config', '/api/admin/datastore/test',
   '/api/admin/datastore/failover', '/api/admin/datastore/import',
+  '/api/admin/datastore/sync',
 ]);
 for (const wp of webOnlyWrites) {
   check(!!realRoutes[wp], `Web 专属端点 ${wp} 确实存在（豁免不是写错路径）`);
@@ -493,9 +494,10 @@ check(/app\.post\('\/upload'/.test(ticketUploadSrc)
   'Web 专属端点确为 multipart 文件上传（App JSON 契约无法承载）');
 const dsRoute = read('src/routes/dataStore.ts');
 const dsLegacy = read('src/app/legacy/admin.ts');
-check(['/config', '/test', '/failover', '/import'].every((s) => dsRoute.includes(`app.post('${s}'`))
+check(['/config', '/test', '/failover', '/import', '/sync'].every((s) => dsRoute.includes(`app.post('${s}'`))
   && ['/api/admin/datastore/config', '/api/admin/datastore/test',
-      '/api/admin/datastore/failover', '/api/admin/datastore/import'].every((s) => dsLegacy.includes(s)),
+      '/api/admin/datastore/failover', '/api/admin/datastore/import',
+      '/api/admin/datastore/sync'].every((s) => dsLegacy.includes(s)),
   'Z.135 数据存储写端点确有服务端路由与后台页面调用点（不靠放宽 App 契约）');
 const allWriteRoutes = Object.keys(realRoutes).filter((r) =>
   r.startsWith('/api/') &&

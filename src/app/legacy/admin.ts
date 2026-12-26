@@ -1254,6 +1254,18 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
       tb.innerHTML = `<tr><td colspan="2">
         <div style="display:grid;gap:14px;max-width:860px">
           <div class="card" style="padding:16px 18px">
+            <div style="font-weight:800;font-size:15px;margin-bottom:6px">一键迁移 / 完整备份（推荐）</div>
+            <div class="hint" style="margin-bottom:12px">不想分三次下载、三次上传、还要跑 SQL 的话，用这里：<b>「一键复制到 Supabase」</b>直接把当前 D1 的用户、子域名、站点设置整包写进 Supabase，不用下载任何文件。<b>不切换主数据源、不勾选已迁移、不删 D1 任何一行</b>，两个源继续并存；确认无误后再去「数据存储」按表慢慢切。</div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+              <button class="btn sm" id="bkSyncPreview">预览复制（不写入）</button>
+              <button class="btn sm primary" id="bkSyncRun">一键复制到 Supabase</button>
+              <button class="btn sm" id="bkExpFull">下载完整备份（单文件）</button>
+            </div>
+            <div id="bkSyncResult" class="hint" style="margin-top:10px;white-space:pre-wrap;line-height:1.8"></div>
+            <div class="hint" style="margin-top:10px">「下载完整备份」把三份导出物装进一个 JSON，遗失时可在下方「重新汇入」一次性还原（自动按 用户 → 子域名 → 设置 的顺序）；里面的 CSV 文本也能单独拆出来给 Supabase 上传。默认含全部凭据，请加密保存。</div>
+          </div>
+
+          <div class="card" style="padding:16px 18px">
             <div style="font-weight:800;font-size:15px;margin-bottom:6px">导出备份</div>
             <div class="hint" style="margin-bottom:12px">子域名与用户为 CSV 表，站点设置为 JSON。文件可下载保存，遗失时从下方重新汇入。</div>
             <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
@@ -1276,6 +1288,7 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
                 <div class="field" style="margin:0;flex:1;min-width:170px"><label>数据类型</label>
                   <select id="bkKind">
                     <option value="auto">自动识别</option>
+                    <option value="full">完整备份（单文件，一次还原三张表）</option>
                     <option value="users">用户 CSV</option>
                     <option value="subdomains">子域名 CSV</option>
                     <option value="settings">站点设置 JSON</option>
@@ -1318,12 +1331,12 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
         const m = (res.headers.get('content-disposition') || '').match(/filename="([^"]+)"/);
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
-        a.download = m ? m[1] : ('noxc-' + kind + (kind === 'settings' ? '.json' : '.csv'));
+        a.download = m ? m[1] : ('noxc-' + kind + (kind === 'settings' || kind === 'full' ? '.json' : '.csv'));
         document.body.appendChild(a); a.click(); a.remove();
         setTimeout(() => URL.revokeObjectURL(a.href), 3000);
-        result.textContent = '已导出 ' + a.download + (masked ? '（脱敏副本，不能用于完整恢复）' : '（含全部凭据，请加密保存）');
+        result.textContent = '已导出 ' + a.download + (kind === 'full' ? '（完整备份单文件，可在下方一次性还原）' : masked ? '（脱敏副本，不能用于完整恢复）' : '（含全部凭据，请加密保存）');
       }
-      for (const [id, kind] of [['bkExpSubs', 'subdomains'], ['bkExpUsers', 'users'], ['bkExpSettings', 'settings']] as const) {
+      for (const [id, kind] of [['bkExpSubs', 'subdomains'], ['bkExpUsers', 'users'], ['bkExpSettings', 'settings'], ['bkExpFull', 'full']] as const) {
         $(id).onclick = async () => {
           const b = $(id); b.disabled = true;
           try { await backupDownload(kind); } catch (e) { settingsFeedback((e as Error).message, 'err'); }
@@ -1331,10 +1344,33 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
         };
       }
 
+      async function doSync(dryRun: boolean, btn: any) {
+        const box = $('bkSyncResult');
+        btn.disabled = true; box.textContent = dryRun ? '正在统计…' : '正在复制，请勿关闭页面…';
+        try {
+          const j = await api.post('/api/admin/datastore/sync', { dryRun });
+          const lines = [
+            (dryRun ? '预览（未写入 Supabase）' : '复制完成') + `：共 ${j.total} 条 → 待复制 ${j.insert} / 已有 ${j.skip}`,
+            ...j.tables.map((x: any) => `  ${x.physical}：${x.total} 条，${dryRun ? '将新增' : '已新增'} ${x.insert}，跳过 ${x.skip}`),
+            j.hint || '',
+            `当前主源仍是 ${j.active} · 已迁移：${(j.migratedTables || []).join(', ') || '无'}`,
+          ];
+          box.textContent = lines.filter(Boolean).join('\n');
+          settingsFeedback(dryRun ? '预览完成' : '复制完成');
+        } catch (e) { box.textContent = '失败：' + (e as Error).message; settingsFeedback((e as Error).message, 'err'); }
+        finally { btn.disabled = false; }
+      }
+      $('bkSyncPreview').onclick = () => doSync(true, $('bkSyncPreview'));
+      $('bkSyncRun').onclick = async () => {
+        if (!window.confirm('把当前 D1 的用户 / 子域名 / 站点设置整包复制到 Supabase？\n\n不会切换主数据源、不会勾选已迁移、不会删除 D1 数据。')) return;
+        await doSync(false, $('bkSyncRun'));
+      };
+
       function pickKind(name: string, data: string): string {
         const chosen = $('bkKind').value;
         if (chosen !== 'auto') return chosen;
         const n = String(name || '').toLowerCase();
+        if (/"format"\s*:\s*"noxc-full-backup"/.test(data)) return 'full';
         if (n.includes('settings') || data.trimStart().startsWith('{')) return 'settings';
         if (n.includes('subdomain')) return 'subdomains';
         if (n.includes('user')) return 'users';
@@ -1361,6 +1397,7 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
         for (const s of (j.skipped || []).slice(0, 8)) lines.push('  第 ' + s.row + ' 条：' + s.reason);
         if ((j.skipped || []).length > 8) lines.push('  … 其余跳过项未逐一列出');
         for (const w of (j.warnings || [])) lines.push('  ' + w);
+        for (const t of (j.tables || [])) lines.push(`  ${t.kind}：${t.total} 条 → 新增 ${t.insert} / 更新 ${t.update} / 跳过 ${t.skip}`);
         lines.push(j.hint || '');
         result.textContent = lines.filter(Boolean).join('\n');
       }

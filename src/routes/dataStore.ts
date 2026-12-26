@@ -11,6 +11,7 @@
  *   GET  /sql                 按所填 SQL 库名生成建库 SQL，只生成不执行
  *   GET  /export              CSV 汇出（source=d1|supabase，kind=users|subdomains）
  *   POST /import              CSV 汇入（target=d1|supabase，支持 dryRun / merge / replace）
+ *   POST /sync                一键把 D1 三张表复制到 Supabase（不切主源、不勾迁移）
  *
  * 安全：管理员二次校验、固定列白名单、所有 SQL 参数化（D1）或严格字面量
  * 转义（Supabase）、行数与文本上限、状态/邮箱/域名逐个校验。
@@ -21,7 +22,7 @@ import { ok, fail, audit } from '../lib/util.js';
 import {
   loadStoreConfig, saveStoreConfig, maskedConfig, buildSchemaSql,
   probeD1, probeSupabase, CSV_CONTRACT, CSV_KINDS, DS_TABLES,
-  qualifiedTable, NUMERIC_BACKUP_COLS, type StoreConfig, type CsvKind, type Backend,
+  qualifiedTable, physicalTable, NUMERIC_BACKUP_COLS, type StoreConfig, type CsvKind, type Backend,
 } from '../lib/dataStore.js';
 import { createSupabaseDb, SqlTranslationError } from '../lib/supabaseDb.js';
 import { describeSupabaseSchema, analyzeSchema } from '../lib/datastoreInspect.js';
@@ -157,6 +158,77 @@ app.get('/sql', async (c) => {
     headers: { 'Content-Type': 'text/plain; charset=utf-8',
       'Content-Disposition': `attachment; filename="noxc-${cfg.sqlDatabase}-schema.sql"`,
       'Cache-Control': 'no-store, private' },
+  });
+});
+
+/** Z.136 · 一键复制：D1 全量 → Supabase，不用下载、不用上传、不用填表名。
+ *
+ *  站长说「数据备份那里迁移数据很麻烦」：原来要分三次下载 CSV/JSON、三次上传、
+ *  还要跑建库 SQL 与对齐脚本。这里把整条链路收成一个按钮。
+ *
+ *  严格守住「慢慢迁移、两个并存」：只往 Supabase 写副本，
+ *  **不改 active、不改 migratedTables、不删 D1 任何一行**。
+ *  顺序 users → subdomains → settings：id 原样复制，子域名的 user_id 不需要重映射。
+ *  merge 口径（ON CONFLICT DO NOTHING），重复执行安全。
+ */
+app.post('/sync', async (c) => {
+  if (!requireAdmin(c)) return fail(c, '需要管理员权限', 403);
+  const body: any = await c.req.json().catch(() => ({}));
+  const dryRun = body?.dryRun === true;
+  const cfg = await loadStoreConfig(c.env);
+  const probe = await probeSupabase(c.env, cfg);
+  if (!probe.ok) return fail(c, `Supabase 未就绪，拒绝复制：${probe.message}`, 409);
+
+  const sb = createSupabaseDb(cfg);
+  const q = (s: string) => `"${s}"`;
+  const plan: { table: string; cols: string[]; pk: string }[] = [
+    { table: 'users', cols: USERS_COLS.filter((x) => x !== 'owner_email'), pk: 'id' },
+    { table: 'subdomains', cols: SUBDOMAINS_COLS.filter((x) => x !== 'owner_email'), pk: 'id' },
+    { table: 'settings', cols: ['key', 'value'], pk: 'key' },
+  ];
+  const tables: { table: string; physical: string; total: number; insert: number; skip: number }[] = [];
+  try {
+    for (const p of plan) {
+      const physical = physicalTable(cfg, p.table);
+      const target = qualifiedTable(cfg, p.table);
+      const src: any = await c.env.DB.prepare(
+        `SELECT ${p.cols.map((k) => q(k)).join(',')} FROM ${p.table} ORDER BY ${q(p.pk)} ASC`).all();
+      const rows: any[] = src?.results || [];
+      const got: any = await sb.prepare(
+        `SELECT ${q(p.pk)} AS ds_pk FROM ${target}`).all();
+      const existing = new Set<string>((got?.results || []).map((x: any) => String(x.ds_pk)));
+      const fresh: any[] = [];
+      let skip = 0;
+      for (const r of rows) {
+        const key = String(r[p.pk] ?? '');
+        if (!key || existing.has(key)) { skip++; continue; }
+        existing.add(key); fresh.push(r);
+      }
+      if (!dryRun && fresh.length) {
+        const holders = `(${p.cols.map(() => '?').join(',')})`;
+        for (let i = 0; i < fresh.length; i += 50) {
+          const batch = fresh.slice(i, i + 50);
+          const stmt = `INSERT INTO ${target} (${p.cols.map(q).join(',')}) VALUES ${batch.map(() => holders).join(',')} ON CONFLICT DO NOTHING`;
+          await sb.prepare(stmt).bind(...batch.flatMap((v: any) => p.cols.map((k) => v[k] ?? null))).run();
+        }
+      }
+      tables.push({ table: p.table, physical, total: rows.length, insert: fresh.length, skip });
+    }
+  } catch (e: any) {
+    const m = String(e?.message || e);
+    const hint = /does not exist|relation|undefined_table|42P01|no such table/i.test(m)
+      ? '（目标表不存在：先在「慢慢迁移」下载建库 SQL 到 Supabase SQL Editor 跑一次，或上传 CSV 后点「检查表结构」）' : '';
+    return fail(c, `复制中断：${m.slice(0, 180)}${hint}`, 502);
+  }
+  const sum = tables.reduce((a, x) => ({ total: a.total + x.total, insert: a.insert + x.insert, skip: a.skip + x.skip }), { total: 0, insert: 0, skip: 0 });
+  await audit(c, ask(c), 'datastore.sync', cfg.sqlDatabase,
+    `${dryRun ? '预览' : '执行'} · 共${sum.total} 待复制${sum.insert} 已有${sum.skip} · 未切主源未勾迁移`);
+  return ok(c, {
+    dryRun, tables, ...sum,
+    active: cfg.active, migratedTables: cfg.migratedTables,
+    hint: dryRun
+      ? '这是预览，尚未写入 Supabase。确认数字后点「开始复制」。'
+      : '已把 D1 的 users / subdomains / settings 复制到 Supabase。主数据源与「已迁移」勾选都没动，两个源仍然并存；确认无误后再去「慢慢迁移」按表勾选。',
   });
 });
 
