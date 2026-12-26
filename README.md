@@ -6616,6 +6616,14 @@ Z.129 v3 的线上报告把根因钉死：`root_dns_backends` 显示 `noxc.uk / 
 验收 `scripts/z134-oauth-index-regression.ts`（Node 24 段）：还原 schema.sql + 全部运行时 DDL 到内存库，统计索引数、反向对照证明补索引前确实 3 条 SCAN、逐条核对新索引名与既有 6 条热查询本来走索引、真跑 marker 幂等与冷启动零 DDL，共 24 项。
 
 
+#### Z.135.2 · 「Table Editor 上传 CSV 自动建表」的表名覆盖与结构自检（2026-12-26）
+
+站长澄清截图 90~93 里那一堆列不是手填的，是 Supabase Table Editor「上传 CSV」按文件内容自动推断出来的。它确实能一把灌进数据，但表名随上传框（截图里叫 `noxc`）、数值列常被猜成 `text`、且没有主键与 `fqdn/email` 唯一索引，和后台汇入器 / 渐进迁移的读路径对不上。本轮：
+
+- 配置新增 `ds_table_names`（`tableNames` 覆盖），站长在后台「用户表实际名 / 子域名表实际名」填上传时的名字；`physicalTable()` 单一真源让建库 SQL、PostgREST、CSV 汇出汇入、结构自检全部用同一个名字，覆盖优先于表前缀，非法标识符直接拒。
+- 新增 `GET /api/admin/datastore/inspect`：只读查 `information_schema.columns`、`pg_index`、`pg_class` 三次系统表，与 `EXPECTED_TABLE_COLS` / `TABLE_KEYS` 逐项比对，产出 `aligned`、`issues`、`fixSql`。对齐脚本只生成不执行，用 `USING NULLIF(...::text,'')::bigint` 安全转类型、补主键/唯一索引/RLS，并写明前置检查；不删表、不动数据行、不给 anon 建 policy。
+- 后台「慢慢迁移」卡加「检查表结构」「下载对齐 SQL」，两条路都能走：先跑标准建库脚本，或先上传 CSV 再就地对齐。
+
 #### Z.135 · 后台「数据存储」页：D1 / Supabase 双源并存、CSV 汇出汇入、按表渐进迁移（2026-12-26）
 
 站长口径：「后台单开一个数据存储页，可以选择 d1 或者 supabase；数据因为是 csv 所以可以自由汇出汇入；我不在环境变量加 api 那些，我在后台加；我也要写 sql 库名；注意之后慢慢迁移，你不要写错，可以两个并存；d1 坏了就切换到 supabase」。

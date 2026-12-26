@@ -1031,10 +1031,12 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
               <div class="field" style="margin:0"><label>SQL 库名</label><input id="dsDb" placeholder="postgres"></div>
               <div class="field" style="margin:0"><label>Schema</label><input id="dsSchema" placeholder="public"></div>
               <div class="field" style="margin:0"><label>表前缀（可选）</label><input id="dsPrefix" placeholder="留空则用 users / subdomains / settings"></div>
+              <div class="field" style="margin:0"><label>用户表实际名（覆盖）</label><input id="dsTblUsers" placeholder="留空则用 users"></div>
+              <div class="field" style="margin:0"><label>子域名表实际名（覆盖）</label><input id="dsTblSubs" placeholder="如 noxc（CSV 上传时填的名字）"></div>
             </div>
             <div style="margin-top:10px"><button class="btn sm primary" id="dsSaveCfg">保存配置</button>
               <span class="hint" id="dsCfgState" style="margin-left:10px"></span></div>
-            <div class="hint" style="margin-top:10px">库名 / schema / 前缀只允许小写字母、数字、下划线，生成建库 SQL 与 PostgREST profile 都从这几项派生；不会猜测，也不会把库名拼进任何 URL。</div>
+            <div class="hint" style="margin-top:10px">库名 / schema / 前缀只允许小写字母、数字、下划线，生成建库 SQL 与 PostgREST profile 都从这几项派生；不会猜测，也不会把库名拼进任何 URL。<br><b>表名覆盖</b>专供「Table Editor 上传 CSV 自动建表」：把上传框里填的名字（如 <code>noxc</code>）填到「子域名表实际名」，汇出/汇入/建库 SQL/结构自检就都用这个名字，不会去猜。留空则用默认表名；settings 表不允许覆盖。</div>
           </div>
 
           <div class="card" style="padding:16px 18px">
@@ -1065,11 +1067,14 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
 
           <div class="card" style="padding:16px 18px">
             <div style="font-weight:800;font-size:15px;margin-bottom:6px">慢慢迁移 · 按表推进</div>
-            <div class="hint" style="margin-bottom:12px">先在 Supabase SQL Editor 跑一次建库脚本，再把 D1 的 CSV 汇入 Supabase；确认数据一致后，勾选「已迁移」的表。未勾选的表仍走 D1，<b>43 条业务 API 一行都不动</b>，避免迁移期写错。</div>
+            <div class="hint" style="margin-bottom:12px">可以先用建库脚本建标准表，也可以走 Supabase Table Editor 的「上传 CSV」自动建表——后者表名与列类型是推断出来的，请点「检查表结构」，把生成的对齐 SQL 在 SQL Editor 跑一次补齐主键、唯一索引与列类型（不删表、不动数据行）。再把 D1 的 CSV 汇入 Supabase；确认数据一致后勾选「已迁移」。未勾选的表仍走 D1，<b>43 条业务 API 一行都不动</b>，避免迁移期写错。</div>
             <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
               <button class="btn sm" id="dsSql">下载建库 SQL（按所填库名生成）</button>
+              <button class="btn sm" id="dsInspect">检查表结构（CSV 上传后用）</button>
+              <button class="btn sm" id="dsFixSql" disabled>下载对齐 SQL</button>
               <span class="hint" id="dsMigrationState"></span>
             </div>
+            <div id="dsInspectResult" class="hint" style="margin-top:10px;white-space:pre-wrap;line-height:1.7"></div>
             <div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:12px">
               <label class="hint" style="display:inline-flex;gap:6px;align-items:center;margin:0;cursor:pointer"><input type="checkbox" class="dsMig" value="users" style="width:15px;height:15px"> users 已迁移</label>
               <label class="hint" style="display:inline-flex;gap:6px;align-items:center;margin:0;cursor:pointer"><input type="checkbox" class="dsMig" value="subdomains" style="width:15px;height:15px"> subdomains 已迁移</label>
@@ -1102,6 +1107,8 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
         $('dsDb').value = cfg.sqlDatabase || 'postgres';
         $('dsSchema').value = cfg.sqlSchema || 'public';
         $('dsPrefix').value = cfg.tablePrefix || '';
+        $('dsTblUsers').value = cfg.tableNames?.users || '';
+        $('dsTblSubs').value = cfg.tableNames?.subdomains || '';
         $('dsCfgState').textContent = `service_role ${cfg.serviceKeyConfigured ? '已配置' : '未填'} · access token ${cfg.accessTokenConfigured ? '已配置' : '未填'} · 库名 ${cfg.sqlDatabase}`;
         document.querySelectorAll('.dsMig').forEach((b: any) => { b.checked = (cfg.migratedTables || []).includes(b.value); });
         $('dsMigrationState').textContent = `SQL 库名 ${cfg.sqlDatabase} · 已迁移 ${(cfg.migratedTables || []).join(', ') || '无'}`;
@@ -1125,6 +1132,7 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
         serviceKey: $('dsKey').value, accessToken: $('dsToken').value,
         sqlDatabase: $('dsDb').value, sqlSchema: $('dsSchema').value,
         tablePrefix: $('dsPrefix').value,
+        tableNames: { users: $('dsTblUsers').value, subdomains: $('dsTblSubs').value },
       }, $('dsSaveCfg')).then(() => { $('dsKey').value = ''; $('dsToken').value = ''; });
       $('dsSaveMig').onclick = () => save({
         migratedTables: Array.from(document.querySelectorAll('.dsMig')).filter((b: any) => b.checked).map((b: any) => b.value),
@@ -1172,6 +1180,28 @@ export async function mountAdmin(_root: HTMLElement | null): Promise<void> {
       $('dsSql').onclick = () => busy($('dsSql'), async () => {
         const name = await grab('/api/admin/datastore/sql', 'noxc-schema.sql');
         csvResult.textContent = `已生成 ${name}（只生成不执行，请到 Supabase SQL Editor 跑一次）`;
+      });
+      let fixSql = '';
+      $('dsInspect').onclick = () => busy($('dsInspect'), async () => {
+        const box = $('dsInspectResult');
+        box.textContent = '正在读取 Supabase 系统表…';
+        const j = await api.get('/api/admin/datastore/inspect');
+        fixSql = j.fixSql || '';
+        $('dsFixSql').disabled = j.aligned;
+        const lines = [j.aligned ? '✅ 结构已对齐' : '⚠️ ' + j.note,
+          ...j.tables.map((t: any) => `${t.exists ? '·' : '✗'} ${t.physical}（${t.columnCount} 列）${t.issues.length ? '' : '：无差异'}`)];
+        for (const t of j.tables) for (const s of t.issues.slice(0, 6)) lines.push(`   ${s.level === 'error' ? '✗' : '·'} ${t.physical}: ${s.text}`);
+        box.textContent = lines.join('\n');
+        say(j.aligned ? '结构已对齐' : '发现结构差异', !j.aligned);
+      }).catch((e: any) => { $('dsInspectResult').textContent = '检查失败：' + (e as Error).message; });
+      $('dsFixSql').onclick = () => busy($('dsFixSql'), async () => {
+        if (!fixSql) return say('请先点「检查表结构」', true);
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([fixSql], { type: 'text/plain;charset=utf-8' }));
+        a.download = 'noxc-supabase-align.sql';
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+        csvResult.textContent = '已下载对齐 SQL；粘进 Supabase SQL Editor 执行一次即可（不会删表、不动数据行）。';
       });
 
       async function readCsv(): Promise<{ kind: string; target: string; mode: string; data: string }> {

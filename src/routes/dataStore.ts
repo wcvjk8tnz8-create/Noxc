@@ -7,6 +7,7 @@
  *   POST /test               真跑单源连通性探针
  *   GET  /health              两源健康（低频，不进轮询）
  *   POST /failover            手动切换主源（两个源配置都保留）
+ *   GET  /inspect             只读表结构诊断 + 生成对齐 SQL（CSV 上传自动建表用）
  *   GET  /sql                 按所填 SQL 库名生成建库 SQL，只生成不执行
  *   GET  /export              CSV 汇出（source=d1|supabase，kind=users|subdomains）
  *   POST /import              CSV 汇入（target=d1|supabase，支持 dryRun / merge / replace）
@@ -23,6 +24,7 @@ import {
   qualifiedTable, NUMERIC_BACKUP_COLS, type StoreConfig, type CsvKind, type Backend,
 } from '../lib/dataStore.js';
 import { createSupabaseDb, SqlTranslationError } from '../lib/supabaseDb.js';
+import { describeSupabaseSchema, analyzeSchema } from '../lib/datastoreInspect.js';
 import {
   COLS, USERS_COLS, SUBDOMAINS_COLS, toCsv, csvToObjects, csvNum,
   EMAIL_RE, FQDN_RE, USER_ROLES, USER_STATUSES, SUB_STATUSES, rootOfFqdn,
@@ -126,6 +128,23 @@ app.post('/failover', async (c) => {
   ).bind('ds_failover_at', String(Date.now())).run();
   await audit(c, ask(c), 'datastore.failover', to, `${cfg.active} → ${to} · ${probe.message}`);
   return ok(c, { config: maskedConfig(next), probe });
+});
+
+/** Z.135.2 · 只读诊断：Table Editor 上传 CSV 自动建表后的结构对齐检查。
+ *  只查系统表，不执行任何 DDL；fixSql 交给站长手动粘进 SQL Editor。 */
+app.get('/inspect', async (c) => {
+  if (!requireAdmin(c)) return fail(c, '需要管理员权限', 403);
+  const cfg = await loadStoreConfig(c.env);
+  let report: any;
+  try {
+    report = analyzeSchema(cfg, await describeSupabaseSchema(cfg));
+  } catch (e: any) {
+    await audit(c, ask(c), 'datastore.inspect', cfg.sqlDatabase, `失败 · ${String(e?.message || e).slice(0, 160)}`);
+    return fail(c, `表结构检查失败：${String(e?.message || e).slice(0, 200)}`, 400);
+  }
+  await audit(c, ask(c), 'datastore.inspect', cfg.sqlDatabase,
+    `${report.aligned ? '已对齐' : '有差异'} · ${report.tables.map((x: any) => x.physical + ':' + x.issues.filter((i: any) => i.level === 'error').length).join(' ')}`);
+  return ok(c, report);
 });
 
 /** 只生成，不自动执行：库名 / schema / 前缀均来自后台配置 */

@@ -442,6 +442,8 @@ jobs:
       # Z.135：后台数据存储页（D1 / Supabase 双源并存、CSV 互通、渐进迁移）
       - name: 数据存储双源与 CSV 回归
         run: npx tsx scripts/z135-datastore-regression.ts
+      - name: Z.135.2 CSV 上传自动建表 / 结构自检回归
+        run: npx tsx scripts/z1352-inspect-regression.ts
 
       - name: 切回 Node 20（构建与部署沿用既有版本）
         uses: actions/setup-node@v4

@@ -37,6 +37,7 @@ export const DS_KEYS = {
   sqlDatabase: 'ds_sql_database',
   sqlSchema: 'ds_sql_schema',
   tablePrefix: 'ds_sql_table_prefix',
+  tableNames: 'ds_table_names',
   migratedTables: 'ds_migrated_tables',
   failoverAt: 'ds_failover_at',
   failoverReason: 'ds_failover_reason',
@@ -62,6 +63,7 @@ export const NUMERIC_BACKUP_COLS = new Set([
 const TABLE_PREFIX_RE = /^[a-z_][a-z0-9_]{0,30}$/;
 const REF_RE = /^[a-z0-9]{20}$/;
 
+export type TableNameOverrides = Partial<Record<DsTable, string>>;
 export type StoreConfig = {
   active: Backend;
   fallback: Fallback;
@@ -73,6 +75,7 @@ export type StoreConfig = {
   sqlDatabase: string;      /* 「SQL 库名」：Supabase 项目里的数据库名 */
   sqlSchema: string;        /* schema（PostgREST profile） */
   tablePrefix: string;      /* 表前缀，允许同一库里并存多个站点 */
+  tableNames: TableNameOverrides; /* CSV 上传自动建表时的实际表名覆盖 */
   migratedTables: DsTable[];
   failoverAt: number;
   failoverReason: string;
@@ -81,7 +84,7 @@ export type StoreConfig = {
 export const DEFAULT_CONFIG: StoreConfig = {
   active: 'd1', fallback: 'supabase', autoFailover: false,
   supabaseUrl: '', serviceKey: '', accessToken: '', projectRef: '',
-  sqlDatabase: 'postgres', sqlSchema: 'public', tablePrefix: '',
+  sqlDatabase: 'postgres', sqlSchema: 'public', tablePrefix: '', tableNames: {},
   migratedTables: [], failoverAt: 0, failoverReason: '',
 };
 
@@ -91,6 +94,7 @@ export function maskedConfig(cfg: StoreConfig): Record<string, unknown> {
     active: cfg.active, fallback: cfg.fallback, autoFailover: cfg.autoFailover,
     supabaseUrl: cfg.supabaseUrl, projectRef: cfg.projectRef,
     sqlDatabase: cfg.sqlDatabase, sqlSchema: cfg.sqlSchema, tablePrefix: cfg.tablePrefix,
+    tableNames: cfg.tableNames,
     migratedTables: cfg.migratedTables,
     failoverAt: cfg.failoverAt, failoverReason: cfg.failoverReason,
     serviceKeyConfigured: !!cfg.serviceKey, accessTokenConfigured: !!cfg.accessToken,
@@ -114,6 +118,16 @@ export async function loadStoreConfig(env: any): Promise<StoreConfig> {
     const raw = JSON.parse(await get(DS_KEYS.migratedTables) || '[]');
     if (Array.isArray(raw)) migrated = raw.filter((x): x is DsTable => (DS_TABLES as readonly string[]).includes(String(x)));
   } catch { /* 脏配置按空清单处理，绝不因此让站点挂掉 */ }
+  let tableNames: TableNameOverrides = {};
+  try {
+    const raw = JSON.parse(await get(DS_KEYS.tableNames) || '{}');
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      for (const k of ['users', 'subdomains', 'settings'] as const) {
+        const v = String((raw as any)[k] ?? '').trim();
+        if (v && IDENT_RE.test(v)) tableNames[k] = v;
+      }
+    }
+  } catch { /* 脏覆盖按空处理，绝不因此让站点挂掉 */ }
   return {
     active: active === 'supabase' ? 'supabase' : 'd1',
     fallback: fallback === 'd1' || fallback === 'none' ? fallback : 'supabase',
@@ -125,6 +139,7 @@ export async function loadStoreConfig(env: any): Promise<StoreConfig> {
     sqlDatabase: await get(DS_KEYS.sqlDatabase) || DEFAULT_CONFIG.sqlDatabase,
     sqlSchema: await get(DS_KEYS.sqlSchema) || DEFAULT_CONFIG.sqlSchema,
     tablePrefix: await get(DS_KEYS.tablePrefix),
+    tableNames,
     migratedTables: migrated,
     failoverAt: num(await get(DS_KEYS.failoverAt), 0),
     failoverReason: await get(DS_KEYS.failoverReason),
@@ -174,6 +189,21 @@ export async function saveStoreConfig(env: any, body: any, current: StoreConfig)
     else patch[key] = s;
   }
 
+  /* Z.135.2 · Supabase Table Editor 上传 CSV 自动建表时，表名由站长在上传框里
+     决定（截图里叫 noxc），未必是 users/subdomains。允许显式覆盖，绝不猜。 */
+  if (body.tableNames !== undefined) {
+    const raw = body.tableNames;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { cfg: current, error: '表名覆盖格式不合法' };
+    const next: TableNameOverrides = {};
+    for (const k of ['users', 'subdomains', 'settings'] as const) {
+      const v = String((raw as any)[k] ?? '').trim();
+      if (!v) continue;
+      if (!IDENT_RE.test(v)) return { cfg: current, error: `表名覆盖 ${k} 不合法（小写字母/数字/下划线）` };
+      next[k] = v;
+    }
+    set(DS_KEYS.tableNames, JSON.stringify(next));
+  }
+
   if (body.migratedTables !== undefined) {
     const arr = Array.isArray(body.migratedTables) ? body.migratedTables : [];
     const ok = arr.every((x: unknown) => (DS_TABLES as readonly string[]).includes(String(x)));
@@ -192,8 +222,23 @@ export async function saveStoreConfig(env: any, body: any, current: StoreConfig)
 
 /** 表名带前缀（唯一来源，DDL / REST / 导入导出都从这里取） */
 export function physicalTable(cfg: StoreConfig, table: string): string {
-  return `${cfg.tablePrefix}${table}`;
+  /* 覆盖优先于前缀：CSV 上传建出来的表已经有名字，不能给它再加前缀 */
+  const override = cfg.tableNames?.[table as DsTable];
+  return override || `${cfg.tablePrefix}${table}`;
 }
+/** 期望列与类型：自检 / 建库 SQL / CSV 汇入共用的单一真源 */
+export const EXPECTED_TABLE_COLS: Record<DsTable, { name: string; type: 'bigint' | 'text' }[]> = {
+  users: USERS_COLS.map((c) => ({ name: c, type: NUMERIC_BACKUP_COLS.has(c) ? 'bigint' : 'text' })),
+  subdomains: SUBDOMAINS_COLS.filter((c) => c !== 'owner_email')
+    .map((c) => ({ name: c, type: NUMERIC_BACKUP_COLS.has(c) ? 'bigint' : 'text' })),
+  settings: [{ name: 'key', type: 'text' }, { name: 'value', type: 'text' }],
+};
+/** 自检要盯的键：主键 / 唯一索引 / RLS */
+export const TABLE_KEYS: Record<DsTable, { pk: string; unique: string[] }> = {
+  users: { pk: 'id', unique: ['email'] },
+  subdomains: { pk: 'id', unique: ['fqdn'] },
+  settings: { pk: 'key', unique: [] },
+};
 export function qualifiedTable(cfg: StoreConfig, table: string): string {
   return `"${cfg.sqlSchema}"."${physicalTable(cfg, table)}"`;
 }

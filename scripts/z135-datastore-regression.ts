@@ -75,7 +75,7 @@ const CFG: StoreConfig = {
   active: 'd1', fallback: 'supabase', autoFailover: false,
   supabaseUrl: 'https://demo.supabase.co', serviceKey: 'SERVICE-KEY',
   accessToken: 'ACCESS-TOKEN', projectRef: 'abcdefghijklmnopqrst',
-  sqlDatabase: 'postgres', sqlSchema: 'public', tablePrefix: '',
+  sqlDatabase: 'postgres', sqlSchema: 'public', tablePrefix: '', tableNames: {},
   migratedTables: [], failoverAt: 0, failoverReason: '',
 };
 
