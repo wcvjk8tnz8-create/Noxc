@@ -28,7 +28,7 @@
 import fs from 'node:fs';
 
 const TARGET_EMAIL = 'een@muse.ai';
-const MARKER_KEY = 'z130_provider_dns_purge_v2';
+const MARKER_KEY = 'z130_provider_dns_purge_v3';
 const REPORT_PATH = 'ops/z130-provider-dns-purge.json';
 const BASE = process.env.CLOUDFLARE_API_BASE || 'https://api.cloudflare.com/client/v4';
 const ACCOUNT = process.env.CLOUDFLARE_ACCOUNT_ID || '';
@@ -148,7 +148,10 @@ function asArray(data: any, depth = 0): any[] {
   }
   return [];
 }
-const zoneName = (z: any) => String(z?.zone_name ?? z?.name ?? z?.domain ?? '').trim().toLowerCase();
+/* AnyNS 官方把 zone 名返回成带尾点的 FQDN（meoy.top.），
+   与 anynsDns.ts 的 norm 同口径去掉首尾点，否则名字永远对不上。 */
+const norm = (v: unknown) => String(v ?? '').trim().toLowerCase().replace(/^\.+|\.+$/g, '');
+const zoneName = (z: any) => norm(z?.zone_name ?? z?.name ?? z?.domain ?? '');
 
 /** settings.anyns_zone_ids / anyns_zone_id 与 env 的 ANYNS_ZONE_IDS / ANYNS_ZONE_ID */
 function zoneHints(s: Record<string, string>, defaultRoot: string): Map<string, string> {
@@ -171,7 +174,7 @@ async function purgeAnyns(token: string, root: string, stale: Set<string>, warni
   hints: Map<string, string>, diag: any) {
   const out: any = { scanned: 0, deleted: 0, zoneSource: '' };
   const h = { Authorization: `Bearer ${token}`, Accept: 'application/json' };
-  let zid = hints.get(root.toLowerCase()) || '';
+  let zid = hints.get(norm(root)) || '';
   if (zid) out.zoneSource = 'configured-id';
   if (!zid) {
     const zr = await request(ANYNS_BASE + '/api/dns/v1/zones', { method: 'GET', headers: h });
@@ -179,7 +182,7 @@ async function purgeAnyns(token: string, root: string, stale: Set<string>, warni
     const zones = asArray(zr.data);
     diag.anynsZoneNames = zones.map(zoneName).filter(Boolean).slice(0, 50);
     diag.anynsZoneCount = zones.length;
-    const zone = zones.find((z: any) => zoneName(z) === root);
+    const zone = zones.find((z: any) => zoneName(z) === norm(root));
     zid = String(zone?.id ?? '');
     if (zid) out.zoneSource = 'zone-list';
   }

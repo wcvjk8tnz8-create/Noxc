@@ -2648,7 +2648,8 @@ check(/CFBundleURLTypes/.test(read('scripts/flutter-platform-patch.py')),
   const src = read('scripts/z130-provider-dns-purge.ts');
   const ci = read('.github/workflows/deploy.yml');
   check(/z122\.ban_release/.test(src) && /root_dns_backends/.test(src)
-    && /absoluteName/.test(src) && /z130_provider_dns_purge_v2/.test(src)
+    && /absoluteName/.test(src) && /z130_provider_dns_purge_v3/.test(src)
+    && /const norm =/.test(src)
     && /zoneHints\(/.test(src)
     && /purgeSpaceship/.test(src) && /purgeAnyns/.test(src),
     'Z.130 后端 DNS 清理：审计清单 / 后端分发 / 名字归一 / 幂等锁齐备');

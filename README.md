@@ -6559,6 +6559,8 @@ Z.129 v3 的线上报告把根因钉死：`root_dns_backends` 显示 `noxc.uk / 
 
 **v2 补 AnyNS**：首轮线上清理真删了 55 条（nloc.im 23、v-1.top 10、noxc.cc 17、noxc.uk 5，共扫描 800 条），只剩 `meoy.top` 的 5 个名字报「找不到对应 zone」。v2 补上两条路：优先用 `settings.anyns_zone_ids / anyns_zone_id` 与 env `ANYNS_ZONE_IDS / ANYNS_ZONE_ID` 直拿 zone id；否则用与 `anynsDns.ts` 同口径的 `asArray` 解析 `/api/dns/v1/zones`（兼容 `data`/`result`/`list` 等包装，原版只认顶层 `zones`/`items`，官方包一层 data 就误判）。报告附 `anynsZones` 可见清单，便于最终核对。
 
+**v3 尾点归一**：v2 线上报告显示 AnyNS API 可见 1 个 zone，名字却是 `meoy.top.`（官方返回带尾点的 FQDN），与清单里的 `meoy.top` 对不上，于是 5 个名字仍没删；同轮 Spaceship 四个后缀扫描 745 条、删除 0 条，反证首轮 55 条已清干净。v3 按 `anynsDns.ts` 的 `norm` 口径去掉首尾点再比对，回归直接用带尾点的 zone 名验证；幂等锁换 `z130_provider_dns_purge_v3` 再跑一轮。
+
 验收：`z130-provider-dns-purge-regression.ts` 用 mock D1 REST + Spaceship + AnyNS 真跑运维脚本（Spaceship 4 条 + AnyNS 1 条真删、清单外不动、凭据不泄、幂等、目标不符拒绝、静态防回流），挂 CI 的 Node 24 段；health-check 加防回流断言。
 
 
