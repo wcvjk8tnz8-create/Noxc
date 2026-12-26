@@ -2631,6 +2631,22 @@ check(/CFBundleURLTypes/.test(read('scripts/flutter-platform-patch.py')),
     'Z.126 三视口 × 深浅色浏览器验收挂进 CI');
 }
 
+/* ── Z.133 · 控制台「人人可申请 Noxc OAuth」+ 文档按 docs.noxc.uk 跳转 防回流 ── */
+{
+  const c = read('src/app/pages/ApiConsole.tsx');
+  check(/function OAuthApplyPanel\(\)/.test(c) && /<OAuthApplyPanel \/>/.test(c)
+    && /api\.req\('POST', '\/api\/oauth-apps'/.test(c)
+    && /api\.get\('\/api\/oauth-apps'\)/.test(c),
+    'Z.133 API 控制台内嵌开放登录申请区块，真调 /api/oauth-apps（AI 自动审核）');
+  check(!/应用由站长在「站点设置 → Noxc OAuth 应用」登记/.test(c)
+    && /任何登录用户都能在控制台里直接申请接入/.test(c),
+    'Z.133 旧「站长登记」口径已删，改为任何登录用户可申请');
+  check(/id="oauth-apply-docs"/.test(c) && /href="https:\/\/docs\.noxc\.uk"/.test(c)
+    && /z133-open-oauth-console-regression\.ts/.test(read('.github/workflows/deploy.yml'))
+    && /z133-open-oauth-console-audit\.py/.test(read('.github/workflows/deploy.yml')),
+    'Z.133 文档按 docs.noxc.uk 跳转，专项回归与浏览器验收都挂进 CI');
+}
+
 /* ── Z.132 · 文档入口外跳 docs.noxc.uk 防回流 ── */
 {
   const SITE = 'https://docs.noxc.uk';

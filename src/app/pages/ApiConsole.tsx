@@ -44,7 +44,8 @@ type Quota = {
   hasPending: boolean; canApply: boolean;
 };
 /* Z.102 · Noxc OAuth Provider：API 控制台里的「用 Noxc 账号登录你的站点」接入面板。
-   只下发端点 / scope，client_secret 由站长在站点设置里登记，绝不在控制台出现。 */
+   只下发端点 / scope；应用登记不再由站长独揽，Z.133 起任何登录用户都能在
+   本控制台直接提交申请（AI 自动审核），client_secret 只在开通时显示一次。 */
 type OAuthInfo = {
   provider: string; version: string; scopes: string[];
   endpoints: Record<string, string>; discovery: string; docs: string; note: string;
@@ -658,10 +659,11 @@ export default function ApiConsolePage() {
               <h2 data-en="NOXC OAUTH">Noxc OAuth · 用 Noxc 账号登录你的站点</h2>
               <span className="ak-hint">authorization code + PKCE S256</span>
             </div>
-            <div className="ak-hint" style={{ paddingBottom: 10 }}>
+            <div className="ak-hint" style={{ paddingBottom: 10 }}
+              data-en="This is Noxc's own OAuth authorization server, not NodeLoc / GitHub sign-in. Any signed-in user can apply for an integration right below; AI reviews it automatically. On approval a client ID and secret are issued immediately; after the user consents on this site, your site exchanges the code for a token and reads the profile.">
               这是 <b>Noxc 自己</b>的 OAuth 授权服务，不是 NodeLoc / GitHub 登录。
-              应用由站长在「站点设置 → Noxc OAuth 应用」登记并给你 client_id / client_secret；
-              用户在本站确认授权后，你的站点拿授权码换 token，再用 token 读用户资料。
+              <b>任何登录用户都能在控制台里直接申请接入，由 AI 自动审核</b>，
+              通过后立即下发 client_id / client_secret；用户在本站确认授权后，你的站点拿授权码换 token，再用 token 读用户资料。
             </div>
             <div className="ak-panels">
               <section className="ak-panel">
@@ -671,7 +673,11 @@ export default function ApiConsolePage() {
                 <div className="ak-ep" key={k}>
                   <span className="ak-method">{k === 'token' || k === 'revoke' ? 'POST' : 'GET'}</span>
                   <code>{v}</code>
-                  <span>{({
+                  <span>{(lang === 'en' ? {
+                    authorize: 'Signed-in authorization + consent', token: 'Exchange code / refresh for token',
+                    userinfo: 'Bearer reads profile', revoke: 'Revoke token',
+                    discovery: 'Discovery metadata',
+                  } : {
                     authorize: '登录态授权 + 确认页', token: '授权码 / refresh 换 token',
                     userinfo: 'Bearer 读用户资料', revoke: '撤销 token',
                     discovery: '自动发现元数据',
@@ -721,12 +727,182 @@ export default function ApiConsolePage() {
           </div>
         )}
 
+        {/* Z.133 · 人人可申请：控制台内真调 /api/oauth-apps，与 /open-login 同一套
+            数据层与 AI 审核。刻意独立于上面的 oauth 面板——/api/oauth/provider
+            抖动时也不能把「申请接入」能力一起带走。 */}
+        <OAuthApplyPanel />
+
         <div className="ak-foot">
           <span>NOXC / OPEN API / v1</span>
           <span><a href="https://docs.noxc.uk">Docs</a> · <span data-en="keys bind to your account">密钥绑定你的账号</span></span>
         </div>
       </main>
       <div id="toast"></div>
+    </div>
+  );
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+   Z.133 · 开放登录「人人可申请」区块（API 控制台内）
+
+   站长口径：「把 noxc 的 oauth 改成人人都可以申请，在 api 控制台」。
+   此前 /open-login 已实现任何登录用户申请 + AI 自动审核（Z.128），但 API
+   控制台的 Z.102 面板仍写着「应用由站长登记」且没有申请入口 —— 口径冲突。
+   这里把申请能力直接接进控制台：真调 GET/POST /api/oauth-apps，与独立页
+   共用 oauthAppRequests 数据层、同一份 AI 审核与 owner 判定，不复制写逻辑。
+   client_secret 只在开通这一刻显示一次；完整管理（详情/修改/删除/轮换/
+   我授权过的）仍走 /open-login，文档按 docs.noxc.uk 跳转。
+   ══════════════════════════════════════════════════════════════════════ */
+type ApplyReq = {
+  id: number; name: string; homepage: string; note: string; status: string;
+  reason: string; clientHint: string; appId: number | null; createdAt: number;
+};
+type ApplyView = {
+  requests: ApplyReq[]; apps: any[]; scopes: string[];
+  endpoints: Record<string, string>; maxAppsPerUser: number;
+};
+const APPLY_STATUS: Record<string, [string, string]> = {
+  approved: ['已通过', '#1a7f37'], pending: ['审核中', '#9a6700'],
+  rejected: ['已驳回', '#cf222e'], revoked: ['已删除', '#59636e'],
+};
+
+function OAuthApplyPanel() {
+  const [authed, setAuthed] = useState<boolean | null>(null);
+  const [view, setView] = useState<ApplyView | null>(null);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [secret, setSecret] = useState('');
+  const [fName, setFName] = useState('');
+  const [fHome, setFHome] = useState('');
+  const [fRedirects, setFRedirects] = useState('');
+  const [fNote, setFNote] = useState('');
+  const [fScopes, setFScopes] = useState<string[]>(['user:read']);
+
+  const reload = async () => {
+    try { setView(await api.get('/api/oauth-apps')); }
+    catch (e: any) { setErr(e?.message || '加载失败'); }
+  };
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const u = await authProbe().catch(() => null);
+      if (!alive) return;
+      setAuthed(!!(u && u.id));
+      if (u && u.id) await reload();
+    })();
+    return () => { alive = false; };
+  }, []);
+  useEffect(() => {
+    if (view?.scopes?.length) setFScopes([view.scopes[0]]);
+  }, [view?.scopes]);
+
+  const toggleScope = (s: string) =>
+    setFScopes((cur) => cur.includes(s) ? cur.filter((x) => x !== s) : [...cur, s]);
+  const startApply = () => {
+    setFName(''); setFHome(''); setFRedirects(''); setFNote(''); setErr(''); setSecret('');
+    setFScopes(view?.scopes?.length ? [view.scopes[0]] : ['user:read']);
+    setOpen(true);
+  };
+  const submit = async () => {
+    if (busy) return;
+    setBusy(true); setErr('');
+    try {
+      const d: any = await api.req('POST', '/api/oauth-apps', {
+        name: fName, homepage: fHome, note: fNote,
+        redirectUris: fRedirects, scopes: fScopes,
+      });
+      await reload();
+      if (d.created && d.clientSecret) { setSecret(d.clientSecret); setOpen(false); }
+      else {
+        setOpen(false);
+        toast(d.aiReviewed ? `AI 审核未通过：${d.aiReason || '请修改用途后重试'}` : '申请未通过', 'err');
+      }
+    } catch (e: any) { setErr(e?.message || '提交失败'); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <div className="ak-ops" id="oauth-apply" style={{ marginTop: 14 }}>
+      <div className="ak-sec-head">
+        <h2 data-en="OPEN LOGIN · APPLY FOR ACCESS">开放登录 · 人人可申请接入</h2>
+        <span className="ak-hint">/api/oauth-apps · AI review</span>
+      </div>
+      <div className="ak-hint" style={{ paddingBottom: 10 }}>
+        <span data-en="Any signed-in Noxc user can submit an integration request here; AI automatically reviews the app name, homepage, redirect URIs and purpose. On approval a client ID and secret are issued immediately, and a rejection always comes with a reason without taking up an app slot.">任何登录用户都可以在这里提交接入申请，由 AI 自动审核应用名、主页、回调地址与用途说明；通过后立即下发客户端编号与密钥，被驳回会给出原因且不占用应用名额。</span>
+        {' '}<a href="https://docs.noxc.uk" id="oauth-apply-docs" data-en="Integration docs ↗">查看对接文档 ↗</a>
+        {' · '}<a href="/open-login" id="oauth-apply-manage" data-en="Manage my apps →">管理我的应用 →</a>
+      </div>
+      <div className="ak-panel-b" style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+        {authed === false ? (
+          <span data-en="An account is required to apply." >申请接入需要 Noxc 账号。</span>
+        ) : (
+          <button type="button" className="ak-tab" id="oauth-apply-open" onClick={startApply}
+            disabled={authed === null} data-en="+ APPLY FOR ACCESS">+ 申请接入</button>
+        )}
+        {authed === false && <a href="/login" className="ak-link" data-en="Sign in →">去登录 →</a>}
+        {authed === null && <span className="ak-hint" data-en="Loading…">加载中…</span>}
+        <span className="ak-hint" data-en="Only read-only scopes; PKCE S256 mandatory.">只开放只读 scope · 强制 PKCE S256</span>
+      </div>
+      {err && !open && <div className="ak-note" style={{ marginTop: 10 }} data-no-i18n>{err}</div>}
+      {Array.isArray(view?.requests) && view.requests.length > 0 && (
+        <div className="ak-panel" style={{ marginTop: 12 }}>
+          <div className="ak-panel-h"><span data-en="MY APPLICATIONS">我的申请</span><span className="ak-hint" data-no-i18n>{view.requests.length}</span></div>
+          <div className="ak-panel-b">
+            {view.requests.slice(0, 5).map((r) => {
+              const [label, color] = APPLY_STATUS[r.status] || [r.status, '#59636e'];
+              return (
+                <div className="ak-ep" key={r.id}>
+                  <span className="ak-method" style={{ color }} data-no-i18n>{label}</span>
+                  <code data-no-i18n>{r.name}</code>
+                  <span data-no-i18n>{r.clientHint || '—'}</span>
+                  <span className="ak-hint" data-no-i18n>{fmt(r.createdAt)}</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+      {secret && (
+        <div className="ak-note" style={{ marginTop: 12 }} id="oauth-apply-secret">
+          <b data-en="CLIENT SECRET (SHOWN ONCE)">client_secret（只显示一次）</b>
+          <div className="ak-panel-b" style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 8 }}>
+            <code data-no-i18n style={{ wordBreak: 'break-all' }}>{secret}</code>
+            <button type="button" className="ak-tab" onClick={() => {
+              navigator.clipboard?.writeText(secret).then(() => toast('已复制')).catch(() => toast('复制失败', 'err'));
+            }} data-en="COPY">复制</button>
+          </div>
+          <div className="ak-hint" style={{ marginTop: 8 }} data-en="Store it server-side now; it cannot be retrieved later. Rotate it on the Open Login page if lost.">请立刻存到服务端，之后无法再次查看；遗失可在「开放登录」页轮换密钥。</div>
+        </div>
+      )}
+      {open && (
+        <div className="ak-panel" style={{ marginTop: 12 }} id="oauth-apply-form">
+          <div className="ak-panel-h"><span data-en="APPLY FOR ACCESS">申请接入</span>
+            <button type="button" className="ak-tab" onClick={() => setOpen(false)} data-en="CANCEL">取消</button></div>
+          <div className="ak-panel-b" style={{ display: 'grid', gap: 10 }}>
+            <label><span className="ak-hint" data-en="App name">应用名称</span>
+              <input className="ak-input" value={fName} onChange={(e) => setFName(e.target.value)} placeholder="My Blog" /></label>
+            <label><span className="ak-hint" data-en="Homepage (optional)">网站主页（选填）</span>
+              <input className="ak-input" value={fHome} onChange={(e) => setFHome(e.target.value)} placeholder="https://example.com" /></label>
+            <label><span className="ak-hint" data-en="Redirect URIs (https only, one per line)">回调地址（仅 https，每行一个）</span>
+              <textarea className="ak-input" style={{ minHeight: 68, resize: "vertical" }} value={fRedirects} onChange={(e) => setFRedirects(e.target.value)}
+                placeholder={'https://example.com/oauth/callback'} /></label>
+            <label><span className="ak-hint" data-en="Purpose (used by AI review)">用途说明（AI 据此审核）</span>
+              <textarea className="ak-input" style={{ minHeight: 68, resize: "vertical" }} value={fNote} onChange={(e) => setFNote(e.target.value)}
+                placeholder="What your site does and why it needs Noxc sign-in" /></label>
+            <div className="ak-hint" data-en="Scopes">申请权限</div>
+            <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>
+              {(view?.scopes || ['user:read', 'domains:read']).map((s) => (
+                <label key={s} className="ak-hint"><input type="checkbox" checked={fScopes.includes(s)}
+                  onChange={() => toggleScope(s)} /> {s}</label>
+              ))}
+            </div>
+            {err && <div className="ak-note" data-no-i18n>{err}</div>}
+            <div><button type="button" className="ak-tab" id="oauth-apply-submit" onClick={() => void submit()}
+              disabled={busy} data-en="SUBMIT FOR AI REVIEW">提交，交给 AI 审核</button></div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

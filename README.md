@@ -6584,3 +6584,16 @@ Z.129 v3 的线上报告把根因钉死：`root_dns_backends` 显示 `noxc.uk / 
 - **服务端**：`src/index.ts` 新增 `DOCS_SITE` 常量，`/docs`、`/docs/`、`/docs.html` 与全部 `/docs/*`（含旧链接 `/docs/dnshe`）只做一次 302 外跳，不再读取 `dist/client/docs/` 静态产物；历史 `docsAsset()` 保留仅供重定向循环回归做反向对照。旧文档构建链与产物仍在，但已不作站内入口。
 
 验收：`scripts/z132-docs-entry-regression.ts` 真跑 Hono 验证 8 条 /docs* 路径 302 到外站且零 ASSETS 调用，静态核对 18 个入口文件与 3 处 API 字段；`docs-redirect-regression.ts` 同步改为外跳口径（23 项）；health-check 加防回流断言。
+
+
+#### Z.133 · 开放登录申请接进 API 控制台 + 文档按 docs.noxc.uk 跳转（2026-12-26）
+
+站长口径：「把 noxc 的 oauth 改成人人都可以申请，在 api 控制台；然后把文档入口改成 docs.noxc.uk，按文档跳转」。
+
+- **口径冲突修复**：`/open-login`（Z.128）早已实现任何登录用户申请接入 + AI 自动审核，但 API 控制台的 Z.102 OAuth 面板仍写「应用由站长在站点设置登记并给你 client_id / client_secret」，且没有申请入口。本轮把旧文案改为「任何登录用户都能在下方直接申请接入，由 AI 自动审核」。
+- **控制台内嵌申请区块**：`ApiConsole.tsx` 新增 `OAuthApplyPanel`，真调 `GET/POST /api/oauth-apps`——与独立页共用 `oauthAppRequests` 数据层、同一份 AI 审核与 owner 判定，不复制写逻辑。含应用名 / 主页 / 回调地址 / 用途说明 / 只读 scope 表单、我的申请摘要（状态 / 客户端编号 / 日期）、AI 通过时一次性 `client_secret` 展示与复制、驳回原因提示；未登录引导去登录。完整管理（详情 / 修改 / 删除 / 轮换 / 我授权过的）仍走 `/open-login`。
+- **文档跳转**：区块内「查看对接文档 ↗」、顶栏 `DOCS ↗`、页脚 `Docs`、OAuth 面板「完整文档」以及 `/api/oauth/provider` 下发的 `docs` 字段统一指向 `https://docs.noxc.uk`；`/docs*` 服务端仍只 302 一次外跳（Z.132）。
+
+顺手修了英文模式残留：OAuth 面板端点清单的三条中文描述原先不随语言切换，改为按 `lang` 态输出英文；这是浏览器验收返回真实 `/api/oauth/provider` 数据后才照出来的（旧逐页验收的 mock 没触发该面板）。
+
+验收 `scripts/z133-open-oauth-console-regression.ts`（Node 24 段）与 `scripts/z133-open-oauth-console-audit.py`（真实构建产物 × Chromium，真点申请 → 提交 → secret，核对文档 href、中英零残留、1440/390 零溢出零 JS 错误，12 项）：真跑 Hono + 内存 D1 + stub AI，验证未登录 401、普通用户申请通过 / 第二个用户同样可申请 / owner 隔离 / AI 驳回不发凭据；真跑 5 条 `/docs*` 外跳；静态守门与反向对照共 23 项。health-check 加防回流断言。

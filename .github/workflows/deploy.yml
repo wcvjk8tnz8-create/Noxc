@@ -431,6 +431,10 @@ jobs:
       - name: 文档入口外跳回归
         run: npx tsx scripts/z132-docs-entry-regression.ts
 
+      # Z.133：人人可申请接入 Noxc OAuth（API 控制台内真调）+ 文档按 docs.noxc.uk 跳转
+      - name: 控制台开放登录申请与文档跳转回归
+        run: npx tsx scripts/z133-open-oauth-console-regression.ts
+
       - name: 切回 Node 20（构建与部署沿用既有版本）
         uses: actions/setup-node@v4
         with:
@@ -559,6 +563,10 @@ jobs:
       # Z.117/118：全站真实页面逐页巡检（25 路由 × 手机/桌面，0 问题才放行）
       - name: 全站真实页面逐页巡检
         run: python3 scripts/z117-fullsite-audit.py
+      # Z.133：API 控制台里真点申请接入 → 提交 → 一次性 secret；文档按 docs.noxc.uk 跳转
+      - name: 控制台开放登录申请真跑验收（Z.133）
+        run: python3 scripts/z133-open-oauth-console-audit.py
+
       - name: 开放登录页真跑验收（Z.128）
         run: python3 scripts/z128-open-login-audit.py
       - name: 后端对应与注册下拉真跑验收（Z.125）
