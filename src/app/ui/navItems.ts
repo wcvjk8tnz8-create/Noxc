@@ -20,7 +20,7 @@ const EN_NAMES: Record<string, string> = {
   domains: 'Domains', register: 'Register Domain', whois: 'WHOIS Lookup',
   transfer: 'Transfer Domain',
   energy: 'NodeLoc Energy', rewards: 'Perpetual Domains', tickets: 'Support Tickets',
-  chat: 'Community', profile: 'Profile', admin: 'Admin',
+  chat: 'Community', profile: 'Profile', admin: 'Admin', sponsor: 'Sponsor',
 };
 
 export const WORKSPACE_NAV: NavItem[] = SHELL_NAV.map((n) => ({

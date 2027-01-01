@@ -1355,6 +1355,7 @@ export const SHELL_NAV = [
   { key: 'docs', name: '服务文档', icon: 'docs', href: 'https://docs.noxc.uk', group: '用户中心' },
   { key: 'showcase', name: '用户案例', icon: 'spark', href: '/showcase', group: '用户中心' },
   { key: 'home', name: '站点首页', icon: 'home', href: '/home', group: '用户中心' },
+  { key: 'sponsor', name: '赞助支持', icon: 'gift', href: '/sponsor', group: '用户中心' },
 ];
 
 export const SHELL_ICON = {

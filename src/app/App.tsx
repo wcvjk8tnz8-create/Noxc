@@ -31,6 +31,7 @@ import AdsPage from './pages/Ads';
 import OpenLoginPage from './pages/OpenLogin';
 import SiteStylePage from './pages/SiteStyle';
 import CheckinPage from './pages/Checkin';
+import SponsorPage from './pages/Sponsor';
 
 /* 保留旧 URL，书签 / 站内链接 / Worker 重定向全部继续可用 */
 const ROUTES: Record<string, () => JSX.Element> = {
@@ -102,6 +103,8 @@ const ROUTES: Record<string, () => JSX.Element> = {
   '/site-style': SiteStylePage,
   '/site-style.html': SiteStylePage,
   '/checkin': CheckinPage,
+  '/sponsor': SponsorPage,
+  '/sponsor.html': SponsorPage,
   '/checkin.html': CheckinPage,
   /* Z.148 · Yunamo 专属启用入口，直达回落由 spaRoutes 同源保证 */
   '/site-style/choose/yunamo/oon/o': SiteStylePage,

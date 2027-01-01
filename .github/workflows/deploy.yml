@@ -613,6 +613,12 @@ jobs:
       - name: 受保护邮箱域名前端验收
         run: python3 scripts/z154-nodeloc-frontend-audit.py
 
+      # Z.155：赞助页（AlipayHK / 支付宝两个渠道，文案只说用于续费域名）
+      - name: 赞助页回归
+        run: npx tsx scripts/z155-sponsor-regression.ts
+      - name: 赞助页前端验收
+        run: python3 scripts/z155-sponsor-audit.py
+
       # Z.119：后台所有列表每页 50 条，真跑翻页 / 换 tab / 手机触控
       - name: 后台列表每页 50 条真跑验收
         run: python3 scripts/z119-admin-paging-render.py

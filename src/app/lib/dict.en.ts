@@ -1391,4 +1391,18 @@ export const EXTRA_DICT: Record<string, string> = {
   '域名本身不签发证书；把域名接入 Cloudflare、Vercel、GitHub Pages 等支持自定义域名的平台即可获得自动 HTTPS。': 'The domain itself does not issue certificates; connect it to Cloudflare, Vercel, GitHub Pages or similar for automatic HTTPS.',
   '怎么用 API 管理域名和解析？': 'How do I manage domains and DNS via API?',
   '登录后到「API 控制台」拿自己的密钥，即可在脚本里查名、注册域名、增删 DNS 记录。': 'Open “API Console” after signing in to get your key, then check names, register domains and edit DNS records from scripts.',
+
+  /* Z.155 赞助页 */
+  '赞助支持': 'Sponsor',
+  '赞助款会用于续费域名': 'Sponsorships go toward domain renewals',
+  '会用于续费域名': 'Domain renewals',
+  '本站免费提供域名与 DNS 服务。收到的赞助款会用于续费域名，让服务继续在线。感谢每一份支持。':
+    'Domains and DNS here are free. Sponsorships go toward domain renewals to keep the service online. Thank you for your support.',
+  'AlipayHK · 港币': 'AlipayHK · HKD',
+  '开启 AlipayHK App，扫描二维码付款': 'Open the AlipayHK app and scan the QR code to pay',
+  '支付宝 · 内地': 'Alipay · Mainland China',
+  '打开支付宝「扫一扫」，扫描二维码付款': 'Open “Scan” inside Alipay and scan the QR code to pay',
+  'AlipayHK 港币收款二维码': 'AlipayHK HKD payment QR code',
+  '支付宝收款二维码': 'Alipay payment QR code',
+  '赞助完全自愿，不影响任何服务权益。': 'Sponsoring is entirely voluntary and does not affect any service benefits.',
 };

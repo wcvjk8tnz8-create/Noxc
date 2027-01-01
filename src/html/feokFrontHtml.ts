@@ -54,6 +54,7 @@ export const feokFrontHtml = String.raw`<a href="#main-content" class="skip-link
 <a href="/" class="brand"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>乐子Domain</a>
 <nav aria-label="页脚">
 <a href="/acceptable-use">使用规则</a>
+<a href="/sponsor">赞助支持</a>
 <a href="/report">滥用举报</a>
 <a href="mailto:support@lezi.chat">support@lezi.chat</a>
 <a href="https://github.com/lezi-fun/feok-sub">GitHub <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h10v10M7 17 17 7"/></svg></a>

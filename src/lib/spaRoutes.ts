@@ -18,7 +18,7 @@ export const SPA_PAGE_NAMES = [
   'chat', 'tickets', 'transfer', 'profile', 'terms',
   'report', 'abuse', 'showcase', 'docs', 'energy', 'api-console', 'checkout',
   'rewards', 'orders', 'balance', 'coupons', 'invite', 'announcements', 'ads',
-  'open-login', 'site-style', 'checkin',
+  'open-login', 'site-style', 'checkin', 'sponsor',
 ] as const;
 
 /** 多层固定路径（不是 SPA_PAGE_NAMES 的单层页面名），需单独回落。 */
