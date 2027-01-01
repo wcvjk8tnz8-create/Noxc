@@ -203,9 +203,14 @@ async function main() {
   check(oFree.freeMode && oFree.source === 'free' && !oFree.enabled && !oFree.exclusive &&
     oFree.price === 0 && !oFree.flatMode,
     `B3 自有后缀无 NL 报价，实测 ${JSON.stringify({source:oFree.source,price:oFree.price,flat:oFree.flatMode})}`);
+  /* 合作方限时价有促销 / 常规两阶段，按真实时间切换；断言跟随当前阶段价，
+     避免促销窗口结束后 CI 永久报红。守的仍是「合作后缀不免费、仍专售」。 */
+  const sched: any = (await reservedNlConfig(env)).partnerSchedule;
+  const stagePrice = Date.now() < Number(sched?.endsAt || 0)
+    ? Number(sched.promoPrice) : Number(sched.regularPrice);
   const oPartner = await nlOfferOf(env, 'hello', false, true, 'fj.kg');
-  check(!oPartner.freeMode && oPartner.partnerMode && oPartner.price === 50 && oPartner.exclusive,
-    `B4 合作后缀仍按限时 50 NL 且专售，实测 ${oPartner.price}/${oPartner.partnerMode}`);
+  check(!oPartner.freeMode && oPartner.partnerMode && oPartner.price === stagePrice && oPartner.exclusive,
+    `B4 合作后缀仍按当前阶段限时价且专售，实测 ${oPartner.price}/${oPartner.partnerMode}`);
 
   /* ── C. 真跑 createDomainCore ── */
   const r = await post({ label: 'hello', root: 'noxc.uk', note: 'test' });

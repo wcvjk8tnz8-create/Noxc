@@ -24,6 +24,7 @@ import {
   nlOfferOf, freeLocalRoot, freeRegistrationRoot, reservedNlConfig,
   isPartnerFreeRoot, partnerFreeMeta, partnerFreeRootsAt, parsePartnerFreeEnd,
   PARTNER_FREE_ROOTS, PARTNER_FREE_END_ISO, PARTNER_FREE_END_MS, PARTNER_FREE_END_KEY,
+  partnerScheduledPrice,
 } from '../src/lib/reservedNl.js';
 import { invalidateSettings } from '../src/lib/settingsCache.js';
 import { energyRoutes } from '../src/routes/energy.js';
@@ -32,6 +33,9 @@ const read = (p: string) => fs.readFileSync(p, 'utf8');
 const okList: string[] = [];
 const badList: string[] = [];
 const check = (v: any, m: string) => (v ? okList.push(m) : badList.push(m));
+/* 合作方限时价有促销 / 常规两阶段，按真实时间切换。集成断言跟随当前
+   阶段价，固定时刻的边界由 B 段纯函数覆盖，避免跨年后 CI 永久报红。 */
+const stagePrice = () => partnerScheduledPrice(null, Date.now()).price;
 
 /* ── A. 静态契约 ── */
 const lib = read('src/lib/reservedNl.ts');
@@ -238,8 +242,8 @@ async function main() {
     `C3 窗口内 fj.kg 免费报价，实测 ${JSON.stringify({source:oFj.source,price:oFj.price,free:oFj.partnerFreeMode})}`);
   const oAwa = await nlOfferOf(env, 'hello', false, true, 'awa.bz');
   check(!oAwa.freeMode && !oAwa.partnerFreeMode && oAwa.partnerMode &&
-    oAwa.price === 50 && oAwa.exclusive,
-    `C4 其它合作后缀仍 50 NL 专售，实测 ${oAwa.price}/${oAwa.partnerMode}`);
+    oAwa.price === stagePrice() && oAwa.exclusive,
+    `C4 其它合作后缀仍按当前阶段价专售，实测 ${oAwa.price}/${oAwa.partnerMode}`);
   const oLocal = await nlOfferOf(env, 'hello', false, true, 'noxc.uk');
   check(oLocal.freeMode && !oLocal.partnerFreeMode && oLocal.source === 'free',
     'C5 本站自有后缀免费不受窗口切换影响');
@@ -253,8 +257,8 @@ async function main() {
     !ckFj.nlReserve?.enabled,
     'D2 /check 不返回 NL 兑换卡，带 partnerFreeMode 供前端限时文案');
   const ckAwa = await chk('freeone', 'awa.bz');
-  check(!ckAwa.freeMode && ckAwa.nlOnly === true && ckAwa.nlReserve?.price === 50,
-    'D3 /check 其它合作后缀仍只给 50 NL 兑换');
+  check(!ckAwa.freeMode && ckAwa.nlOnly === true && ckAwa.nlReserve?.price === stagePrice(),
+    'D3 /check 其它合作后缀仍只给当前阶段价兑换');
 
   /* ── E. createDomainCore 真跑 ── */
   calls.length = 0;
@@ -280,8 +284,8 @@ async function main() {
   check(await freeRegistrationRoot(env, 'fj.kg') === false,
     'G1 截止一到，免费通道自动关闭');
   const oAfter = await nlOfferOf(env, 'after', false, true, 'fj.kg');
-  check(!oAfter.freeMode && !oAfter.partnerFreeMode && oAfter.partnerMode && oAfter.price === 50,
-    `G2 报价自动回到限时统一价 50 NL，实测 ${oAfter.price}`);
+  check(!oAfter.freeMode && !oAfter.partnerFreeMode && oAfter.partnerMode && oAfter.price === stagePrice(),
+    `G2 报价自动回到当前阶段限时统一价，实测 ${oAfter.price}`);
   const ckAfter = await chk('after', 'fj.kg');
   check(!ckAfter.freeMode && ckAfter.nlOnly === true, 'G3 /check 恢复 NL 兑换卡');
   const rAfter = await post({ label: 'after', root: 'fj.kg' });

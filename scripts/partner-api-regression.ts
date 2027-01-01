@@ -80,6 +80,10 @@ if (!globalThis.crypto?.subtle) (globalThis as any).crypto = webcrypto;
 const okList: string[] = [];
 const badList: string[] = [];
 const check = (v: any, m: string) => (v ? okList.push(m) : badList.push(m));
+/* 合作方限时价按真实时间在 50 / 150 两阶段切换；集成断言跟随当前阶段价，
+   固定时刻的切换边界由 T 段纯函数覆盖，避免跨年后 CI 永久报红。 */
+const stagePrice = () => partnerScheduledPrice(null, Date.now()).price;
+const stagePhase = () => partnerScheduledPrice(null, Date.now()).phase;
 const read = (p: string) => fs.readFileSync(path.resolve(p), 'utf8');
 
 /* 回归专用假令牌：真实 NOXC_API_TOKEN 绝不写进仓库任何文件 */
@@ -563,8 +567,8 @@ async function run() {
   const beforePts = Number((raw.prepare('SELECT points FROM user_points WHERE user_id = 2').get() as any).points);
   /* ★ 定价约定后：合作域名一律必须走 NL 收银台，普通积分申请直接 409 */
   r = await j(await post('/api/subdomains', { label: 'mysite', root: 'fj.kg', note: 'from noxc' }));
-  check(r.success === false && r.nlRequired === true && Number(r.nlPrice) === PARTNER_PROMO_PRICE,
-    'E0 · 合作域名禁止积分申请：409 nlRequired，报价为当前限时统一价 50 NL');
+  check(r.success === false && r.nlRequired === true && Number(r.nlPrice) === stagePrice(),
+    'E0 · 合作域名禁止积分申请：409 nlRequired，报价为当前阶段限时统一价');
   /* NL 已付款 → 走 createDomainCore 的 paidNl 旁路，真正注册到 Zerexa */
   r = await j(await post('/__test/paidnl', { label: 'mysite', root: 'fj.kg', note: 'from noxc', __nl: 500 }));
   check(r.success === true && r.fqdn === 'mysite.fj.kg' && r.partnerManaged === true,
@@ -1359,11 +1363,11 @@ async function run() {
   const ofFj = await nlOfferOf(env, 'pcase', false, true, 'fj.kg');
   const ofAwa = await nlOfferOf(env, 'pcase', false, true, 'awa.bz');
   const ofNoxc = await nlOfferOf(env, 'pcase', false, true, 'noxc.uk');
-  check(ofFj.enabled && ofFj.price === PARTNER_PROMO_PRICE && ofFj.partnerMode
-    && ofFj.exclusive && ofFj.configEnabled && ofFj.partnerPhase === 'promo',
-    'P2 · fj.kg → 限时统一 50 NL，强制专售；NL 通道独立放行');
-  check(ofAwa.enabled && ofAwa.price === PARTNER_PROMO_PRICE && ofAwa.partnerMode && ofAwa.exclusive,
-    'P3 · 其它 Zerexa 后缀与 fj.kg 同价 50 NL，同样强制专售');
+  check(ofFj.enabled && ofFj.price === stagePrice() && ofFj.partnerMode
+    && ofFj.exclusive && ofFj.configEnabled && ofFj.partnerPhase === stagePhase(),
+    'P2 · fj.kg → 当前阶段限时统一价，强制专售；NL 通道独立放行');
+  check(ofAwa.enabled && ofAwa.price === stagePrice() && ofAwa.partnerMode && ofAwa.exclusive,
+    'P3 · 其它 Zerexa 后缀与 fj.kg 同价，同样强制专售');
   check(!ofNoxc.partnerMode && !ofNoxc.enabled,
     'P4 · 本站自有后缀不受合作定价影响（仍走积分）');
   check(serializePartnerNlPrices({ 'fj.kg': 500, '3fmc': 100 }) === 'fj.kg=500,3fmc=100'
@@ -1373,9 +1377,9 @@ async function run() {
   /* P6~P8：/check 与后台保存 */
   asUser(2);
   r = await j(await get('/api/subdomains/check?label=pcheck&root=fj.kg'));
-  check(r.nlReserve && r.nlReserve.price === PARTNER_PROMO_PRICE
-    && r.nlReserve.exclusive === true && r.nlReserve.partnerPrice === PARTNER_PROMO_PRICE,
-    'P6 · /check 对合作后缀返回当前限时统一价 50 NL（注册页据此显示「用 NL 兑换」）');
+  check(r.nlReserve && r.nlReserve.price === stagePrice()
+    && r.nlReserve.exclusive === true && r.nlReserve.partnerPrice === stagePrice(),
+    'P6 · /check 对合作后缀返回当前阶段限时统一价（注册页据此显示「用 NL 兑换」）');
   asUser(1);
   r = await j(await post('/api/admin/partner/config', {
     roots: 'fj.kg, awa.bz, 3fmc, mikufans',
@@ -1390,8 +1394,8 @@ async function run() {
   await j(await post('/api/admin/partner/test', {}));
   await j(await post('/api/admin/partner/visibility', { visible: true }));
   const of3f = await nlOfferOf(env, 'pcase', false, true, '3fmc');
-  check(of3f.enabled && of3f.price === PARTNER_PROMO_PRICE && of3f.exclusive,
-    'P8 · 单标签 web3/handshake 后缀同样 50 NL 且强制 NL（不会漏成免费积分注册）');
+  check(of3f.enabled && of3f.price === stagePrice() && of3f.exclusive,
+    'P8 · 单标签 web3/handshake 后缀同价且强制 NL（不会漏成免费积分注册）');
 
   /* P9~P11：类型识别 */
   check(partnerRootKind('3fmc', {}, false) === 'handshake'
@@ -1418,8 +1422,8 @@ async function run() {
     && typeof pCfgNl.channelEnabled === 'boolean',
     'P11b2 · 合作通道独立计数，不污染「指定域名/指定根域名」的 channelEnabled 语义');
   check(JSON.stringify(pCfgNl.partnerPrices)
-    === JSON.stringify({ 'fj.kg': 50, 'awa.bz': 50, '3fmc': 50, mikufans: 50 }),
-    'P11c · 后台提交的旧 500/100 被规范化成当前统一价 50，与 /check / 下单 /config 同源');
+    === JSON.stringify({ 'fj.kg': stagePrice(), 'awa.bz': stagePrice(), '3fmc': stagePrice(), mikufans: stagePrice() }),
+    'P11c · 后台提交的旧 500/100 被规范化成当前阶段统一价，与 /check / 下单 /config 同源');
   check(/cleanPartnerRoots\(raw, 40\)/.test(pLib),
     'P11d · 加载 roots 上限与保存一致（40），不会悄悄截断第 9 个之后的 handshake 后缀');
 
@@ -1988,9 +1992,9 @@ async function run() {
   check(vFree.nlOnly === true && Number(vFree.cost) >= 0,
     'V4 · 即使是 0 分免费后缀也只给 NL 通道（/check 不泄漏积分入口）');
   const vZ = await j(await get('/api/subdomains/check?label=vzerexa&root=fj.kg'));
-  check(vZ.nlReserve?.price === PARTNER_PROMO_PRICE
+  check(vZ.nlReserve?.price === stagePrice()
     && vZ.nlReserve?.flatMode !== true && vZ.nlReserve?.partnerMode === true,
-    'V5 · zerexa 后缀仍是合作方限时价 50 NL，不落入 10 NL');
+    'V5 · zerexa 后缀仍是合作方当前阶段限时价，不落入 10 NL');
   asUser(1);
   const vSvc: any = await j(await get('/api/admin/partner'));
   const vKey = String(vSvc.serviceAccount?.apiKey || '');
@@ -2009,7 +2013,7 @@ async function run() {
   }
   const vOffer = await nlOfferOf(env, 'vflat', false, true, 'noxc.uk');
   const vOfferZ = await nlOfferOf(env, 'vzerexa', false, true, 'fj.kg');
-  check(vOffer.price === 10 && vOfferZ.price === PARTNER_PROMO_PRICE,
+  check(vOffer.price === 10 && vOfferZ.price === stagePrice(),
     'V7 · 收银台下单 / 查单确认共用的 nlOfferOf 与 /check 逐字段一致');
   const vSub = read('src/routes/subdomains.ts');
   const vBroken = vSub.replace('if (nl.flatMode && !partnerApiSource && !localNlocRoot) {', 'if (false) {');
