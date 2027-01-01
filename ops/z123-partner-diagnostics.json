@@ -1,5 +1,5 @@
 {
-  "at": "2026-12-31 17:58:35 CST",
+  "at": "2027-01-01 15:14:46 CST",
   "db": "subdomain-hub-db",
   "dbId": "e2838b5d-d9d0-489c-817a-c6e8275ea869",
   "partnerEnabled": true,
@@ -22,11 +22,23 @@
   "clientTimeoutHint": "feok pkg/noxc/client.go HTTP timeout = 20s",
   "counts": {
     "auditSampled": 30,
-    "domainCreates": 28,
-    "partnerOrApiCreates": 1,
+    "domainCreates": 29,
+    "partnerOrApiCreates": 0,
     "aiDegraded": 0
   },
   "recent": [
+    {
+      "action": "subdomain.create",
+      "target": "icp.awa.bz",
+      "detail": "approved · 来源 admin · 网页注册 · 合作方 Zerexa Domains / nic.fj.kg 接口代注册 · 本地仅镜像 · 管理员自建，免审核（AI 未调用）",
+      "at": 1798724086769
+    },
+    {
+      "action": "subdomain.create",
+      "target": "docs.awa.bz",
+      "detail": "approved · 来源 admin · 网页注册 · 合作方 Zerexa Domains / nic.fj.kg 接口代注册 · 本地仅镜像 · 管理员自建，免审核（AI 未调用） · 保留域名",
+      "at": 1798721548547
+    },
     {
       "action": "subdomain.create",
       "target": "jlq.noxc.cc",
@@ -194,18 +206,6 @@
       "target": "gewoo.noxc.uk",
       "detail": "approved · 来源 free-ai-pass · 网页注册 · 本站自有后缀免费注册 · 不走 NL 收银台、不扣积分 · AI 自动审核通过 → 即时开通 · 模型 @cf/meta/llama-3.3-70b-instruct-fp8-fast · 耗时 412ms · 个人博客用途正常 · AI 自动审核：通过 · 模型 @cf/meta/llama-3.3-70b-instruct-fp8-fast · 耗时 412ms · 个人博客用途正常 · noxc.uk 单独设为 0 分（免费） · 已排队后台审核全部待审域名",
       "at": 1798462659127
-    },
-    {
-      "action": "partner.nameservers",
-      "target": "kinai.noxc.uk",
-      "detail": "委派到 alpha.feok.uk, bravo.feok.uk, charlie.feok.uk, delta.feok.uk · 合作方专用接口",
-      "at": 1798410360271
-    },
-    {
-      "action": "subdomain.create",
-      "target": "kinai.noxc.uk",
-      "detail": "approved · 来源 free-ai-pass · 合作方专用接口 nk_5683bd2c0…… 代注册 · 本站自有后缀免费注册 · 不走 NL 收银台、不扣积分 · AI 自动审核通过 → 即时开通 · 模型 @cf/meta/llama-3.3-70b-instruct-fp8-fast · 耗时 507ms · 域名无明显违规，理由简单但尚可接受。 · AI 自动审核：通过 · 模型 @cf/meta/llama-3.3-70b-instruct-fp8-fast · 耗时 507ms · 域名无明显违规，理由简单但尚可接受。 · noxc.uk 单独设为 0 分（免费） · 已排队后台审核全部待审域名",
-      "at": 1798410358927
     }
   ],
   "note": "只读诊断：不含 token / API key 明文；审计 detail 的 key 前缀已脱敏。"
