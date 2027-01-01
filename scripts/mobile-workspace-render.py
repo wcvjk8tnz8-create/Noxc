@@ -194,7 +194,7 @@ PROBE = '''() => {
     drawerW: rect('.mobile-sheet')?.w,
     workspace: [...document.querySelectorAll('.sheet-scroll a.sheet-link')].map(a => a.getAttribute('href')),
     deadLinks: [...document.querySelectorAll('.feok-nav-layer a.sheet-link')].filter(a =>
-      /^\\/(status|sponsor|domain-health|pages\\/)/.test(a.getAttribute('href') || '')).length,
+      /^\\/(status|domain-health|pages\\/)/.test(a.getAttribute('href') || '')).length,
     allThemeBtns: document.querySelectorAll('.theme-button').length,
     colorScheme: (() => { const e=document.querySelector('.feok-nav-layer'); return e ? getComputedStyle(e).colorScheme : ''; })(),
     bodyBg: getComputedStyle(document.body).backgroundColor,

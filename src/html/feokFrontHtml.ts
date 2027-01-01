@@ -54,7 +54,6 @@ export const feokFrontHtml = String.raw`<a href="#main-content" class="skip-link
 <a href="/" class="brand"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>乐子Domain</a>
 <nav aria-label="页脚">
 <a href="/acceptable-use">使用规则</a>
-<a href="/sponsor">赞助支持</a>
 <a href="/report">滥用举报</a>
 <a href="mailto:support@lezi.chat">support@lezi.chat</a>
 <a href="https://github.com/lezi-fun/feok-sub">GitHub <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h10v10M7 17 17 7"/></svg></a>
@@ -135,10 +134,11 @@ export const FEOK_FRONT_PATCH: Array<{ from: RegExp; to: string; why: string }> 
   /* Z.65：公告不再指去 /dashboard，/announcements 已是独立真实页面（同读 /api/config 的 announcement） */
   { from: /<button class="icon-button theme-button"[\s\S]*?<\/button>/g, to: '',
     why: '白天模式删了：顶栏 / 抽屉 / 桌面侧栏三处主题切换按钮全部移除，交互由 mountFeokNav 只写 dark' },
-  /* 域名健康 / 状态 / 赞助：本站无对应页面，按用户口径除外，从导航移除避免死链 */
+  /* 域名健康 / 状态：本站无对应页面，按用户口径除外，从导航移除避免死链。
+     ★ Z.155：赞助页已开（/sponsor 是真实 SPA 页），真源里的 /sponsor 入口
+       不再删除 —— 抽屉与桌面侧栏各一份，直接指向两个收款渠道。 */
   { from: /<a href="\/domain-health"[\s\S]*?<\/a>/g, to: '', why: '域名健康除外：本站无此页，不摆死链' },
   { from: /<a href="\/status"[\s\S]*?<\/a>/g, to: '', why: '状态除外：本站无此页，不摆死链' },
-  { from: /<a href="\/sponsor"[\s\S]*?<\/a>/g, to: '', why: '赞助除外：本站无此页，不摆死链' },
   /* 工作区分组：桌面侧栏与手机抽屉各插一份，指向本站真实路由 */
   { from: /(<h2 class="sheet-heading">站点<\/h2>)/g,
     to: workspaceHtml + '$1', why: '侧栏在「首页」之后补上本站工作区入口（仪表盘 / 注册 / 查询 / 资料 / 奖励 / 能量），不抢首页首位' },

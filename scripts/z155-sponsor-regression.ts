@@ -14,6 +14,8 @@
 import fs from 'node:fs';
 import app from '../src/index.js';
 import { SPA_PAGE_NAMES, spaFallbackPaths } from '../src/lib/spaRoutes.js';
+import { buildFeokFront } from '../src/html/feokFrontHtml.ts';
+import { buildFeokNav } from '../src/html/feokNav.ts';
 
 const ok: string[] = [];
 const bad: string[] = [];
@@ -75,7 +77,15 @@ check(/const SPA_PATHS = new Set\(spaFallbackPaths\(\)\)/.test(read('src/index.t
 check(/key: 'sponsor', name: '赞助支持', icon: 'gift', href: '\/sponsor'/.test(runtime),
   'C4 侧栏导航有「赞助支持」入口');
 check(/sponsor: 'Sponsor'/.test(navItems), 'C5 导航英文名同源');
-check(/<a href="\/sponsor">赞助支持<\/a>/.test(footer), 'C6 落地页页脚有赞助入口');
+/* 真源落地页本来就有 /sponsor 入口，之前被 PATCH 当死链删掉；Z.155 开页后
+   不再删，直接真跑构建函数核对产物（fixture 逐字照抄契约另行守）。 */
+const builtFront = buildFeokFront();
+const builtNav = buildFeokNav();
+check(!/赞助除外/.test(footer)
+  && (builtNav.match(/href="\/sponsor"/g) || []).length >= 2,
+  'C6 真源 /sponsor 入口不再被 PATCH 删除：抽屉与桌面侧栏各一份');
+check(!/href="\/sponsor"/.test(builtFront),
+  'C6b 首页正文不重复塞导航（真源导航由全站壳统一提供）');
 
 /* 反向对照：拿掉 sponsor，回落清单必须不再含 /sponsor */
 {

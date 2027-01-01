@@ -172,7 +172,7 @@ PROBE = r"""() => {
           shell: !!document.querySelector('.feok-nav-layer') && !!document.querySelector('.feok-nav-content'),
           workspace: [...document.querySelectorAll('.feok-nav-layer a.sheet-link')].map(a => a.getAttribute('href')),
           deadLinks: [...document.querySelectorAll('.feok-nav-layer a.sheet-link')].filter(a =>
-            /^\/(status|sponsor|domain-health|pages\/)/.test(a.getAttribute('href') || '')).length,
+            /^\/(status|domain-health|pages\/)/.test(a.getAttribute('href') || '')).length,
           orbitPaths: document.querySelectorAll('.noxc-orbit-track path').length,
           orbitDots: document.querySelectorAll('.noxc-orbit-track circle').length,
           orbitAnim: (() => { const e=document.querySelector('.feok-stage'); return e ? getComputedStyle(e,'::before').animationName : ''; })(),
@@ -330,6 +330,7 @@ def main():
                   tag + 'logo 用回 Noxc 的 /img/logo.jpg 并已加载（不再抄对方品牌 mark）')
             check(d['deadLinks'] == 0, tag + '导航零死链（%d 个指向不存在路由）' % d['deadLinks'])
             check('/announcements' in d['workspace'], tag + '公告入口指向 /announcements 独立真页')
+            check('/sponsor' in d['workspace'], tag + 'Z.155 赞助入口指向 /sponsor 真实页')
             check(d['themeBtns'] == 0 and d['colorScheme'] == 'dark' and d['bodyBg'] == 'rgb(8, 11, 20)',
                   tag + '强制黑夜：主题按钮 0 个 / color-scheme dark / 底色 #080b14（%d / %s / %s）'
                   % (d['themeBtns'], d['colorScheme'], d['bodyBg']))

@@ -65,9 +65,12 @@ function runChecks() {
     check(standalone || routes.includes("'" + name + "'"),
       'C1 · 导航 ' + h + (standalone ? ' 有 ASSETS 直出的真实静态页' : ' 在 SPA 回落清单里有真实页面'));
   }
-  for (const dead of ['/status', '/sponsor', '/domain-health', '/pages/documentation']) {
+  /* Z.155：/sponsor 已是真实赞助页，从死链清单里转正（C1 会校验它在 SPA 清单） */
+  for (const dead of ['/status', '/domain-health', '/pages/documentation']) {
     check(!internal.includes(dead), 'C2 · 死链 ' + dead + ' 已从导航移除');
   }
+  check(internal.includes('/sponsor') && routes.includes("'sponsor'"),
+    'C2b · /sponsor 真源导航入口不再被删，背后有真实 SPA 页');
   for (const [href, label] of [
     ['/dashboard', '仪表盘'], ['/register', '注册域名'], ['/whois', '域名查询'],
     ['/profile', '个人资料'], ['/rewards', '奖励'], ['/energy', '能量支付'],
@@ -81,7 +84,10 @@ function runChecks() {
     && nav.includes('https://github.com/wcvjk8tnz8-create/Noxc'),
     'C5 · 文档外跳 docs.noxc.uk、公告 / GitHub 都接到本站真实目标（公告是 Z.65 独立真页，不再指 /dashboard）');
   check(patch.includes('域名健康除外') && patch.includes('状态除外') && patch.includes('赞助除外'),
-    'C6 · 三项「除外」逐条写明原因，不是悄悄删');
+    'C6 · 上游真源 patch 的三项「除外」逐条写明原因（fixture 保持照抄）');
+  check(!front.includes('赞助除外') && nav.includes('href="/sponsor"')
+    && (nav.match(/href="\/sponsor"/g) || []).length >= 2,
+    'C6b · Z.155 本站 PATCH 不再删赞助入口：抽屉与桌面侧栏各一份');
 
   /* ── D. 全站壳：首页与 dashboard 共用一份导航 ────────────────────── */
   /* Z.114：全站回到 b58c18d 初版，feok 导航源码与接线仍留仓（可一键回滚），
