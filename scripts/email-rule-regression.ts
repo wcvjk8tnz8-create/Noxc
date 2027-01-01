@@ -6,7 +6,7 @@
  */
 import {
   blockedEmailDomain, isEduMail, emailAllowed, isOauthInternalEmail,
-  DEFAULT_ALLOWED_DOMAINS, BLOCKED_EMAIL_DOMAINS,
+  DEFAULT_ALLOWED_DOMAINS, BLOCKED_EMAIL_DOMAINS, PROTECTED_EMAIL_DOMAINS,
 } from '../src/lib/emailRule.ts';
 
 const ok: string[] = [];
@@ -34,6 +34,18 @@ for (const [mail, want] of [
   check(blockedEmailDomain(mail) === want, `${mail} 仍被封（${want}）`);
 }
 check(blockedEmailDomain('x@gmail.com') === null, '正常邮箱不受影响');
+
+/* Z.154：@nodeloc.com 是受保护域名，四种邮箱规则一律放行 */
+for (const mail of ['x@nodeloc.com', 'a@mail.nodeloc.com', 'x@sub.mail.nodeloc.com']) {
+  check(blockedEmailDomain(mail) === null, `${mail} 受保护，不被封禁`);
+}
+check(PROTECTED_EMAIL_DOMAINS.includes('nodeloc.com'), '受保护名单含 nodeloc.com');
+BLOCKED_EMAIL_DOMAINS.push('nodeloc.com');
+check(blockedEmailDomain('x@nodeloc.com') === null, '误加进封禁名单也不生效');
+BLOCKED_EMAIL_DOMAINS.pop();
+for (const rule of ['whitelist', 'whitelist_edu', 'edu_only', 'any'] as const) {
+  check(emailAllowed('x@nodeloc.com', rule, []), `${rule} 模式放行 @nodeloc.com`);
+}
 
 /* 漏洞根因：edu 只看域名标签，本地部分含 edu 一律不算 */
 check(isEduMail('student@school.edu.cn'), 'school.edu.cn 算教育网');

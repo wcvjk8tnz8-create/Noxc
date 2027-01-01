@@ -32,9 +32,17 @@ export type SitePolicy = {
   transferCodeTtlHours: number;
 };
 
+/** 永不从第三方登录允许清单里剔除的域名（站长口径：不要把 @nodeloc.com 封了） */
+export const PROTECTED_OAUTH_EMAIL_DOMAINS = ['nodeloc.com'];
+
+/** 后台即便把清单改成别的，受保护域名也强制并入，不追溯误伤 */
+export function withProtectedDomains(list: string[]): string[] {
+  return [...new Set([...list, ...PROTECTED_OAUTH_EMAIL_DOMAINS])];
+}
+
 export const POLICY_DEFAULTS: SitePolicy = {
   emailSignupEnabled: false,
-  oauthEmailDomains: ['gmail.com', 'googlemail.com', 'qq.com', 'hotmail.com', 'outlook.com', 'foxmail.com'],
+  oauthEmailDomains: withProtectedDomains(['gmail.com', 'googlemail.com', 'qq.com', 'hotmail.com', 'outlook.com', 'foxmail.com']),
   oauthEmailChangeDays: 14,
   oauthIpWeeklyLimit: 1,
   oauthFpWeeklyLimit: 1,
@@ -100,8 +108,9 @@ export function policyFromMap(m: Record<string, string | undefined>): SitePolicy
   const d = POLICY_DEFAULTS;
   return {
     emailSignupEnabled: bool(m.email_signup_enabled, d.emailSignupEnabled),
-    oauthEmailDomains: m.oauth_email_domains !== undefined && String(m.oauth_email_domains).trim()
-      ? parseDomains(m.oauth_email_domains) : d.oauthEmailDomains,
+    oauthEmailDomains: withProtectedDomains(
+      m.oauth_email_domains !== undefined && String(m.oauth_email_domains).trim()
+        ? parseDomains(m.oauth_email_domains) : d.oauthEmailDomains),
     oauthEmailChangeDays: num(m.oauth_email_change_days, d.oauthEmailChangeDays, 0, 365),
     oauthIpWeeklyLimit: num(m.oauth_ip_weekly_limit, d.oauthIpWeeklyLimit, 0, 100),
     oauthFpWeeklyLimit: num(m.oauth_fp_weekly_limit, d.oauthFpWeeklyLimit, 0, 100),

@@ -66,6 +66,9 @@ check(POLICY_DEFAULTS.emailSignupEnabled === false, 'B4 默认关闭邮箱注册
 
 /* C · OAuth 邮箱宽限期与 IP 段周限 */
 check(POLICY_DEFAULTS.oauthEmailDomains.join(',').includes('gmail.com,googlemail.com,qq.com,hotmail.com,outlook.com,foxmail.com'), 'C1 默认邮箱白名单');
+check(POLICY_DEFAULTS.oauthEmailDomains.includes('nodeloc.com')
+  && policyFromMap({ oauth_email_domains: 'gmail.com' }).oauthEmailDomains.includes('nodeloc.com'),
+  'C1b @nodeloc.com 受保护：默认与后台改过的清单里都保留');
 check(auth.includes('emailChangeState') && auth.includes('emailChange'), 'C2 /api/auth/me 下发宽限期状态');
 check(read('src/app/lib/sitePolicyClient.ts').includes('showOverlay') && runtime.includes('enforceEmailChange()'), 'C3 前端不可关闭弹窗强制更改');
 check(read('src/routes/profile.ts').includes('clearEmailChangeRequired'), 'C4 换成允许邮箱后解除标记');
@@ -196,10 +199,6 @@ function memDb() {
 
 async function realRuns() {
   const env: any = { DB: memDb() };
-  // 31 号禁签已由纯函数 G5 覆盖；此处关闭 31 号限制，避免每月 31 号跑 CI 时误报失败
-  await env.DB.prepare('INSERT INTO settings(key,value) VALUES(?,?)')
-    .bind('checkin_last_day_off', '0').run();
-  invalidateSettings();
   // 签到累计与门槛（日期取真实当天，31 号当天由纯函数 G5 覆盖）
   const s0 = await checkinStatus(env, 7, ['fj.kg', 'awa.bz'], p);
   check(s0.total === 0 && !s0.checkedIn, 'H1 初始签到状态为空');

@@ -22,6 +22,13 @@
  * 判定修好后不再有绕过风险，因此把 oauth.local 从封禁名单移除，
  * 并对保留 TLD 'local' 开精确豁免（其它 .local / .test 仍拒绝）。
  * ────────────────────────────────────────────────────────────
+ *
+ * ── Z.154 受保护域名 @nodeloc.com ────────────────────────────
+ * 站长口径：「不要把 @nodeloc.com 封了」。NodeLoc 官方邮箱是本站第三方
+ * 登录的来源域名，不属于一次性邮箱。这里在封禁判定最前面硬放行（含子域），
+ * 即便以后有人把该域名误加进封禁名单 / 后台误配，也不会把它封掉。
+ * 站点策略侧同时把 nodeloc.com 并入 OAuth 允许清单，不触发换邮箱宽限期。
+ * ────────────────────────────────────────────────────────────
  */
 import { readSetting } from './settingsCache.js';
 
@@ -29,7 +36,7 @@ export type EmailRule = 'whitelist_edu' | 'whitelist' | 'edu_only' | 'any';
 
 export const EMAIL_RULES: EmailRule[] = ['whitelist_edu', 'whitelist', 'edu_only', 'any'];
 export const DEFAULT_EMAIL_RULE: EmailRule = 'whitelist_edu';
-export const DEFAULT_ALLOWED_DOMAINS = ['gmail.com', 'googlemail.com', 'qq.com', 'foxmail.com'];
+export const DEFAULT_ALLOWED_DOMAINS = ['gmail.com', 'googlemail.com', 'qq.com', 'foxmail.com', 'nodeloc.com'];
 
 /**
  * 硬性封禁的邮箱域名（常见一次性 / 临时邮箱服务）。命中后四种模式、
@@ -52,6 +59,15 @@ export const BLOCKED_EMAIL_DOMAINS = [
 ];
 
 /** 非公开 / 保留 TLD：不可能收到真实验证码，一律不接受注册 */
+/** 永不封禁的域名（含子域）：优先于封禁名单与保留 TLD 判定 */
+export const PROTECTED_EMAIL_DOMAINS = ['nodeloc.com'];
+
+/** 域名是否在受保护名单里（含子域） */
+export function isProtectedEmailDomain(domain: string): boolean {
+  const d = String(domain || '').trim().toLowerCase();
+  return PROTECTED_EMAIL_DOMAINS.some((x) => d === x || d.endsWith('.' + x));
+}
+
 export const BLOCKED_EMAIL_TLDS = new Set([
   'local', 'localhost', 'internal', 'test', 'example', 'invalid', 'onion',
 ]);
@@ -80,6 +96,8 @@ export function blockedEmailDomain(mail: string): string | null {
   const m = String(mail || '').trim().toLowerCase();
   const domain = m.includes('@') ? m.slice(m.lastIndexOf('@') + 1) : '';
   if (!domain) return null;
+  // Z.154：@nodeloc.com 是受保护域名，任何封禁配置都不生效
+  if (isProtectedEmailDomain(domain)) return null;
   const labels = domain.split('.');
   const tld = labels[labels.length - 1] || '';
   // oauth.local 已解封：先于保留 TLD 判定放行
@@ -136,6 +154,8 @@ export function emailAllowed(mail: string, rule: EmailRule, allow: string[]): bo
   if (!m || m.indexOf('@') < 0) return false;
   if (blockedEmailDomain(m)) return false;
   const domain = m.split('@')[1] || '';
+  /* Z.154：@nodeloc.com 是受保护域名，四种邮箱规则一律放行，不被误封 */
+  if (isProtectedEmailDomain(domain)) return true;
   const whitelisted = allow.includes(domain);
   const edu = isEduMail(m);
   switch (rule) {

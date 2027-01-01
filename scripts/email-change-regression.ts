@@ -173,8 +173,9 @@ for (const [mail, label] of [
 }
 check(sentMails.length === 0, '被拒绝的请求不会真的发邮件');
 
-/* @oauth.local 已解封：不再被硬性封禁域名拦下（其它保留 TLD 仍拒绝） */
-reset();
+/* @oauth.local 已解封：不再被硬性封禁域名拦下（其它保留 TLD 仍拒绝）。
+   Z.151 起换绑还要落在站点策略允许清单里，这里把 oauth.local 设进清单。 */
+reset({ settings: { oauth_email_domains: 'oauth.local' } });
 r = await call('/api/profile/email/send', { email: 'x@oauth.local' });
 check(r.status === 200 && sentMails.length === 1 && sentMails[0].to === 'x@oauth.local',
   '@oauth.local 已解封，可以正常发码');
@@ -183,10 +184,11 @@ reset({ extraUsers: [{ id: 2, email: 'taken@gmail.com', status: 'active' }] });
 r = await call('/api/profile/email/send', { email: 'taken@gmail.com' });
 check(r.status === 400 && sentMails.length === 0, '已被别的账号占用 → 拒绝且不发码');
 
-/* 关键：NodeLoc 占位账号可以换成任意正常邮箱，不套注册白名单 / edu 规则 */
-reset();
+/* Z.151 口径：换绑落在「站点策略允许清单」里，不套注册白名单 / edu 规则。
+   这里把 somewhere.net 设进策略清单，它仍不在注册白名单，证明换绑只读策略。 */
+reset({ settings: { oauth_email_domains: 'somewhere.net,nodeloc.com' } });
 r = await call('/api/profile/email/send', { email: 'my.custom@somewhere.net' });
-check(r.status === 200 && (await bodyOf(r)).sent === true, '非白名单域名也能发码（换绑不走注册规则）');
+check(r.status === 200 && (await bodyOf(r)).sent === true, '策略允许的非注册白名单域名也能发码（换绑不走注册规则）');
 check(sentMails.length === 1 && sentMails[0].to === 'my.custom@somewhere.net', '验证码发到新邮箱');
 check(sentMails[0].subject.includes('更换邮箱验证码') && sentMails[0].text.includes('更换账号邮箱'),
   '邮件标题与正文是「更换邮箱」而不是「注册」');

@@ -41,7 +41,7 @@ import { parseRootRegLimits, serializeRootRegLimits } from '../lib/rootLimits.js
 import { invalidatePublicConfig } from '../lib/configCache.js';
 import { parsePausedRoots, serializePausedRoots } from '../lib/applyGate.js';
 import { invalidateSettings } from '../lib/settingsCache.js';
-import { sitePolicy, publicPolicy, POLICY_DEFAULTS, POLICY_KEYS, parseDomains } from '../lib/sitePolicy.js';
+import { sitePolicy, publicPolicy, POLICY_DEFAULTS, POLICY_KEYS, parseDomains, withProtectedDomains } from '../lib/sitePolicy.js';
 import { FREE_REGISTER_KEY, freeRegisterEnabled } from '../lib/freeRegister.js';
 import { clearAnynsConfigCache, anynsTokenSource,
          anynsAdminFetchDomains, anynsAdminAddRoots } from '../lib/anynsBackend.js';
@@ -1174,7 +1174,7 @@ app.post('/settings', async (c) => {
     };
     const on = (v: any) => (v === true || /^(1|true|on|yes)$/i.test(String(v ?? ''))) ? '1' : '0';
     await set('email_signup_enabled', on(p.emailSignupEnabled));
-    await set('oauth_email_domains', parseDomains(p.oauthEmailDomains || POLICY_DEFAULTS.oauthEmailDomains.join(',')).join(','));
+    await set('oauth_email_domains', withProtectedDomains(parseDomains(p.oauthEmailDomains || POLICY_DEFAULTS.oauthEmailDomains.join(','))).join(','));
     await set('oauth_email_change_days', String(int(p.oauthEmailChangeDays, 0, 365, POLICY_DEFAULTS.oauthEmailChangeDays)));
     await set('oauth_ip_weekly_limit', String(int(p.oauthIpWeeklyLimit, 0, 100, POLICY_DEFAULTS.oauthIpWeeklyLimit)));
     await set('oauth_fp_weekly_limit', String(int(p.oauthFpWeeklyLimit, 0, 100, POLICY_DEFAULTS.oauthFpWeeklyLimit)));

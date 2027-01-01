@@ -607,6 +607,12 @@ jobs:
       - name: 转移码前端验收
         run: python3 scripts/z153-transfer-code-audit.py
 
+      # Z.154：@nodeloc.com 受保护域名，不被封禁 / 不被强制换邮箱
+      - name: 受保护邮箱域名回归
+        run: npx tsx scripts/z154-nodeloc-not-blocked-regression.ts
+      - name: 受保护邮箱域名前端验收
+        run: python3 scripts/z154-nodeloc-frontend-audit.py
+
       # Z.119：后台所有列表每页 50 条，真跑翻页 / 换 tab / 手机触控
       - name: 后台列表每页 50 条真跑验收
         run: python3 scripts/z119-admin-paging-render.py

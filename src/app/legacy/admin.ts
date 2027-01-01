@@ -79,7 +79,7 @@ const POLICY_CARD_HTML: string = [
   '<tr><td colspan="2" style="padding:0"><div class="field" id="policyCard">',
   '  <label>站点策略 · 注册 / 签到 / 短域名 / 外观</label>',
   '  <div class="hint" style="margin-bottom:10px">所有规则集中在这里，改完点一次保存即可生效；留空项按当前值处理。</div>',
-  '  <div class="hint" style="margin-bottom:10px">合作方服务账号、已批准的邮箱申请与上线前的存量账号不追溯、不误伤；新规则只作用于此后新建的普通账号。</div>',
+  '  <div class="hint" style="margin-bottom:10px">合作方服务账号、已批准的邮箱申请与上线前的存量账号不追溯、不误伤；新规则只作用于此后新建的普通账号。nodeloc.com 为受保护域名，始终允许且不要求更换邮箱。</div>',
   '  <div class="grid2" style="margin-bottom:10px">',
   '    <div class="field" style="margin:0"><label>邮箱注册</label><select id="polSignup"><option value="0">关闭（仍可邮箱登录）</option><option value="1">开放</option></select></div>',
   '    <div class="field" style="margin:0"><label>允许的第三方登录邮箱域名</label><input id="polDomains" placeholder="gmail.com,qq.com,hotmail.com,outlook.com,foxmail.com"></div>',
