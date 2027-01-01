@@ -199,6 +199,10 @@ function memDb() {
 
 async function realRuns() {
   const env: any = { DB: memDb() };
+  // 31 号禁签已由纯函数 G5 覆盖；此处关闭 31 号限制，避免每月 31 号跑 CI 时误报失败
+  await env.DB.prepare('INSERT INTO settings(key,value) VALUES(?,?)')
+    .bind('checkin_last_day_off', '0').run();
+  invalidateSettings();
   // 签到累计与门槛（日期取真实当天，31 号当天由纯函数 G5 覆盖）
   const s0 = await checkinStatus(env, 7, ['fj.kg', 'awa.bz'], p);
   check(s0.total === 0 && !s0.checkedIn, 'H1 初始签到状态为空');

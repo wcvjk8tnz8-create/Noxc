@@ -85,15 +85,23 @@ async function main() {
     'A6 · 逐名定价 20 / 指定后缀价 20 都被统一价 10 覆盖（优先级真跑）');
 
   /* ═════════ B. 真跑：zerexa 域名不吃 10 NL ═════════ */
+  /* 合作方限时价有促销 / 常规两个阶段，窗口按真实时间切换。断言跟随当前
+     阶段价，避免「12-31 促销结束后 CI 永久报红」这类时间性误报；守的仍是
+     「合作后缀走自己的限时价，绝不掉进 10 NL 统一价分支」。 */
+  const sched: any = (await reservedNlConfig(env)).partnerSchedule;
+  const partnerStagePrice = Date.now() < Number(sched?.endsAt || 0)
+    ? Number(sched.promoPrice) : Number(sched.regularPrice);
+  check(partnerStagePrice > 0 && partnerStagePrice !== 10,
+    'B0 · 合作方当前阶段价有效且不等于统一价 10 NL');
   const oz: any = await nlOfferOf(env, 'fujian', false, true, 'fj.kg');
-  check(oz.price === PARTNER_PROMO_PRICE && oz.flatMode === false
+  check(oz.price === partnerStagePrice && oz.flatMode === false
     && oz.source === 'partner' && oz.partnerMode === true && oz.exclusive === true,
-    'B1 · fj.kg 走合作方限时价（促销 50 NL），不落入 10 NL 分支');
+    'B1 · fj.kg 走合作方限时价（当前阶段价），不落入 10 NL 分支');
   const ow: any = await nlOfferOf(env, 'hello', false, true, '3fmc');
-  check(ow.price === PARTNER_PROMO_PRICE && ow.flatMode === false,
+  check(ow.price === partnerStagePrice && ow.flatMode === false,
     'B2 · web3 / handshake 单标签后缀（3fmc）同样归合作方价');
   const oa: any = await nlOfferOf(env, 'test', false, true, 'awa.bz');
-  check(oa.price === PARTNER_PROMO_PRICE && oa.flatMode === false,
+  check(oa.price === partnerStagePrice && oa.flatMode === false,
     'B3 · awa.bz 同理，白名单判定不依赖合作通道开关');
   setSetting('nl_partner_nl_enabled', '0');
   const ozOff: any = await nlOfferOf(env, 'fujian', false, true, 'fj.kg');
@@ -107,7 +115,7 @@ async function main() {
   check(o5.price === 25 && o5.source === 'flat',
     'C1 · 后台「全站 NL 统一价」改 25 覆盖部署变量的 10（settings 优先）');
   const oz25: any = await nlOfferOf(env, 'fujian', false, true, 'fj.kg');
-  check(oz25.price === PARTNER_PROMO_PRICE && !oz25.flatMode,
+  check(oz25.price === partnerStagePrice && !oz25.flatMode,
     'C2 · 改统一价不影响 zerexa 域名');
   setSetting(NL_FLAT_PRICE_KEY, '');
   const o6: any = await nlOfferOf(env, 'abc', false, true, 'noxc.uk');
